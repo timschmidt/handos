@@ -1,0 +1,24 @@
+[package]
+name = "hand-wg"
+description = "WireGuard: the protocol, its .conf files, and what may leave beside the tunnel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+# Tests against the kernel's own WireGuard; see hand-testkit.
+tools = []
+
+[dependencies]
+blake2 = { version = "0.11", default-features = false }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
+x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
+zeroize = { version = "1.8", default-features = false, features = ["derive"] }
+
+[dev-dependencies]
+hand-testkit = { path = "../hand-testkit" }
+
+[lints]
+workspace = true

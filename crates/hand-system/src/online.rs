@@ -49,7 +49,7 @@ impl<M: RawMutex> Online<M> {
         })
     }
 
-    fn set(&self, up: bool) {
+    pub(crate) fn set(&self, up: bool) {
         self.0.lock(|s| {
             let (now, waiting) = &mut *s.borrow_mut();
             *now = up;

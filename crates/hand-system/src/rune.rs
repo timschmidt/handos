@@ -378,6 +378,12 @@ impl Desk {
         done
     }
 
+    /// The buffer in which programs leave their state, for whoever has borrowed
+    /// it.
+    pub(crate) fn scratch(&mut self) -> &mut [u8] {
+        self.side.state
+    }
+
     /// Stores whatever waits.
     pub(crate) fn keep<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>) -> bool {
         // Both are tried.

@@ -132,7 +132,7 @@ fn whatever_opened_a_page_gets_it_back() {
     // alarm and a crash the way leads Home. The others go back by themselves
     // where there is nothing to show.
     let apart = |id: Id| {
-        let empty = [Id::InCall, Id::Track, Id::AppPage, Id::Received, Id::RuneApp, Id::Letter];
+        let empty = [Id::InCall, Id::Track, Id::AppPage, Id::Received, Id::RuneApp, Id::Letter, Id::VpnOpened];
         is_apart(id) || matches!(id, Id::Pin | Id::Recover | Id::Alarm | Id::Crash) || empty.contains(&id)
     };
     for &from in Id::ALL.iter().filter(|i| !apart(**i)) {

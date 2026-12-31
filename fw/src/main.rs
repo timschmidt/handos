@@ -83,6 +83,7 @@ mod ssh;
 mod stamp;
 mod system;
 mod trial;
+mod tunnel;
 mod ui;
 mod update;
 #[cfg(not(feature = "release"))]

@@ -22,6 +22,8 @@ const PACKAGES: &[(&str, &str)] = &[
     ("openssl", "openssl"),
     ("cjpeg", "libjpeg-turbo"),
     ("ffmpeg", "ffmpeg"),
+    ("unshare", "util-linux"),
+    ("python3", "python3"),
 ];
 
 /// Is `program` in the search path? The folders for administration programs count too: a plain user of some

@@ -12,8 +12,13 @@ repository.workspace = true
 pty-process = "0.5.4"
 # The PC's clock drives its time limits.
 embassy-time = { version = "0.5", features = ["generic-queue-64", "std"] }
+embedded-io-async = "0.7"
 embedded-io-adapters = { version = "0.7", features = ["tokio-1"] }
-tokio = { version = "1", features = ["net", "rt", "time"] }
+tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
+# For the pretended Wi-Fi.
+hand-system = { path = "../hand-system", features = ["stack"] }
+hand-wg = { path = "../hand-wg" }
+embassy-net = { version = "0.9", features = ["dhcpv4", "dns", "medium-ethernet", "medium-ip", "proto-ipv4", "tcp", "udp"] }
 
 # There `hand-web` gives the time.
 [target.'cfg(target_family = "wasm")'.dependencies]
@@ -24,7 +29,6 @@ hand-cell = { path = "../hand-cell" }
 hand-books = { path = "../hand-books" }
 hand-audio = { path = "../hand-audio" }
 hand-testkit = { path = "../hand-testkit" }
-embedded-io-async = "0.7"
 # Two ports that are connected, in place of a USB cable.
 serial2 = { version = "0.2.41", features = ["unix"] }
 sha2 = "0.11"

@@ -36,6 +36,8 @@ mod settings;
 mod speech;
 #[path = "../../hand-tags/fuzz/src/lib.rs"]
 mod tags;
+#[path = "../../hand-wg/tests/damage/mod.rs"]
+mod wg;
 
 /// A target whose samples are the stored inputs of `$crate/tests/corpus/$corpus`.
 macro_rules! stored {
@@ -132,6 +134,7 @@ pub fn all() -> Vec<Target> {
             4 << 10,
             &[b"otpauth://", b"totp/", b"&secret=", b"&digits=", b"&period=", b"%", b"%00"]
         ),
+        Target { name: "wireguard", samples: wg::samples, most: 4 << 10, words: wg::WORDS, run: wg::run },
         stored!("player-queue", "hand-player", "player_queue", player::player_queue),
         stored!("player-resume", "hand-player", "player_resume", player::player_resume),
         stored!("settings-mount", "hand-settings", "settings_mount", settings::settings_mount),

@@ -2,7 +2,7 @@
 
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Question, Screen};
-use crate::services::{Feature, Flag, Network, Pref, Radio, System};
+use crate::services::{Feature, Flag, Network, Pref, Radio, System, VpnWay};
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
@@ -151,10 +151,17 @@ impl Screen for Wifi {
         let mut area = CONTENT;
         let st = cx.sys.radio(Radio::Wifi);
         let on = st.on == Some(true);
-        let row = Row::new(cx.s.wifi).bold().last();
+        let row = Row::new(cx.s.wifi).bold();
         let row = if st.on.is_some() { row.toggle(on) } else { row.second(&st.detail) };
         if ui.row(area.take_top(ROW), &row).clicked && st.on.is_some() {
             set_radio(cx, Radio::Wifi, !on);
+        }
+        if cx.sys.built(Feature::App(Id::Vpn)) {
+            let way = cx.sys.vpn().map_or(VpnWay::Off, |v| v.way);
+            let row = Row::new(cx.s.vpn).second(cx.s.vpn_ways[way as usize]).chevron().last();
+            if ui.row(area.take_top(ROW), &row).clicked {
+                return Nav::Go(Id::Vpn, 0);
+            }
         }
         // The rule takes the row's last line, so that whole rows fit below.
         ui.c.fill(Rect::new(0, area.y - 1, area.w, 2), Ink::Black);

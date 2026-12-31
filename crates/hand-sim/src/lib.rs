@@ -8,7 +8,7 @@
 #[cfg(target_family = "wasm")]
 mod absent;
 #[cfg(target_family = "wasm")]
-use absent::{net, ssh, sync};
+use absent::{net, ssh, sync, wifi};
 
 pub mod boards;
 pub mod card;
@@ -28,6 +28,8 @@ pub mod ssh;
 #[cfg(not(target_family = "wasm"))]
 pub mod sync;
 pub mod village;
+#[cfg(not(target_family = "wasm"))]
+pub mod wifi;
 
 use hand_ui::WORDS;
 use hand_ui::tokens::screen::{HEIGHT, WIDTH};

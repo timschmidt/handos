@@ -16,6 +16,7 @@ use crate::{
     restart::{self, How},
     rune, sound, ssh,
     system::{self, System},
+    tunnel,
 };
 use core::{
     cell::Cell,
@@ -296,6 +297,7 @@ pub async fn run() {
     // The line to the network, if there is one.
     let line = net::LINE.try_get().copied();
     let nets = net::NETS.try_get().copied();
+    let vpn = tunnel::LINE.try_get().map(|l| &l.vpn);
     // And the terminal's.
     let shell_line = ssh::LINE.try_get().copied();
     let letters = post::LINE.try_get().copied();
@@ -392,8 +394,14 @@ pub async fn run() {
                 None => core::future::pending().await,
             }
         };
+        let news_of_vpn = async {
+            match vpn {
+                Some(l) => l.news().await,
+                None => core::future::pending().await,
+            }
+        };
         let news_of_post = async {
-            select(news_of_post, bluetooth::news()).await;
+            select3(news_of_post, news_of_vpn, bluetooth::news()).await;
         };
         #[cfg(feature = "cellular")]
         let news_of_post = async {
@@ -489,6 +497,12 @@ pub async fn run() {
                 }
                 nets_due = sys.nets_due().map_or(Instant::MAX, Instant::from_millis);
             }
+            // Before those that want the network, since it decides whether they get it.
+            if let Some(l) = vpn
+                && apart(|| sys.exchange_vpn(l))
+            {
+                shell.notify(sys, Notice::Changed, ms());
+            }
             boards_due = apart(|| bluetooth::trade(shell, sys, ms())).map_or(Instant::MAX, Instant::from_millis);
             if let Some(n) = lora::trade(sys) {
                 shell.notify(sys, n, ms());
@@ -496,7 +510,7 @@ pub async fn run() {
             #[cfg(feature = "cellular")]
             cell::trade(shell, sys, ms());
             if let Some(l) = letters
-                && let Some(n) = apart(|| sys.exchange_post(l, net::is_online()))
+                && let Some(n) = apart(|| sys.exchange_post(l, tunnel::is_open()))
             {
                 // As above: only a message is a reason behind the lock.
                 if n != Notice::Changed || !shell.is_locked(sys) {
@@ -507,14 +521,14 @@ pub async fn run() {
                 sys.make_room();
             }
             if let Some(l) = line
-                && apart(|| sys.exchange_net(l, net::is_online()))
+                && apart(|| sys.exchange_net(l, tunnel::is_open()))
             {
                 shell.notify(sys, Notice::Changed, ms());
             }
             // What a host says behind the lock is no reason to draw that anew.
             let seen = shell.screen() == Id::Terminal;
             if let Some(l) = shell_line
-                && apart(|| sys.exchange(l, net::is_online(), seen))
+                && apart(|| sys.exchange(l, tunnel::is_open(), seen))
             {
                 ssh::tell(&Console::link(sys));
                 if !shell.is_locked(sys) {
@@ -660,7 +674,7 @@ fn serve_stores(shell: &mut Shell, sys: &mut System, desk: &mut card::Desk, touc
         // Deleted things are not all erased yet, perhaps since before the
         // last start. It goes on when it may.
         // And a download that failed is tried again.
-        Work::Idle if net::is_online() => now + SLOWLY,
+        Work::Idle if tunnel::is_open() => now + SLOWLY,
         Work::Idle if sys.organiser.has_remains() => now + if is_alone() { RARELY } else { SLOWLY },
         Work::Idle => Instant::MAX,
         Work::More => now,

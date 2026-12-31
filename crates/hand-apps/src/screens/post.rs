@@ -43,6 +43,7 @@ fn state(cx: &Cx<'_>, p: &PostState) -> &'static str {
         _ if p.address.is_empty() => s.post_needs[1],
         PostWay::Off => s.post_ways[0],
         PostWay::Offline => s.post_ways[1],
+        PostWay::Blocked => s.vpn_waits,
         PostWay::Connecting => s.post_ways[2],
         PostWay::Failed => s.post_ways[3],
         PostWay::Open => s.post_ways[4],

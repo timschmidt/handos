@@ -3,7 +3,9 @@
 //!
 //! The mesh hears and stays silent: see [`crate::lora`]. The card's part is in
 //! [`crate::card`], the network's in [`crate::net`].
-use crate::{apps, card, dice, flash, last, memory, mic, motion, music, net, parts, port, post, rune, ssh, update};
+use crate::{
+    apps, card, dice, flash, last, memory, mic, motion, music, net, parts, port, post, rune, ssh, tunnel, update,
+};
 use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
@@ -298,6 +300,7 @@ pub fn start() -> System {
     if parts::has(parts::NET) {
         _ = net::LINE.init(memory::place(net::Line::new));
         _ = net::NETS.init(memory::place(net::Nets::new));
+        _ = tunnel::LINE.init(memory::place(tunnel::Line::default));
         ssh::prepare();
         post::prepare();
         #[cfg(feature = "bluetooth")]

@@ -98,7 +98,7 @@ esp-bootloader-esp-idf = { version = "=0.7.0", features = ["esp32s3"] }
 esp-println = { version = "=0.19.0", default-features = false, features = ["esp32s3", "jtag-serial", "critical-section"] }
 esp-alloc = { version = "=0.12.0", features = ["esp32s3", "internal-heap-stats"] }
 esp-radio = { version = "=1.0.0-rc.0", features = ["esp32s3", "wifi", "unstable"] }
-embassy-net = { version = "0.9", features = ["dhcpv4", "dns", "medium-ethernet", "proto-ipv4", "proto-ipv6", "tcp", "udp"] }
+embassy-net = { version = "0.9", features = ["dhcpv4", "dns", "medium-ethernet", "medium-ip", "proto-ipv4", "proto-ipv6", "tcp", "udp"] }
 esp-radio-rtos-driver = "=0.5.0"
 embassy-embedded-hal = "0.6"
 embassy-executor = "0.10"
@@ -202,6 +202,9 @@ overflow-checks = true
 overflow-checks = true
 
 [profile.release.package.hand-vault]
+overflow-checks = true
+
+[profile.release.package.hand-wg]
 overflow-checks = true
 
 [profile.release.package.sunset]

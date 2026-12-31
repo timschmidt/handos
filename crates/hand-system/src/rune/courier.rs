@@ -135,7 +135,7 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
 
     /// The buffer in which programs leave their state is free for a file.
     /// False if that is not possible now.
-    fn borrow_buffer(&mut self) -> bool {
+    pub(crate) fn borrow_buffer(&mut self) -> bool {
         let free = self.rune.keep(&mut self.organiser);
         if free {
             (self.rune.side.state_of, self.rune.side.state_len) = (0, 0);

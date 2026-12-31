@@ -1,7 +1,8 @@
 //! The device of the page without a page: what it keeps, what it shows, and
 //! that nothing of an earlier visit is in the way.
 
-use hand_apps::services::{Pref, Settings as _};
+use hand_apps::Id;
+use hand_apps::services::{Device as _, Feature, Pref, Settings as _};
 use hand_sim::script;
 use hand_ui::{Key, Point, Switch};
 use hand_web::device::{Device, Saved, Wish};
@@ -105,6 +106,10 @@ fn what_a_browser_cannot_do_is_not_offered() {
         for w in words {
             assert!(!v.said.contains(w), "{page} offers {w}: {}", v.said);
         }
+    }
+    // Nor by a file on the card: a `.conf` is only a text here.
+    for id in [Id::Vpn, Id::VpnEdit, Id::VpnOpened] {
+        assert!(!v.d.sim().stage.sys.built(Feature::App(id)), "{id:?}");
     }
 }
 

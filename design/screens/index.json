@@ -185,21 +185,70 @@
   "id": "17b-wifi-off",
   "group": "System",
   "note": "Wi-Fi switched off, and what switching it on does: nothing is sent before a network is joined.",
-  "black": 0.053,
+  "black": 0.056,
   "grey": false
  },
  {
   "id": "17c-wifi-looking",
   "group": "System",
   "note": "The first look takes two seconds.",
-  "black": 0.052,
+  "black": 0.055,
   "grey": false
  },
  {
   "id": "17d-wifi-none",
   "group": "System",
   "note": "Nothing is around. It goes on looking while the page is open.",
+  "black": 0.062,
+  "grey": false
+ },
+ {
+  "id": "17e-vpn",
+  "group": "System",
+  "note": "The tunnel, over WireGuard. The switch at the top holds it; the second keeps everything from going beside it. A tap on the key copies it.",
+  "black": 0.181,
+  "grey": false
+ },
+ {
+  "id": "17f-vpn-down",
+  "group": "System",
+  "note": "The server does not answer. The page says why nothing works, and what helps.",
+  "black": 0.192,
+  "grey": false
+ },
+ {
+  "id": "17g-vpn-none",
+  "group": "System",
+  "note": "Before there is a tunnel: a file from the card, or by hand.",
   "black": 0.059,
+  "grey": false
+ },
+ {
+  "id": "17h-vpn-form",
+  "group": "System",
+  "note": "Entered by hand. The key of this device is made here, and the shared one is never shown again.",
+  "black": 0.089,
+  "grey": false
+ },
+ {
+  "id": "17i-vpn-file",
+  "group": "System",
+  "note": "A .conf file, opened in Files: what it says, before it is used.",
+  "black": 0.068,
+  "grey": false
+ },
+ {
+  "id": "17j-vpn-taken",
+  "group": "System",
+  "note": "The file has served its purpose, and still holds the keys. Enter deletes it.",
+  "black": 0.072,
+  "grey": false
+ },
+ {
+  "id": "17k-vpn-refused",
+  "group": "System",
+  "note": "A file that is no tunnel, and the line that is wrong.",
+  "black": 0.052,
   "grey": false
  },
  {

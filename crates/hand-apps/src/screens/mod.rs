@@ -49,6 +49,7 @@ mod trash;
 mod update;
 mod usb;
 mod vault;
+mod vpn;
 mod walks;
 pub(crate) mod zone;
 
@@ -130,6 +131,10 @@ screens! {
     Wifi: radios::Wifi,
     /// Sheet: the password. Argument: the network's index.
     WifiJoin: radios::WifiJoin,
+    Vpn: vpn::Vpn,
+    VpnEdit: vpn::VpnEdit,
+    /// A file of the card that the owner has opened.
+    VpnOpened: vpn::VpnOpened,
     Bluetooth: keyboards::Bluetooth,
     /// Sheet: how far pairing is.
     KeyboardPair: keyboards::KeyboardPair,

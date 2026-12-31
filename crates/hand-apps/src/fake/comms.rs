@@ -2,7 +2,7 @@
 
 use super::Fake;
 use crate::services::*;
-use hand_ui::{Str, TextBuf};
+use hand_ui::{Str, TextBuf, text};
 
 const TODAY: Day = 20_811;
 const LINES: usize = 12;
@@ -27,6 +27,8 @@ pub struct Comms {
     gone_chat: Option<u32>,
     gone_node: Option<u32>,
     pub post: PostState,
+    pub vpn: Option<VpnState>,
+    pub vpn_file: VpnFile,
     /// The mesh only listens.
     pub listens: bool,
     /// No node was heard.
@@ -150,6 +152,8 @@ impl Comms {
             gone_chat: None,
             gone_node: None,
             post: PostState { open: true, port: 4242, strangers: true, name: "Alex".into(), ..PostState::default() },
+            vpn: None,
+            vpn_file: VpnFile::Nothing,
             listens: false,
             nobody: false,
             letter: Letter(Str::new()),
@@ -185,6 +189,31 @@ impl Comms {
         let p = &mut self.post;
         (p.server, p.address) = ("rns.example.org".into(), "9f3a21c4d0010203040506070809abcd".into());
         (p.on, p.by_itself, p.way, p.said) = (true, true, PostWay::Open, PostSaid::Ago(12));
+    }
+
+    /// A tunnel is set up and switched on.
+    pub fn make_vpn(&mut self, way: VpnWay) {
+        self.vpn = Some(VpnState {
+            on: way != VpnWay::Off,
+            way,
+            key: "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw=".into(),
+            agreed: (way == VpnWay::Up).then_some(1),
+            came: if way == VpnWay::Up { 1_240_000 } else { 0 },
+            went: if way == VpnWay::Up { 310_000 } else { 0 },
+            ..Self::vpn_in_file()
+        });
+    }
+
+    fn vpn_in_file() -> VpnState {
+        VpnState {
+            all: true,
+            every: true,
+            host: "vpn.example.org".into(),
+            port: 51820,
+            address: "10.9.0.2".into(),
+            shared: true,
+            ..VpnState::default()
+        }
     }
 
     /// Somebody writes there of whom nobody knows whether it is them.
@@ -399,6 +428,53 @@ impl Post for Fake {
         (t.chat.net, t.chat.name) = (Net::Reticulum, name.into());
         t.lines = [None; LINES];
         Some(6)
+    }
+}
+
+impl Vpn for Fake {
+    fn vpn(&self) -> Option<VpnState> {
+        self.comms.vpn
+    }
+    fn set_vpn(&mut self, on: bool, all: bool) {
+        if let Some(v) = &mut self.comms.vpn {
+            (v.on, v.all, v.way) = (on, all, if on { VpnWay::Up } else { VpnWay::Off });
+        }
+    }
+    fn vpn_form(&mut self) -> VpnForm {
+        let Some(v) = self.comms.vpn else { return VpnForm::default() };
+        VpnForm {
+            host: v.host,
+            peer: "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=".into(),
+            address: text!("{}/24", v.address),
+            dns: "10.9.0.1".into(),
+            nets: "10.9.0.0/24".into(),
+            keep: "25".into(),
+            ..VpnForm::default()
+        }
+    }
+    fn save_vpn(&mut self, f: &VpnForm) -> Result<(), VpnFault> {
+        if f.host.is_empty() {
+            return Err(VpnFault::Host);
+        }
+        self.comms.make_vpn(VpnWay::Off);
+        Ok(())
+    }
+    fn forget_vpn(&mut self) {
+        self.comms.vpn = None;
+    }
+    fn open_vpn_file(&mut self, _: usize) -> bool {
+        self.comms.vpn_file = VpnFile::Ready(Comms::vpn_in_file());
+        true
+    }
+    fn vpn_file(&self) -> VpnFile {
+        self.comms.vpn_file
+    }
+    fn take_vpn_file(&mut self) -> Result<(), VpnFault> {
+        self.comms.make_vpn(VpnWay::Trying);
+        Ok(())
+    }
+    fn close_vpn_file(&mut self, _: bool) {
+        self.comms.vpn_file = VpnFile::Nothing;
     }
 }
 

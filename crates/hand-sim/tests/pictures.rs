@@ -26,7 +26,7 @@ fn a_saved_picture_holds_the_frame() {
 #[test]
 fn a_script_reaches_the_same_screen_as_the_scene() {
     let mut a = Sim::fake();
-    script::run(&mut a, "open wifi; tap 80 205; type cold-boots-7", 1).unwrap();
+    script::run(&mut a, "open wifi; tap 80 239; type cold-boots-7", 1).unwrap();
     let mut b = Stage::new();
     assert!(b.play("17-wifi"));
     assert!(a.stage.frame() == b.frame());

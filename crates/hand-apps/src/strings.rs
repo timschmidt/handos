@@ -171,6 +171,72 @@ strings! {
     forget_network: &'static str = "Forget network",
     forget_ask: [&'static str; 2] = ["Forget “", "”? Its password is deleted here."],
 
+    // The tunnel
+    vpn: &'static str = "VPN",
+    // In the order of `VpnWay`.
+    vpn_ways: [&'static str; 8] = [
+        "Off", "Unlock the device first", "Waits for Wi-Fi", "Server’s name not found", "Connecting…", "Connected",
+        "The server does not answer", "Its keys are lost",
+    ],
+    vpn_waits: &'static str = "Waits for the VPN",
+    vpn_down: &'static str = "The VPN is down, and nothing may go beside it",
+    vpn_beside: &'static str = "no VPN",
+    vpn_none: &'static str = "No VPN yet",
+    vpn_none_how: &'static str = "It works with WireGuard.\nPut the .conf file for this\ndevice on the card, and open it\nin Files.",
+    vpn_by_hand: &'static str = "By hand…",
+    vpn_all: (&'static str, &'static str) = ("Nothing beside it", "While it is down, nothing is sent"),
+    vpn_every: &'static str = "It leads to every address",
+    vpn_address: &'static str = "Address",
+    vpn_agreed: &'static str = "Last keys",
+    vpn_never: &'static str = "none yet",
+    vpn_bytes: &'static str = "In / out",
+    vpn_quantum: &'static str = "Shared key",
+    vpn_shared: [&'static str; 2] = ["none, not quantum-safe", "yes, quantum-safe"],
+    vpn_key: &'static str = "This device’s key, for the server",
+    vpn_silent: &'static str = "It is tried again. Does the server know this device’s key? Was the clock wrong here? Then set it.",
+    vpn_shut: &'static str = "Until it is connected, nothing of this device goes over the Wi-Fi.",
+    vpn_broken: &'static str = "The lock was made anew since. Open the .conf file again, or forget this VPN.",
+    vpn_change: &'static str = "Change…",
+    vpn_copy: &'static str = "Copy this device’s key",
+    vpn_forget: &'static str = "Forget VPN",
+    vpn_forget_ask: &'static str = "Its keys are deleted here. From then on everything goes by the Wi-Fi alone.",
+    vpn_peer: &'static str = "Its key",
+    vpn_peer_hint: &'static str = "PublicKey",
+    vpn_shared_key: &'static str = "Shared",
+    vpn_shared_hint: [&'static str; 2] = ["PresharedKey, or none", "stays as it is"],
+    vpn_dns: &'static str = "DNS",
+    vpn_dns_hint: &'static str = "in the tunnel, or none",
+    vpn_nets: &'static str = "Leads to",
+    vpn_nets_hint: &'static str = "everything",
+    vpn_leads: [&'static str; 2] = ["some networks", "everything"],
+    vpn_keep: &'static str = "Alive, s",
+    vpn_port: &'static str = "Port",
+    // In the order of `VpnFault`.
+    vpn_faults: [&'static str; 8] = [
+        "Unlock the device first", "The server is missing", "Its key has 44 characters",
+        "The shared key: 44 characters", "Address: as 10.0.0.2/24", "DNS: one or two addresses",
+        "Leads to: as 10.0.0.0/24, …", "It could not be stored",
+    ],
+    vpn_new: &'static str = "New VPN",
+    vpn_take: &'static str = "Use it",
+    vpn_take_why: [&'static str; 2] = [
+        "It is stored on this device and switched on.",
+        "It is stored on this device and switched on, in place of the VPN that is there now.",
+    ],
+    vpn_taken: &'static str = "The VPN is set up",
+    vpn_delete_why: &'static str = "The file on the card still has its\nkeys. Whoever takes the card can\nread them.",
+    vpn_delete: &'static str = "Delete file",
+    vpn_deleted: &'static str = "File deleted for good",
+    vpn_refused_head: &'static str = "Not a VPN",
+    vpn_line: &'static str = "Line",
+    // The first four after the number of a line.
+    vpn_refused: [&'static str; 9] = [
+        "is not understood.", "begins a second server.", "has an IPv6 server. Only IPv4 works.",
+        "has too many entries.", "The PrivateKey is missing.", "The PublicKey of the server is missing.",
+        "An IPv4 Address is missing.", "The Endpoint is missing.", "The AllowedIPs are missing.",
+    ],
+    vpn_too_long: &'static str = "The file is too large.",
+
     // Bluetooth
     // In the order of `hand_system::keyboards`.
     keyboard_says: [&'static str; 12] = [

@@ -37,6 +37,7 @@ hand-term = { path = "../hand-term" }
 hand-ui = { path = "../hand-ui" }
 hand-update = { path = "../hand-update", features = ["sign"] }
 hand-vault = { path = "../hand-vault" }
+hand-wg = { path = "../hand-wg" }
 sunset = { path = "../hand-ssh/sunset", default-features = false, features = ["larger"] }
 
 bt-hci-transport = "0.1"

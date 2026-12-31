@@ -2,7 +2,7 @@ The lock and the vault of HandOS: `no_std`, no allocation, no hardware knowledge
 
 # What the lock protects against, and what not
 
-**Sealed** (encrypted, and changes are noticed): vault entries, private records, SSH keys, messages and conversations, mesh keys, the key and the server for Reticulum, Wi-Fi passwords. **Not sealed:** all other records, settings, maps, files on the card. Setup must say so.
+**Sealed** (encrypted, and changes are noticed): vault entries, private records, SSH keys, messages and conversations, mesh keys, the key and the server for Reticulum, Wi-Fi passwords, the keys and the server of the VPN. **Not sealed:** all other records, settings, maps, files on the card. Setup must say so.
 
 | Who | What they get |
 |---|---|
@@ -11,7 +11,7 @@ The lock and the vault of HandOS: `no_std`, no allocation, no hardware knowledge
 | Copies the flash (minutes, with a USB cable) | Everything not sealed at once. What is sealed is as safe as the PIN or passphrase is long; see below. |
 | Has the device, returns it | May have replaced the firmware with one that notes the PIN. Nothing here can prevent or show that, because secure boot stays off. |
 | Has the device while it is unlocked | Everything. |
-| Has it locked but running, with a probe or a freezer | **All messages**, the identities on each network, and the mesh and Wi-Fi keys; not the vault, private records or SSH keys. |
+| Has it locked but running, with a probe or a freezer | **All messages**, the identities on each network, and the mesh, Wi-Fi and VPN keys; not the vault, private records or SSH keys. |
 | Gets the owner to run their app | See "Apps from other people" below. In the worst case everything. |
 | Finds an export or a backup | What the passphrase of that file, or the recovery code, allows. |
 
@@ -34,10 +34,10 @@ A passphrase that a person made up is worth far less than its length suggests. *
 # What stays in memory while locked
 
 - **Vault, private records, SSH keys:** their keys are wiped, and so are open entries and lists, if the caller drops them. The master key and the PIN are gone as soon as unlocking is over.
-- **Mesh, Reticulum and Wi-Fi keys stay,** or the device could not reconnect or receive messages in a pocket. None of them leads to any other key. The key for Reticulum lies in the PSRAM twice, with the conversations and with the connection.
+- **Mesh, Reticulum, Wi-Fi and VPN keys stay,** or the device could not reconnect or receive messages in a pocket. None of them leads to any other key. The key for Reticulum lies in the PSRAM twice, with the conversations and with the connection.
 - **The key for messages stays too** ([`keys::Keys::messages`]), so that they can be stored as they arrive. **The lock therefore does not protect messages against somebody who can read the memory of the running device:** all of them, old and new, with names, drafts and the secrets of the owner's identities, with which one can write in the owner's name. On the screen they are hidden, and in a copied flash they are sealed like everything else; that copy shows how many there are, how long each is and when it came.
 - **A terminal that is open stays open,** so that a long work goes on in a pocket. The keys of that connection stay in memory, and so does its text, in the PSRAM: what the server has sent, up to the whole scrollback, and with it whatever the owner had it show. Nothing of it is to be seen or typed into until the device is unlocked, but whoever can read the memory reads it, and could go on in the session. The SSH key from the vault is not there: it is wiped as soon as the server has answered to it, and a login that still waits with it ends when the vault is locked. A test on the PC looks for key and password in the memory of the connection; what the compiler for the device leaves where was not looked at. The text is wiped when the owner chooses Disconnect, before a restart, and before the device goes off; when a connection breaks it stays to be read. A crash wipes nothing.
-- **After a restart nobody has typed the PIN yet, so nothing sealed works:** no known Wi-Fi network, no mesh, no connection to a Reticulum server, and no message is received or stored until the first unlocking. What was sent meanwhile comes only if the sender or the network tries again. The alternative would be to store those keys in the open.
+- **After a restart nobody has typed the PIN yet, so nothing sealed works:** no known Wi-Fi network, no VPN (and if one is on, nothing goes beside it), no mesh, no connection to a Reticulum server, and no message is received or stored until the first unlocking. What was sent meanwhile comes only if the sender or the network tries again. The alternative would be to store those keys in the open.
 - **Private records** (`hand-pim`): titles, names and hashes of phone numbers are wiped. Its index keeps, for each private record, its number, its kind, its category and its place in flash, for notes also the time of the last change. All of that is readable in a copied flash too.
 - **Private alarms** can go on ringing, without a title: number and time of up to 64 of them within the next 30 days stay in memory. Whoever reads the memory learns *when* the owner has private appointments, not which. After a restart they are silent until the first unlocking; the lock screen should say so. Alarms of ordinary events always ring.
 - [`keys::Keys::forget`] wipes everything, for switching off or on request. Together with closing the message log (`Messages::close`) this is the lock for a border or a theft, and it costs what a restart costs: no messages until the next unlocking.
@@ -75,7 +75,7 @@ Flash is not changed in place: a new version is written elsewhere, and the old o
 
 - **Vault entries** (records of kind 5 in `hand-pim`) are therefore overwritten with zeros as soon as they are changed or deleted, just like private records and messages. After a power cut or a failed write the store looks for what is left; do not say "erased" before `Store::remains` says `Gone`. What is in the trash is still there, sealed, until the trash is emptied.
 - **The lock** has its own 16 KB, where the old wrapping of the master key goes by erasing the sector.
-- **Wi-Fi passwords** are sealed, but lie in a small store beside the settings, which does not overwrite old versions. An old one, also of a network that was forgotten, can stay there for some time; it can only be read with the PIN.
+- **Wi-Fi passwords** are sealed, but lie in a small store beside the settings, which does not overwrite old versions. An old one, also of a network that was forgotten, can stay there for some time; it can only be read with the PIN. The keys of the VPN lie there too, and the same goes for them. Not sealed beside them: whether there is a VPN, whether it is on and alone, and roughly when it was last begun.
 - **This holds only on flash like ours:** plain NOR flash, where a second write may turn more ones into zeros. It does not with the chip's flash encryption switched on, nor with flash that corrects errors; the store then notices that the zeros are missing and erases the sector instead. **It is tested only against a model on the PC, and not yet on the real chip.**
 - Copies of the flash that somebody made earlier are out of reach.
 

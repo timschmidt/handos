@@ -17,6 +17,9 @@ pub mod ssh {
 pub mod sync {
     pub use super::Dock;
 }
+pub mod wifi {
+    pub use super::Wifi;
+}
 
 const NONE: &str = "a browser gives no sockets";
 
@@ -67,6 +70,14 @@ impl Dock {
         match *self {}
     }
     pub fn carry(&mut self, _: &mut Option<Volume<'static, Card>>) -> bool {
+        match *self {}
+    }
+}
+
+pub enum Wifi {}
+
+impl Wifi {
+    pub fn carry(&mut self, _: &mut Real<impl Outside>) -> bool {
         match *self {}
     }
 }

@@ -5,22 +5,18 @@
 //! the network that the owner has named: in the settings (`hand_system::nets`
 //! keeps those, and decides) or on the console, which forgets name and
 //! password with the next start.
-use crate::{card, dice, live, memory, parts, post, ssh};
+use crate::tunnel::Ways;
+use crate::{card, dice, live, memory, parts, post, ssh, tunnel};
 use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, Either3, select, select3};
-use embassy_net::{
-    Stack, StackResources,
-    dns::DnsSocket,
-    tcp::client::{TcpClient, TcpClientState},
-    udp::{PacketMetadata, UdpSocket},
-};
+use embassy_net::{Stack, tcp::client::TcpClientState};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channel, once_lock::OnceLock};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::{peripherals::WIFI, rng::Rng};
 use esp_radio::wifi::{
     AuthenticationMethod, AuthenticationMethodConfig, Config as WifiConfig, ConnectionError, ControllerConfig,
-    DisconnectReason, Interface, PowerSaveMode, WifiController,
+    DisconnectReason, PowerSaveMode, WifiController,
     scan::{ScanConfig, ScanTypeConfig},
     sta::StationConfig,
 };
@@ -36,6 +32,7 @@ use hand_system::{
     fetch,
     nets::{self, Do, News, Order, Report, Trouble, Wanted},
     online::Online,
+    tunnel::{Client, Fault as NetFault, Wrapped, ask_time},
 };
 
 /// The name of a network is at most 32 bytes long, a password 64.
@@ -54,11 +51,6 @@ pub enum Ask {
     Off,
 }
 pub static ASK: Channel<CriticalSectionRawMutex, Ask, 2> = Channel::new();
-
-/// Address, names, one connection for what is fetched, one for the terminal,
-/// one for messages, and the time.
-/// 4 KB, in PSRAM: it is not asked for much, and internal memory is short.
-const SOCKETS: usize = 6;
 
 /// Between the interface and [`fetch::run`]. 73 KB, in PSRAM.
 pub type Line = fetch::Line<CriticalSectionRawMutex>;
@@ -134,7 +126,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
     spawner.spawn(memory::far(memory::far_away(card::both())).unwrap());
     spawner.spawn(memory::far(memory::far_away(crate::put::run())).unwrap());
     spawner.spawn(memory::far(memory::far_away(crate::port::seal())).unwrap());
-    let mut stack = None;
+    let mut ways = None;
     loop {
         // Nothing runs, and nothing costs current, until somebody asks.
         let first = next().await;
@@ -167,17 +159,18 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
             println!("hand_radio does not save power: {e:?}");
         }
         println!("hand_radio wifi started_ms={}", start.elapsed().as_millis());
-        let stack = *stack.get_or_insert_with(|| {
+        let ways = *ways.get_or_insert_with(|| {
             let seed = u64::from(Rng::new().random()) << 32 | u64::from(Rng::new().random());
-            let config = embassy_net::Config::dhcpv4(Default::default());
-            let (stack, runner) =
-                embassy_net::new(Interface::station(), config, memory::place(StackResources::<SOCKETS>::new), seed);
-            spawner.spawn(carry(runner).unwrap());
-            spawner.spawn(memory::far(memory::far_away(watch(stack))).unwrap());
-            spawner.spawn(memory::far(memory::far_away(keep_time(stack))).unwrap());
-            spawner.spawn(memory::far(memory::far_away(ssh::carry(stack))).unwrap());
-            spawner.spawn(memory::far(memory::far_away(post::carry(stack))).unwrap());
-            stack
+            let (ways, tunnel) = tunnel::begin(spawner, seed);
+            spawner.spawn(memory::far(memory::far_away(watch(ways.near))).unwrap());
+            // Together, as each place for a task takes internal memory.
+            let work = async move {
+                select(keep_time(ways), tunnel).await;
+            };
+            spawner.spawn(memory::far(memory::far_away(work)).unwrap());
+            spawner.spawn(memory::far(memory::far_away(ssh::carry(ways))).unwrap());
+            spawner.spawn(memory::far(memory::far_away(post::carry(ways))).unwrap());
+            ways
         });
         let mut joined = Joined::No;
         let mut again = Instant::MAX;
@@ -245,7 +238,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
                         Some(news) => {
                             if matches!(news, News::Joined) {
                                 joined = Joined::Settings;
-                                fetch_things(spawner, stack);
+                                fetch_things(spawner, ways);
                             }
                             tell(id, news).await;
                         }
@@ -263,7 +256,7 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
                     joined = if known { Joined::Console } else { Joined::No };
                     again = if known { connect(&mut radio).await } else { Instant::MAX };
                     if known {
-                        fetch_things(spawner, stack);
+                        fetch_things(spawner, ways);
                     }
                 }
                 Ask::Leave if joined == Joined::Settings => println!("hand_error switch it off in the settings"),
@@ -287,11 +280,6 @@ pub async fn run(spawner: Spawner, mut wifi: WIFI<'static>) {
             tell(0, News::Lost).await;
         }
     }
-}
-
-#[embassy_executor::task]
-async fn carry(mut runner: embassy_net::Runner<'static, Interface>) {
-    runner.run().await
 }
 
 /// Tells the radio which network the owner wants.
@@ -424,28 +412,6 @@ async fn watch(stack: Stack<'static>) {
         .await;
 }
 
-/// A socket for one server, as `sntp` wants it.
-struct Server<'a>(UdpSocket<'a>, embassy_net::IpEndpoint);
-
-impl embedded_nal_async::ConnectedUdp for Server<'_> {
-    type Error = embedded_io_async::ErrorKind;
-
-    async fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
-        self.0.send_to(data, self.1).await.map_err(|_| embedded_io_async::ErrorKind::Other)
-    }
-
-    async fn receive_into(&mut self, buffer: &mut [u8]) -> Result<usize, Self::Error> {
-        loop {
-            // A longer one is not from a clock, and strangers do not count.
-            if let Ok((n, from)) = self.0.recv_from(buffer).await
-                && from.endpoint == self.1
-            {
-                return Ok(n);
-            }
-        }
-    }
-}
-
 struct Marks;
 
 impl hand_vault::Random for Marks {
@@ -458,25 +424,13 @@ impl hand_vault::Random for Marks {
     }
 }
 
-/// Asks one server of the list for the time.
-async fn ask_time(stack: Stack<'static>, server: &str) -> Result<sntp::Time, sntp::Error> {
-    let names = stack.dns_query(server, embassy_net::dns::DnsQueryType::A);
-    let names = with_timeout(Duration::from_secs(5), names).await.map_err(|_| sntp::Error::Timeout)?;
-    let address = names.ok().and_then(|n| n.first().copied()).ok_or(sntp::Error::Socket)?;
-    let (mut rx_meta, mut tx_meta) = ([PacketMetadata::EMPTY; 2], [PacketMetadata::EMPTY; 1]);
-    let (mut rx, mut tx) = ([0; 160], [0; 64]);
-    let mut socket = UdpSocket::new(stack, &mut rx_meta, &mut rx, &mut tx_meta, &mut tx);
-    socket.bind(0).map_err(|_| sntp::Error::Socket)?;
-    sntp::ask(&mut Server(socket, (address, sntp::PORT).into()), &mut Marks).await
-}
-
 /// Keeps the clock right while there is a network, unless the owner sets it.
 /// `sntp` says how often a server may be asked.
-async fn keep_time(stack: Stack<'static>) {
+async fn keep_time(ways: Ways) {
     let (mut failed, mut from) = (0u32, 0);
     let mut due = Instant::MIN;
     loop {
-        ONLINE.until(true).await;
+        ways.open.until(true).await;
         if !live::wants_network_time() {
             live::NET_CLOCK.wait().await;
             continue;
@@ -489,7 +443,7 @@ async fn keep_time(stack: Stack<'static>) {
         let mut last = None;
         // Three, so that one that is wrong is outvoted; others each time.
         for i in 0..3 {
-            match ask_time(stack, sntp::DEFAULT[(from + i) % sntp::DEFAULT.len()]).await {
+            match ask_time(ways, sntp::DEFAULT[(from + i) % sntp::DEFAULT.len()], &mut Marks).await {
                 Ok(t) => _ = times.push(t),
                 Err(e) => last = Some(e),
             }
@@ -553,13 +507,13 @@ static TODAY: Today = Today;
 const TLS_HEAP: usize = 28 * 1024;
 
 /// Opens connections only while there is memory for them.
-struct Careful(TcpClient<'static, 1, 2048, 8192>);
+struct Careful(Client<'static, CriticalSectionRawMutex, 1, 2048, 8192>);
 
 /// So that "too little memory" does not look like a fault of the network.
 #[derive(Debug)]
 enum Fault {
     Memory,
-    Net(embassy_net::tcp::Error),
+    Net(NetFault),
 }
 
 impl core::fmt::Display for Fault {
@@ -580,7 +534,7 @@ impl embedded_io_async::Error for Fault {
 }
 
 struct Connection<'a>(
-    embassy_net::tcp::client::TcpConnection<'a, 1, 2048, 8192>,
+    Wrapped<'a, 1, 2048, 8192>,
     #[expect(dead_code, reason = "ends with the connection")] Option<crate::bluetooth::Resting>,
 );
 
@@ -623,7 +577,7 @@ impl embedded_nal_async::TcpConnect for Careful {
 }
 
 /// Starts the task that fetches, once. Everything large goes to PSRAM.
-fn fetch_things(spawner: Spawner, stack: Stack<'static>) {
+fn fetch_things(spawner: Spawner, ways: Ways) {
     static STARTED: AtomicBool = AtomicBool::new(false);
     let Some(line) = LINE.try_get().filter(|_| !STARTED.swap(true, Ordering::Relaxed)) else { return };
     #[cfg(feature = "tls")]
@@ -632,8 +586,8 @@ fn fetch_things(spawner: Spawner, stack: Stack<'static>) {
         Err(e) => return println!("hand_error https {e:?}"),
     };
     let state = memory::place(TcpClientState::<1, 2048, 8192>::new);
-    let tcp = memory::place(|| Careful(TcpClient::new(stack, state)));
-    let dns = memory::place(|| DnsSocket::new(stack));
+    let tcp = memory::place(|| Careful(Client::new(ways, state)));
+    let dns = memory::place(|| ways);
     let buffers = memory::place(Buffers::new);
     #[cfg(feature = "tls")]
     let client = memory::place(|| http::Client::new(tcp, dns, tls, buffers));

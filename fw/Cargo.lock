@@ -2190,6 +2190,8 @@ dependencies = [
  "hand-ui",
  "hand-update",
  "hand-vault",
+ "hand-wg",
+ "heapless",
  "log",
  "zeroize",
 ]
@@ -2245,6 +2247,16 @@ dependencies = [
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "sha2",
+ "zeroize",
+]
+
+[[package]]
+name = "hand-wg"
+version = "0.1.0"
+dependencies = [
+ "blake2",
+ "chacha20poly1305",
+ "x25519-dalek",
  "zeroize",
 ]
 

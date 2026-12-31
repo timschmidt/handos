@@ -198,6 +198,8 @@ pub struct Downloads {
     /// Until then no area is cut out.
     rests: u64,
     online: bool,
+    /// It is the tunnel that does not work.
+    blocked: bool,
     card: bool,
     ms: u64,
     /// The server or the jobs are not as they were stored.
@@ -228,6 +230,7 @@ impl Downloads {
             leftover: None,
             rests: 0,
             online: false,
+            blocked: false,
             card: false,
             ms: 0,
             changed: false,
@@ -244,7 +247,7 @@ impl Downloads {
             Listed::Yes(_) if self.sources[0].is_none() => s.net_troubles[6],
             Listed::Yes(_) => "",
             Listed::No(e, _) => reason(e, s),
-            _ if !self.online => s.no_network,
+            _ if !self.online => self.why_offline(s),
             _ => s.asking,
         };
         // An answer that is no list came over the same connection.
@@ -381,12 +384,20 @@ impl Downloads {
         self.jobs.iter().flatten()
     }
 
+    pub(crate) fn set_blocked(&mut self, blocked: bool) {
+        self.blocked = blocked;
+    }
+
+    fn why_offline(&self, s: &Strings) -> &'static str {
+        if self.blocked { s.vpn_waits } else { s.no_network }
+    }
+
     /// What stands in the way of this one.
     pub(crate) fn trouble(&self, j: &Job, s: &Strings) -> &'static str {
         match j.failed {
             Some(e) => reason(e, s),
             None if !self.card => s.no_card,
-            None if !self.online => s.no_network,
+            None if !self.online => self.why_offline(s),
             None => match self.listed {
                 Listed::No(e, _) => reason(e, s),
                 _ if self.server.is_empty() => s.no_source,

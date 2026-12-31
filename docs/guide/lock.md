@@ -14,7 +14,7 @@ How to know the real one: the line at the top is black from edge to edge, with a
 | notes and other records that you made private | all other notes |
 | SSH keys | settings and saved maps |
 | messages and the keys of the mesh | your own apps and their data |
-| passwords of Wi-Fi networks | every file on the card |
+| passwords of Wi-Fi networks, and the keys of the VPN | every file on the card |
 
 What stands at the right cannot be seen on the screen of a locked device. But whoever takes the card out can read it, and whoever copies the memory of the device with a cable can read all of the right side.
 
@@ -57,6 +57,7 @@ Whoever can listen on a line can keep what they hear, though they cannot read it
 | the sync with your computer, and the pairing | yes |
 | the terminal (SSH) | yes, if the server can do it too; the device asks you when it cannot |
 | https: maps, and what your apps fetch | yes, if the server can do it too |
+| the VPN | yes, if it has a [shared key](vpn.md#the-shared-key-and-quantum-computers); otherwise no |
 | messages by Reticulum, and what MeshCore sends | no. Others have laid down how these work, and we cannot change it alone |
 | Wi-Fi itself, between the device and the router | hardly a question of such computers: whoever learns the password of the network can read much of it today |
 

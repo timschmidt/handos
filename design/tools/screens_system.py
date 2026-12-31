@@ -354,13 +354,18 @@ def notif(c):
     c.rect(0, 44, W, 2, Wh)
 
 
+def vpn_row(c, state):
+    ui.row(c, TOP + ROW, "VPN", state, chev=True, rule=False)
+    c.rect(0, TOP + 2 * ROW - 1, W, 2)
+
+
 @screen("17-wifi", "Joining a network. The password is visible as typed: the keyboard is small and the screen is private.")
 def wifi(c):
     ui.title(c, "Wi-Fi", back=True)
     ui.row(c, TOP, "Wi-Fi", toggle=True, bold=True)
-    c.rect(0, TOP + 32, W, 2)
+    vpn_row(c, "Off")
     for i, (a, b, n, lk) in enumerate((("Attic", "Connected", 4, 1), ("Harbour Guest", "Open", 3, 0), ("lindqvist-5", "Saved", 2, 1), ("Printer 4F", "WPA2", 2, 1), ("ridge-hut", "WPA3", 1, 1))):
-        y = TOP + 34 + i * ROW
+        y = TOP + 2 * ROW + 1 + i * ROW
         ui.row(c, y, a, b, bold=i == 0)
         c.icon(I.cells(n), 220, y + 10)
         if lk:
@@ -372,7 +377,7 @@ def wifi(c):
 def no_wifi(c, on, head, why, icons=ui.STATE):
     ui.title(c, "Wi-Fi", icons, back=True)
     ui.row(c, TOP, "Wi-Fi", toggle=on, bold=True)
-    c.rect(0, TOP + 32, W, 2)
+    vpn_row(c, "Off")
     ui.empty(c, "satellite", head, why)
 
 
@@ -389,6 +394,87 @@ def wifi_looking(c):
 @screen("17d-wifi-none", "Nothing is around. It goes on looking while the page is open.")
 def wifi_none(c):
     no_wifi(c, True, "No networks found", "It goes on looking\nwhile this page is open.")
+
+
+# -- The tunnel ----------------------------------------------------------------
+KEY = ("HIgo9xNzJMWLKASShiTqIy", "bxZ0U3wGLiUeJ1PKf8ykw=")
+
+
+def facts(c, y, lines):
+    for name, what in lines:
+        c.text(8, y, name, "smallb")
+        c.text(82, y, what, "small")
+        y += 17
+    return y
+
+
+def vpn(c, state, agreed, bytes_, why=""):
+    ui.title(c, "VPN", back=True)
+    ui.row(c, TOP, "VPN", state, bold=True, toggle=True, sel=True)
+    ui.row(c, TOP + ROW, "Nothing beside it", "It leads to every address", toggle=True, rule=False)
+    c.rect(0, TOP + 2 * ROW - 1, W, 2)
+    y = facts(c, TOP + 2 * ROW + 11, (("Server", "vpn.example.org:51820"), ("Address", "10.9.0.2"), ("Last keys", agreed), ("In / out", bytes_), ("Shared key", "yes, quantum-safe")))
+    c.text(8, y, "This device’s key, for the server", "smallb")
+    for i, s in enumerate(KEY):
+        c.text(8, y + 15 * (i + 1), s)
+    if why:
+        c.dots(8, y + 50, 224)
+        c.para(8, y + 57, why, 224, "small", lead=13)
+    ui.bar(c, "Change…")
+
+
+@screen("17e-vpn", "The tunnel, over WireGuard. The switch at the top holds it; the second keeps everything from going beside it. A tap on the key copies it.")
+def vpn_up(c):
+    vpn(c, "Connected", "1 min ago", "1.2 MB / 310 kB")
+
+
+@screen("17f-vpn-down", "The server does not answer. The page says why nothing works, and what helps.")
+def vpn_down(c):
+    vpn(c, "The server does not answer", "none yet", "0 B / 0 B", "It is tried again. Does the server know this device’s key? Was the clock wrong here? Then set it.")
+
+
+@screen("17g-vpn-none", "Before there is a tunnel: a file from the card, or by hand.")
+def vpn_none(c):
+    ui.title(c, "VPN", back=True)
+    ui.empty(c, "vault", "No VPN yet", "It works with WireGuard.\nPut the .conf file for this\ndevice on the card, and open it\nin Files.")
+    ui.bar(c, "By hand…", right=("Files",))
+
+
+@screen("17h-vpn-form", "Entered by hand. The key of this device is made here, and the shared one is never shown again.")
+def vpn_form(c):
+    ui.title(c, "VPN", back=True)
+    lines = (("Server", "vpn.example.org", ""), ("Its key", "xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=", ""), ("Shared", "", "stays as it is"), ("Address", "10.9.0.2/24", ""),
+             ("DNS", "10.9.0.1", ""), ("Leads to", "10.9.0.0/24", ""), ("Port", "", "51820"))
+    for i, (name, text, ph) in enumerate(lines):
+        y = TOP + 5 + 31 * i
+        c.text(8, y + 9, name, "smallb")
+        ui.field(c, 74, y, 62 if name == "Port" else 158, text, False, 26, ph=ph)
+    c.text(144, y + 9, "Alive, s", "smallb")
+    ui.field(c, 192, y, 40, "25", False, 26)
+    ui.bar(c, "Save")
+
+
+@screen("17i-vpn-file", "A .conf file, opened in Files: what it says, before it is used.")
+def vpn_file(c):
+    ui.title(c, "New VPN", back=True)
+    y = facts(c, TOP + 12, (("Server", "vpn.example.org:51820"), ("Address", "10.9.0.2"), ("Leads to", "everything"), ("Shared key", "yes, quantum-safe")))
+    c.dots(8, y + 2, 224)
+    c.para(8, y + 12, "It is stored on this device and switched on.", 224, lead=15)
+    ui.bar(c, ("Use it", {"default": True}), right=("Cancel",))
+
+
+@screen("17j-vpn-taken", "The file has served its purpose, and still holds the keys. Enter deletes it.")
+def vpn_taken(c):
+    ui.title(c, "New VPN", back=True)
+    ui.empty(c, "vault", "The VPN is set up", "The file on the card still has its\nkeys. Whoever takes the card can\nread them.")
+    ui.bar(c, ("Delete file", {"default": True}), right=("Keep",))
+
+
+@screen("17k-vpn-refused", "A file that is no tunnel, and the line that is wrong.")
+def vpn_refused(c):
+    ui.title(c, "New VPN", back=True)
+    ui.empty(c, "vault", "Not a VPN", "Line 7 is not understood.")
+    ui.bar(c, ("Back", {"default": True}))
 
 
 @screen("18-alarm", "An alarm. It wakes the device from standby, vibrates and, on the audio model, sounds. Any key snoozes; Stop needs a tap or S.")
