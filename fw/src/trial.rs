@@ -19,6 +19,7 @@ pub fn is_on() -> bool {
 pub async fn begin() {
     let Some(mut data) = flash::area(flash::OTADATA) else { return println!("hand_error no boot data") };
     let begun = hand_trial::begin(&mut data, 0, flash::running()).await;
+    crate::say::mark("hand_trial slot=");
     println!("hand_trial slot={} {begun:?}", flash::running());
     match begun {
         Ok(Begin::Trial { .. } | Begin::NoWayBack) => ON_TRIAL.store(true, Ordering::Relaxed),

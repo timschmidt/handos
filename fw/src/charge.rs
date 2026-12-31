@@ -64,6 +64,7 @@ pub async fn keep(bus: &'static Bus) {
         println!("hand_charge start failed {e:?}");
         Timer::after_millis(200).await;
     }
+    crate::say::mark("hand_charge limits set");
     println!("hand_charge limits set {SETTINGS:?}");
     SAFE.signal(());
     println!("hand_charge {:?}", charger.measure().await);
