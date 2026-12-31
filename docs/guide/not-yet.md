@@ -22,7 +22,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 
 These are in the firmware and work in the simulator. On the device they have not run at all, or only for a moment:
 
-- messages by Reticulum, short and long: its pages were opened on the device, but only without a network
+- messages by Reticulum: short and long ones went both ways on the device, with one other program in the same network
 - the terminal: on the device it was tried with one server that was made for the trial, by password. Logging in by a key was tried in the simulator only
 - the music player: it ran, but nobody has listened to it yet
 - a card that is put in or taken out while the device runs: it looks for it every few seconds while you use it, and tells you
