@@ -35,6 +35,7 @@ pub mod guard;
 #[cfg(feature = "host")]
 pub mod host;
 pub mod line;
+#[cfg(feature = "host")]
 pub mod trace;
 
 pub use bond::{Address, Bond, Name};
