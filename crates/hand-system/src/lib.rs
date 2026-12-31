@@ -43,6 +43,7 @@ mod carry;
 pub mod clock;
 mod clocks;
 pub mod dictaphone;
+pub mod doze;
 pub mod fetch;
 pub mod folder;
 pub mod gallery;

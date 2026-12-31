@@ -1475,10 +1475,12 @@ dependencies = [
  "hand-sync",
  "hand-tags",
  "hand-term",
+ "hand-testkit",
  "hand-ui",
  "hand-update",
  "hand-vault",
  "log",
+ "proptest",
  "sha2",
  "zeroize",
 ]
