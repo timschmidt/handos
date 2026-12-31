@@ -1036,6 +1036,8 @@ forward!(talk: Messages {
         })
     }
     fn letter(&mut self, number: u32) -> Option<&mut dyn TextBuf> {
+        // Its messages go a little later than the conversation.
+        self.letter_chat(number)?;
         self.mail.letter(number)
     }
     fn letter_chat(&self, number: u32) -> Option<u32> {

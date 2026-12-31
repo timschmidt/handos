@@ -49,13 +49,13 @@ fn memory_is_as_stated() {
         ("tracks and places", size_of::<Shelf>(), 66),
         ("map easel", size_of::<Easel>(), 64),
         ("terminal", size_of::<Paper>(), 150),
-        ("messages", size_of::<Letters>(), if hand_system::talk::NUMBERS > 0 { 193 } else { 157 }),
-        ("their store", size_of::<Bag>(), 146),
+        ("messages", size_of::<Letters>(), if hand_system::talk::NUMBERS > 0 { 204 } else { 169 }),
+        ("their store", size_of::<Bag>(), 156),
         ("vault", size_of::<Safe>(), 211),
         ("SSH", size_of::<Buffers>(), 30),
         ("Line", size_of::<Line<NoopRawMutex>>(), 14),
-        ("Reticulum", size_of::<post::Buffers>(), 40),
-        ("its line", size_of::<post::Line<NoopRawMutex>>(), 9),
+        ("Reticulum", size_of::<post::Buffers>(), 63),
+        ("its line", size_of::<post::Line<NoopRawMutex>>(), 16),
         #[cfg(feature = "cellular")]
         ("telephone", size_of::<hand_system::cell::Line<NoopRawMutex>>() + size_of::<hand_system::cell::Work>(), 17),
         ("Keeper", size_of::<Keeper<'_, Flash>>(), 3),
@@ -76,8 +76,10 @@ fn memory_is_as_stated() {
         ("Mail", size_of::<Mail<'_, Flash>>(), 3),
         ("Bare", size_of::<hand_system::Bare>(), 5),
     ];
-    for (name, bytes, kb) in all {
+    for (name, bytes, _) in all {
         println!("{name}: {bytes}");
+    }
+    for (name, bytes, kb) in all {
         assert!(bytes <= kb * 1024, "{name}: {bytes} bytes");
     }
 }

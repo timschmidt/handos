@@ -4,14 +4,14 @@ mod net;
 
 use hand_rns::announce::{Contents, Stamp};
 use hand_rns::identity::Identity;
-use hand_rns::link::Event;
+use hand_rns::link::State;
 use hand_rns::lxmf::{self, Draft, Message, Profile};
 use hand_rns::node::{self, Node};
 use hand_rns::packet::{Kind, Packet, PacketBuf, context};
-use hand_rns::resource::{Outgoing, buffer_len};
-use hand_rns::stamp::{LinkSearch, Work};
-use hand_system::post::{Became, Known, Told, Way};
-use net::{Clock, DAY, Device, Dice, account, all, pass};
+use hand_rns::msgpack::Writer;
+use hand_rns::stamp::Work;
+use hand_system::post::{Became, Known, Told, TooLarge, Way};
+use net::{Caller, Clock, DAY, Device, Dice, account, all, pass};
 
 fn two() -> (Clock, Device, Device) {
     let clock = Clock::default();
@@ -349,62 +349,169 @@ fn who_wants_no_strangers_hears_none_of_them() {
 #[test]
 fn longer_messages_come_over_a_link() {
     let clock = Clock::default();
-    let (mut a, mut x) = (Device::new(&clock, "Anna"), Other::new());
-    x.meet(&clock, &mut a);
-    a.give(x.announce("X", Work::NONE, DAY).as_bytes());
-    let to = a.address();
-    let keys = LinkSearch::new(&to, Work::LINK, &mut Dice).run();
-    let (i, ask) = x.node.open_link(&to, keys, clock.ms()).unwrap();
-    a.give(ask.as_bytes());
+    let (mut a, mut x) = (Device::new(&clock, "Anna"), Caller::new());
+    x.call(&clock, &mut a);
+    a.line.set_known(2, Some(Known { address: x.address(), mine: false, public: Some(*x.me.public()) }));
     let words: String = (0..500).map(|i| format!("{i} ")).collect();
-    let cases = [("", "Short".to_string(), 1), ("Title", words, 1), ("", "y".repeat(4300), 1), ("", "y".repeat(4500), 0)];
-    let mut open = false;
-    for (n, (title, text, letters)) in cases.into_iter().enumerate() {
-        let raw = x.written(&a, DAY + n as u32, title, &text);
-        let mut b = vec![0; buffer_len(raw.len())];
-        let mut resource: Option<Outgoing> = None;
-        let (mut proven, mut refused, mut begun) = (false, false, false);
-        for _ in 0..300 {
-            let mut to_a = vec![];
-            pass(&clock, &mut [&mut a], 20, |_, p| {
-                to_a.push(p.to_vec());
-                false
-            });
-            for p in to_a {
-                let mut out = [0; 500];
-                let Ok((event, reply)) = x.node.receive(&p, 0, clock.ms(), &mut Dice, &mut out) else { continue };
-                reply.iter().for_each(|r| a.give(r.as_bytes()));
-                let node::Event::Link { event, .. } = event else { continue };
-                match event {
-                    Event::Opened => open = true,
-                    Event::Proof(_) => proven = true,
-                    Event::ResourceProof(p) => proven = resource.as_ref().unwrap().proven(p),
-                    Event::Content { context: context::RESOURCE_REQUEST, data } => {
-                        let r = resource.as_mut().unwrap();
-                        let mut w = r.wanted(data).unwrap();
-                        while let Some(p) = r.answer(x.node.link(i).unwrap(), &mut w, &mut Dice).unwrap() {
-                            a.give(p.as_bytes());
-                        }
-                    }
-                    Event::Content { context: context::RESOURCE_REFUSE, .. } => refused = true,
-                    _ => {}
-                }
-            }
-            if open && !begun {
-                begun = true;
-                let l = x.node.link(i).unwrap();
-                if raw.len() <= l.max_data() {
-                    a.give(l.seal(0, &[&raw], &mut Dice).unwrap().as_bytes());
-                } else {
-                    let r = Outgoing::new(l, &[&raw], hand_rns::resource::Purpose::Data, &mut b, &mut Dice).unwrap();
-                    a.give(r.offer(l, &mut Dice).unwrap().as_bytes());
-                    resource = Some(r);
-                }
-            }
+    let cases = [
+        ("", "Short".to_string(), true),
+        ("Title", words, true),
+        ("", "y".repeat(4300), true),
+        ("", "y".repeat(4500), false),
+        ("", "y".repeat(400_000), false),
+    ];
+    for (n, (title, text, fits)) in cases.into_iter().enumerate() {
+        let raw = x.written(a.address(), DAY + n as u32, title, &text);
+        x.send(&a, &raw);
+        x.pass(&clock, &mut a, 6_000);
+        assert_eq!((a.letters.len(), x.proven, x.refused), (fits.into(), fits, !fits), "{title} {n}");
+        for l in a.letters.drain(..) {
+            assert!(l.proven && l.time == DAY + n as u32 && l.text.ends_with(&text));
+            assert_eq!(l.text.starts_with("Title\n"), !title.is_empty());
         }
-        assert_eq!((a.letters.len(), proven, refused), (letters, letters > 0, letters == 0), "{title} {n}");
-        assert!(a.letters.drain(..).all(|p| p.proven && p.time == DAY + n as u32));
     }
+    assert!(a.large.is_empty(), "strangers may want what they like");
+}
+
+/// The owner hears of what their own people could not send, if those say who
+/// they are.
+#[test]
+fn what_a_friend_cannot_send_is_told() {
+    let clock = Clock::default();
+    let (mut a, mut x) = (Device::new(&clock, "Anna"), Caller::new());
+    a.line.set_known(2, Some(Known { address: x.address(), mine: true, public: Some(*x.me.public()) }));
+    x.call(&clock, &mut a);
+    let raw = x.written(a.address(), DAY, "", &"y".repeat(52_000));
+    x.send(&a, &raw);
+    x.pass(&clock, &mut a, 1_000);
+    assert!(x.refused && a.large.is_empty(), "nobody knows yet whose link this is");
+    x.identify(&a);
+    x.send(&a, &raw);
+    x.pass(&clock, &mut a, 1_000);
+    assert!(x.refused);
+    assert_eq!(a.large, [TooLarge { from: x.address(), bytes: raw.len() as u32 }]);
+    // A message that was checked says it as well.
+    x.call(&clock, &mut a);
+    x.send(&a, &x.written(a.address(), DAY, "", "Hello"));
+    x.pass(&clock, &mut a, 1_000);
+    x.send(&a, &raw);
+    x.pass(&clock, &mut a, 1_000);
+    assert_eq!((a.letters.len(), a.large.len()), (1, 2));
+}
+
+/// An offer as anybody can write one.
+fn offer(transfer: u32, size: u32, parts: u32, flags: u32, map: &[u8]) -> Vec<u8> {
+    let mut b = [0; 431];
+    let mut w = Writer::new(&mut b);
+    w.map(11).str("t").uint(transfer).str("d").uint(size).str("n").uint(parts).str("h").bin(&[7; 32]);
+    w.str("r").bin(&[1; 4]).str("o").bin(&[7; 32]).str("i").uint(1).str("l").uint(1).str("q").nil();
+    w.str("f").uint(flags).str("m").bin(map);
+    let n = w.finish().unwrap();
+    b[..n].to_vec()
+}
+
+/// Whoever lies about sizes, sends rubbish or falls silent: it ends, the place
+/// is free again, and a friend gets through at once.
+#[test]
+fn liars_do_no_harm() {
+    let (clock, mut a, mut b) = acquainted();
+    let mut x = Caller::new();
+    x.call(&clock, &mut a);
+    let map = [9; 40];
+    let offers = [
+        offer(4000, 4_000_000_000, 9, 1, &map),
+        offer(4_000_000_000, 4000, 9, 1, &map),
+        offer(4000, 4000, 4_000_000_000, 1, &map),
+        offer(4000, 4000, 0, 1, &map),
+        offer(0, 0, 0, 1, &[]),
+        offer(0, 0, 1, 1, &map[..4]),
+        offer(4000, 4000, 9, 1, &map),
+        offer(4000, 4000, 9, 1, &map[..36]),
+        offer(4000, 4400, 9, 3, &map[..36]),
+        offer(4000, 1, 9, 3, &map[..36]),
+        offer(4000, 4000, 9, 1, &map[..3]),
+        offer(4000, 4000, 9, 0, &map[..36]),
+        offer(4000, 4000, 9, 255, &map[..36]),
+    ];
+    let mut n = 0;
+    for o in &offers {
+        x.say(&a, context::RESOURCE_OFFER, o);
+        x.pass(&clock, &mut a, 200);
+        for _ in 0..20 {
+            let part: Vec<u8> = [&[0x0c, 0][..], &x.node.link(x.link).unwrap().id(), &[context::RESOURCE_PART], &[5; 464]].concat();
+            a.give(&part);
+        }
+        x.pass(&clock, &mut a, 200);
+        n += 1;
+        b.send(n, a.address(), DAY + n, &long(4000));
+        // Ben's links are known to be his only after the first message.
+        pass(&clock, &mut [&mut a, &mut b], 100_000, all);
+        assert_eq!((a.letters.len(), b.became.last()), (n as usize, Some(&(n, Became::Delivered))), "{o:?}");
+        assert!(a.letters.iter().all(|l| l.from == b.address()));
+        if x.node.link(x.link).unwrap().state() != State::Open || clock.ms() > 60_000 {
+            x.call(&clock, &mut a);
+        }
+    }
+    // One that never sends what it has promised, and one that sends something else.
+    let (raw, id) = (x.written(a.address(), DAY, "", &long(4000)), x.address());
+    x.lies = true;
+    x.send(&a, &raw);
+    x.pass(&clock, &mut a, 120_000);
+    assert!(!x.proven && (2..=11).contains(&x.asked), "{}", x.asked);
+    x.lies = false;
+    x.call(&clock, &mut a);
+    x.send(&a, &raw);
+    x.pass(&clock, &mut a, 20_000);
+    assert_eq!((x.proven, a.letters.last().unwrap().from), (true, id), "it is as good as before");
+}
+
+/// While a stranger holds the only place for something long, a friend takes it.
+#[test]
+fn a_friend_goes_before_a_stranger() {
+    let clock = Clock::default();
+    let (mut a, mut x, mut f) = (Device::new(&clock, "Anna"), Caller::new(), Caller::new());
+    a.line.set_known(2, Some(Known { address: f.address(), mine: true, public: Some(*f.me.public()) }));
+    x.call(&clock, &mut a);
+    f.call(&clock, &mut a);
+    f.identify(&a);
+    x.say(&a, context::RESOURCE_OFFER, &offer(4000, 4000, 9, 1, &[9; 36]));
+    x.pass(&clock, &mut a, 500);
+    let raw = f.written(a.address(), DAY, "", &long(4000));
+    f.send(&a, &raw);
+    f.pass(&clock, &mut a, 500);
+    assert!(!f.proven && !f.refused, "it is not said no: the place is just made free");
+    f.send(&a, &raw);
+    f.pass(&clock, &mut a, 2_000);
+    assert_eq!((f.proven, a.letters.len()), (true, 1));
+    // And a stranger does not take it from a friend.
+    x.send(&a, &x.written(a.address(), DAY, "", &long(4000)));
+    x.pass(&clock, &mut a, 10_000);
+    assert!(x.proven);
+}
+
+/// A crowd sends as much as it can. What is taken of it has a limit, and what
+/// friends send is not a part of that.
+#[test]
+fn strangers_have_a_budget() {
+    let (clock, mut a, mut b) = acquainted();
+    let (mut taken, mut refused) = (0, 0);
+    for _ in 0..30 {
+        let mut x = Caller::new();
+        x.call(&clock, &mut a);
+        let raw = x.written(a.address(), DAY, "", &long(4000));
+        x.send(&a, &raw);
+        x.pass(&clock, &mut a, 12_000);
+        taken += u32::from(x.proven);
+        refused += u32::from(x.refused);
+        // It goes without a word, and the next one gets its link.
+        x.leave(&a);
+    }
+    assert_eq!((taken, refused), (8, 22), "32 kB, and a little more with time");
+    for n in 1..=12 {
+        b.send(n, a.address(), DAY + n, &long(4000));
+        pass(&clock, &mut [&mut a, &mut b], 60_000, all);
+    }
+    assert_eq!(b.became.iter().filter(|b| b.1 == Became::Delivered).count(), 12, "{:?}", b.became);
 }
 
 /// Anna and Ben know each other, and she has a long text for him.

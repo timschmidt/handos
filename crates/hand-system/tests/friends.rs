@@ -394,6 +394,229 @@ fn strangers_can_be_turned_away() {
     assert_eq!((a.sys().unread(), a.banners()), (1, 1));
 }
 
+/// A text of `n` bytes with a word at its end that is nowhere else in it.
+fn long(n: usize) -> String {
+    let mut all: String = (0..n).map(|i| format!("{i}. Grüße, ")).take(n / 8).collect();
+    all.truncate(all.floor_char_boundary(n - 7));
+    all += " zebra!";
+    let rest = n - all.len();
+    all + &"!".repeat(rest)
+}
+
+impl Whole {
+    /// Types it as fast as the field takes it, and sends it.
+    fn write_long(&mut self, chat: u32, text: &str) {
+        let s = self.sys();
+        for part in text.as_bytes().chunks(500) {
+            // Not every part ends with a character.
+            let d = s.draft(chat).unwrap();
+            let at = d.text().len();
+            let end = text.floor_char_boundary(at + part.len());
+            assert!(d.splice(at..at, &text[at..end]));
+        }
+        let d = s.draft(chat).unwrap();
+        let at = d.text().len();
+        assert!(d.splice(at..at, &text[at..]) && d.text() == text);
+        s.send(chat);
+    }
+
+    /// The whole text of the newest message.
+    fn read(&mut self, chat: u32) -> String {
+        let l = self.lines(chat)[0];
+        let Some((n, number)) = l.whole else { return l.text.to_string() };
+        assert_eq!(self.sys().letter_chat(number), Some(chat));
+        let t = self.sys().letter(number).unwrap();
+        assert!(t.text().starts_with(&*l.text) && t.text().len() == usize::from(n));
+        assert!(!t.splice(0..1, ""), "what was written stays as it is");
+        t.text().into()
+    }
+
+    fn found(&mut self, what: &str) -> Vec<String> {
+        let mut all = vec![];
+        self.sys().find(what, &mut |h| all.extend((h.kind == hand_apps::services::Kind::Message).then(|| h.detail.to_string())));
+        all
+    }
+}
+
+#[test]
+fn a_long_message_goes_from_screen_to_screen() {
+    let (clock, parts, mut a, mut b) = two();
+    let (to, text) = (b.address(), long(4096));
+    let chat = a.sys().write_to(&to, "Ben").unwrap();
+    assert_eq!(a.sys().limit(chat), 4096);
+    a.write_long(chat, &text);
+    assert_eq!(a.read(chat), text);
+    assert_eq!(a.sys().draft(chat).unwrap().text(), "");
+    assert_eq!(a.lines(chat)[0].delivery, Some(Delivery::Waiting));
+    go(&clock, &mut [&mut a, &mut b], 90_000, all);
+    assert_eq!(a.lines(chat)[0].delivery, Some(Delivery::Delivered));
+    let theirs = b.chat_of("Anna").unwrap();
+    assert!((theirs.unread, theirs.stranger) == (1, true) && text.starts_with(&*theirs.text));
+    assert_eq!((b.read(theirs.id), b.banners(), b.lines(theirs.id).len()), (text.clone(), 1, 1));
+    // The search knows also what is not in the bubble, and shows it.
+    assert_eq!(b.found("zebr"), ["…zebra!"]);
+    assert!(b.found("quagga").is_empty());
+    // One byte more stays where it was written.
+    a.sys().draft(chat).unwrap().splice(0..0, &text);
+    assert!(!a.sys().draft(chat).unwrap().splice(0..0, "x"));
+    a.sys().draft(chat).unwrap().splice(0..4096, "");
+    // All of it is there after a restart, and goes with the conversation.
+    b.save();
+    drop(b);
+    let mut b = Whole::start(&parts[1], &clock);
+    let theirs = b.chat_of("Anna").unwrap().id;
+    assert_eq!((b.read(theirs), b.found("zebra")), (text, vec!["…zebra!".to_string()]));
+    let number = b.lines(theirs)[0].whole.unwrap().1;
+    b.sys().delete_chat(theirs);
+    assert_eq!((b.sys().letter_chat(number), b.found("zebra").len()), (None, 0));
+    assert!(b.sys().restore_chat() && b.sys().letter_chat(number).is_some());
+    b.sys().delete_chat(theirs);
+    b.save();
+    assert!(b.sys().letter_chat(number).is_none() && b.sys().letter(number).is_none());
+}
+
+/// Switched off at some moment of a long message, on either side: it goes on,
+/// is there once, and nobody says that it arrived before it is stored.
+#[test]
+fn a_restart_at_any_moment_of_a_long_message() {
+    for moment in 0..24 {
+        let (clock, parts, mut a, mut b) = two();
+        let (to, text) = (b.address(), long(4000));
+        let chat = a.sys().write_to(&to, "Ben").unwrap();
+        a.write_long(chat, &text);
+        let mut n = 0;
+        // After so many packets nothing passes any more.
+        go(&clock, &mut [&mut a, &mut b], 60_000, |_, _| {
+            n += 1;
+            n <= 2 + moment
+        });
+        let shown = a.lines(chat)[0].delivery;
+        // The power goes: nothing is saved on purpose.
+        let of_b = b.chat_of("Anna").map(|c| b.lines(c.id).len());
+        assert!(shown != Some(Delivery::Delivered) || of_b == Some(1), "{moment}");
+        drop((a, b));
+        let (mut a, mut b) = (Whole::start(&parts[0], &clock), Whole::start(&parts[1], &clock));
+        if let Some(n) = of_b {
+            assert_eq!(b.sys().chats(), 1 + n, "what was confirmed is in the store: {moment}");
+        }
+        let chat = a.chat_of("Ben").unwrap().id;
+        assert_eq!(a.read(chat), text);
+        for _ in 0..60 {
+            go(&clock, &mut [&mut a, &mut b], 20_000, all);
+            if a.lines(chat)[0].delivery == Some(Delivery::Delivered) {
+                break;
+            }
+        }
+        go(&clock, &mut [&mut a, &mut b], 5_000, all);
+        let lines: Vec<_> = a.lines(chat).iter().map(|l| l.delivery).collect();
+        assert_eq!(lines, [Some(Delivery::Delivered)], "{moment}");
+        let theirs = (0..b.sys().chats()).filter_map(|i| b.sys().chat_row(i)).find(|c| c.net == Net::Reticulum);
+        let theirs = theirs.unwrap().id;
+        assert_eq!((b.lines(theirs).len(), b.read(theirs)), (1, text), "{moment}");
+    }
+}
+
+/// It arrived and the owner did not learn it. Sent again after days it is
+/// still the same one.
+#[test]
+fn sent_again_it_is_there_once() {
+    let (clock, parts, mut a, mut b) = two();
+    let (to, text) = (b.address(), long(3000));
+    let chat = a.sys().write_to(&to, "Ben").unwrap();
+    assert!(!a.sys().has_unsent(chat) && !a.sys().send_again(chat));
+    for (n, text) in [text.as_str(), "A short one"].into_iter().enumerate() {
+        if text.len() > 240 { a.write_long(chat, text) } else { _ = a.write(&to, "", text) }
+        // Ben's proofs get lost: those of resources and those of packets.
+        let no_proofs = |from, p: &[u8]| {
+            let h = Packet::parse(p).unwrap().header;
+            from == 0 || h.kind != Kind::Proof || h.context == hand_rns::packet::context::LINK_PROOF
+        };
+        go(&clock, &mut [&mut a, &mut b], 100_000, no_proofs);
+        for _ in 0..25 {
+            clock.skip(3_600_000);
+            a.unit.wait(3_600_000);
+            b.unit.wait(3_600_000);
+            go(&clock, &mut [&mut a, &mut b], 20_000, no_proofs);
+        }
+        let theirs = b.chat_of("Anna").unwrap().id;
+        assert_eq!((b.read(theirs), b.lines(theirs).len()), (text.into(), n + 1));
+        assert_eq!(a.lines(chat)[0].delivery, Some(Delivery::Unanswered));
+        // Ben's device has been off since, and has forgotten what was in memory.
+        b.save();
+        drop(b);
+        b = Whole::start(&parts[1], &clock);
+        assert!(a.sys().has_unsent(chat) && a.sys().send_again(chat) && !a.sys().has_unsent(chat));
+        assert_eq!(a.lines(chat)[0].delivery, Some(Delivery::Waiting));
+        a.save();
+        drop(a);
+        a = Whole::start(&parts[0], &clock);
+        go(&clock, &mut [&mut a, &mut b], 600_000, all);
+        assert_eq!(a.lines(chat)[0].delivery, Some(Delivery::Delivered), "{n}");
+        let theirs = b.chat_of("Anna").unwrap().id;
+        assert_eq!((b.lines(theirs).len(), b.banners()), (n + 1, 0), "{n}");
+    }
+}
+
+/// Long texts that are begun wait where they are, two of them; whoever begins
+/// a third writes a short one.
+#[test]
+fn long_drafts_wait() {
+    let (clock, parts) = (Clock::default(), Parts::new());
+    let mut a = Whole::new(&parts, &clock, "Anna");
+    let who: Vec<u32> = (1..=4u8).map(|i| a.sys().write_to(&format!("{i:02x}").repeat(16), "").unwrap()).collect();
+    let texts = [long(3000), "short".into(), long(4096), "also short".into()];
+    for (chat, text) in who.iter().zip(&texts) {
+        assert!(a.sys().draft(*chat).unwrap().splice(0..0, text));
+    }
+    assert_eq!((a.sys().limit(who[1]), a.sys().limit(who[0])), (240, 4096));
+    assert!(!a.sys().draft(who[1]).unwrap().splice(0..0, &long(300)));
+    let check = |a: &mut Whole| {
+        for (chat, text) in who.iter().zip(&texts) {
+            assert_eq!(a.sys().draft(*chat).unwrap().text(), text);
+        }
+    };
+    check(&mut a);
+    a.save();
+    drop(a);
+    let mut a = Whole::start(&parts, &clock);
+    check(&mut a);
+    // One of them is sent, and there is room again.
+    a.sys().send(who[0]);
+    assert_eq!((a.read(who[0]), a.sys().limit(who[1])), (texts[0].clone(), 4096));
+    assert!(a.sys().draft(who[1]).unwrap().splice(0..0, &long(300)));
+}
+
+/// Written by the version before long messages (`ac1adda`): a conversation
+/// with somebody known, one with somebody whose key was never there, one that
+/// waits, and a draft.
+#[test]
+fn messages_of_the_version_before_are_read() {
+    let clock = Clock::default();
+    let parts = Parts::written(include_bytes!("data/messages-1.bin"));
+    let mut a = Whole::start(&parts, &clock);
+    let mut chats: Vec<_> = (0..a.sys().chats()).filter_map(|i| a.sys().chat_row(i)).collect();
+    chats.retain(|c| c.net == Net::Reticulum);
+    let names: Vec<_> = chats.iter().map(|c| (c.name.as_str(), c.stranger, c.unread)).collect();
+    assert_eq!(names, [("Ben", false, 1), ("Sam", false, 0), ("c7c6556d…d7b66d91", true, 1)]);
+    let ben = chats[0].id;
+    assert_eq!(a.texts(ben), [&"Seven words that fill a whole bubble. ".repeat(6)[..227], "Und zurück", "Grüße von hier"]);
+    let states: Vec<_> = a.lines(ben).iter().map(|l| (l.delivery, l.whole, l.unproven, l.aside)).collect();
+    let state = |d| (d, None, false, false);
+    assert_eq!(states, [state(Some(Delivery::Sent)), state(None), state(Some(Delivery::Delivered))]);
+    assert_eq!(a.lines(chats[1].id)[0].delivery, Some(Delivery::Waiting));
+    assert!(a.lines(chats[2].id)[0].unproven);
+    assert_eq!(a.sys().draft(ben).unwrap().text(), "Half a thought");
+    // It goes on from there.
+    a.sys().draft(ben).unwrap().splice(0..14, "");
+    let text = long(4096);
+    a.write_long(ben, &text);
+    a.save();
+    drop(a);
+    let mut a = Whole::start(&parts, &clock);
+    let ben = a.chat_of("Ben").unwrap().id;
+    assert_eq!((a.read(ben), a.lines(ben).len()), (text, 4));
+}
+
 fn compare(s: &mut device::System) {
     let mut blocks = vec![Block::new(); s.keeper.blocks()];
     s.check_code(&mut blocks);

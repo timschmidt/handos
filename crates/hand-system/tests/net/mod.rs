@@ -6,8 +6,12 @@ use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embedded_io_async::{ErrorKind, ErrorType, Read, Write};
 use hand_rns::frame::{Decoder, Framing};
 use hand_rns::identity::Identity;
-use hand_rns::lxmf::delivery_address;
-use hand_rns::stamp::{Job, STAMP, Search, Work};
+use hand_rns::link::Event;
+use hand_rns::lxmf::{self, Draft, delivery_address};
+use hand_rns::node::{self, Node};
+use hand_rns::packet::context;
+use hand_rns::resource::{Outgoing, Purpose, buffer_len};
+use hand_rns::stamp::{Job, LinkSearch, STAMP, Search, Work};
 use hand_system::post::{self, Account, Became, Buffers, Errand, Known, LARGEST, Letter, Worker};
 use hand_system::ssh::Dial;
 use std::cell::{Cell, RefCell};
@@ -49,6 +53,10 @@ pub struct Clock(Rc<Cell<u64>>);
 impl Clock {
     pub fn ms(&self) -> u64 {
         self.0.get()
+    }
+
+    pub fn skip(&self, ms: u64) {
+        self.0.set(self.ms() + ms);
     }
 }
 
@@ -338,4 +346,130 @@ pub fn pass(clock: &Clock, all: &mut [&mut Device], ms: u64, mut hub: impl FnMut
 /// A hub that carries everything.
 pub fn all(_: usize, _: &[u8]) -> bool {
     true
+}
+
+/// Somebody else on the network who opens links and sends over them whatever
+/// they like.
+pub struct Caller {
+    pub me: Identity,
+    pub node: Node<4, 2, 1, 8>,
+    pub link: usize,
+    pub open: bool,
+    resource: Option<Outgoing<'static>>,
+    /// What came of the last offer.
+    pub asked: u32,
+    pub proven: bool,
+    pub refused: bool,
+    /// Sends other parts than those that were announced.
+    pub lies: bool,
+}
+
+impl Caller {
+    pub fn new() -> Self {
+        let me = Identity::generate(&mut Dice);
+        let mut node = Node::new(Identity::from_bytes(&me.to_bytes()));
+        node.serve(lxmf::name(), None).unwrap();
+        node.least[0] = node::Least { announce: Work::NONE, path_request: Work::NONE };
+        Self { me, node, link: 0, open: false, resource: None, asked: 0, proven: false, refused: false, lies: false }
+    }
+
+    pub fn address(&self) -> [u8; 16] {
+        delivery_address(self.me.public())
+    }
+
+    /// Takes in what a device has sent, and says what to give it back.
+    pub fn hear(&mut self, now: u64, p: &[u8]) -> Vec<Vec<u8>> {
+        let (mut out, mut back) = ([0; 500], vec![]);
+        let Ok((event, reply)) = self.node.receive(p, 0, now, &mut Dice, &mut out) else { return back };
+        back.extend(reply.map(|r| r.as_bytes().to_vec()));
+        let node::Event::Link { event, .. } = event else { return back };
+        match event {
+            Event::Opened => self.open = true,
+            Event::Proof(_) => self.proven = true,
+            Event::ResourceProof(p) => self.proven = self.resource.as_ref().is_some_and(|r| r.proven(p)),
+            Event::Content { context: context::RESOURCE_REQUEST, data } => {
+                self.asked += 1;
+                let Some(r) = &mut self.resource else { return back };
+                let Ok(mut w) = r.wanted(data) else { return back };
+                while let Ok(Some(p)) = r.answer(self.node.link(self.link).unwrap(), &mut w, &mut Dice) {
+                    let mut p = p.as_bytes().to_vec();
+                    if self.lies {
+                        *p.last_mut().unwrap() ^= 1;
+                    }
+                    back.push(p);
+                }
+            }
+            Event::Content { context: context::RESOURCE_REFUSE, .. } => self.refused = true,
+            _ => {}
+        }
+        back
+    }
+
+    /// Lets time pass for a device that talks to nobody else.
+    pub fn pass(&mut self, clock: &Clock, d: &mut Device, ms: u64) {
+        let end = clock.ms() + ms;
+        while clock.ms() < end {
+            let mut heard = vec![];
+            pass(clock, &mut [d], 20, |_, p| {
+                heard.push(p.to_vec());
+                false
+            });
+            heard.iter().flat_map(|p| self.hear(clock.ms(), p)).for_each(|p| d.give(&p));
+        }
+    }
+
+    /// Ends its link.
+    pub fn leave(&mut self, d: &Device) {
+        if let Some(p) = self.node.link(self.link).and_then(|l| l.close(&mut Dice).ok()) {
+            d.give(p.as_bytes());
+        }
+    }
+
+    /// Hears where the device is, and opens a new link to it.
+    pub fn call(&mut self, clock: &Clock, d: &mut Device) {
+        if self.node.paths.get(&d.address()).is_none() {
+            d.line.announce();
+            self.pass(clock, d, 2_000);
+        }
+        self.leave(d);
+        let keys = LinkSearch::new(&d.address(), Work::LINK, &mut Dice).run();
+        let (link, ask) = self.node.open_link(&d.address(), keys, clock.ms()).unwrap();
+        (self.link, self.open) = (link, false);
+        d.give(ask.as_bytes());
+        self.pass(clock, d, 500);
+        assert!(self.open);
+    }
+
+    pub fn identify(&mut self, d: &Device) {
+        let p = self.node.link(self.link).unwrap().identify(&self.me, &mut Dice).unwrap();
+        d.give(p.as_bytes());
+    }
+
+    pub fn written(&self, to: [u8; 16], time: u32, title: &str, text: &str) -> Vec<u8> {
+        let (title, content) = (title.as_bytes(), text.as_bytes());
+        let mut b = vec![0; content.len() + 1000];
+        let draft = Draft { to, time: time.into(), title, content, fields: &[] };
+        let n = draft.write(&self.me, &mut b).unwrap().0;
+        b.truncate(n);
+        b
+    }
+
+    /// Sends this over the link, in one packet if it fits.
+    pub fn send(&mut self, d: &Device, raw: &[u8]) {
+        (self.asked, self.proven, self.refused) = (0, false, false);
+        let l = self.node.link(self.link).unwrap();
+        if raw.len() <= l.max_data() {
+            return d.give(l.seal(0, &[raw], &mut Dice).unwrap().as_bytes());
+        }
+        let b = vec![0; buffer_len(raw.len())].leak();
+        let r = Outgoing::new(l, &[raw], Purpose::Data, b, &mut Dice).unwrap();
+        d.give(r.offer(l, &mut Dice).unwrap().as_bytes());
+        self.resource = Some(r);
+    }
+
+    /// Something of its own making over the link.
+    pub fn say(&mut self, d: &Device, context: u8, plain: &[u8]) {
+        let l = self.node.link(self.link).unwrap();
+        d.give(l.seal(context, &[plain], &mut Dice).unwrap().as_bytes());
+    }
 }
