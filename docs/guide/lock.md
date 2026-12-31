@@ -44,7 +44,7 @@ Without a code there is no way back. What is encrypted stays closed for good, an
 **Security** has:
 
 - **Lock after**: how soon the device locks by itself. **Never** is there too, and is not a good idea.
-- **Erase after 10 wrong**: ten wrong PINs delete the vault and private notes. Think of children, and of your own fingers, before you switch it on.
+- **Erase after 10 wrong**: ten wrong PINs delete the vault, everything private, and the pairing with computers. Everything else stays: messages, contacts, calendar, other notes and Wi-Fi passwords. Think of children, and of your own fingers, before you switch it on.
 
 ## If the device was out of your hands
 

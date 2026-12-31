@@ -522,7 +522,7 @@ strings! {
         item("PIN", "Six digits", &[]),
         item("Lock after", "Without touch or key", &["1 min", "5 min", "15 min", "Never"]),
         item("News on lock screen", "Names only, never text", &[]),
-        item("Erase after 10 wrong", "The vault and private notes", &[]),
+        item("Erase after 10 wrong", "Vault, private notes; rest stays", &[]),
         item("Lock vault", "Also when the screen locks", &["1 min", "5 min", "15 min"]),
     ],
     card: &'static str = "Card",

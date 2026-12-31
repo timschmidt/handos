@@ -135,7 +135,7 @@ def set_keys(c):
 
 @screen("87-security", "Security. Everything here asks for the PIN first.", SET)
 def set_security(c):
-    page(c, "Security", [("PIN", "Six digits", None), ("Lock after", "Without touch or key", "5 min"), ("News on lock screen", "Names only, never text", True), ("Erase after 10 wrong", "The vault and private notes", False),
+    page(c, "Security", [("PIN", "Six digits", None), ("Lock after", "Without touch or key", "5 min"), ("News on lock screen", "Names only, never text", True), ("Erase after 10 wrong", "Vault, private notes; rest stays", False),
                          ("Lock vault", "Also when the screen locks", "1 min")])
 
 
