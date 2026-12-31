@@ -89,7 +89,7 @@ fn a_message_is_kept_without_an_answer() {
     p.add_contact(Contact::new(u.stage.sys.talk.key().unwrap(), "Us", Kind::Person));
     u.stage.home();
     u.stage.settle();
-    let before = u.stage.frame().clone();
+    let before = *u.stage.frame();
     let all = [
         packet(&mut p, 10, |p, now| _ = p.send_text(now, ContactId(0), "Are you there?").unwrap()),
         packet(&mut p, 60, |p, now| _ = p.send_to_channel(now, ChannelId(0), "Hello all").unwrap()),
