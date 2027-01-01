@@ -8,15 +8,16 @@ use crate::{
 };
 use core::{
     cell::RefCell,
-    sync::atomic::{AtomicBool, Ordering},
+    pin::pin,
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
-use embassy_futures::select::{Either4, select4};
+use embassy_futures::select::{Either, Either4, select, select4};
 use embassy_sync::{
     blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs},
     channel::Channel,
     signal::Signal,
 };
-use embassy_time::{Delay, Duration, Instant, Timer};
+use embassy_time::{Delay, Duration, Instant, Timer, with_timeout};
 use esp_hal::gpio::{Input, Output};
 use static_cell::ConstStaticCell;
 use uc8253::{Engine, FastDisplay, Frame, Preset, Uc8253, driver::Mode, engine::Kind, frame::WORDS};
@@ -84,7 +85,7 @@ pub static TAKEN: Signal<Cs, ()> = Signal::new();
 /// A key or finger has come: a picture will follow soon. The supply takes
 /// 40 ms, and can start while the picture is still being drawn.
 pub static WAKE: Signal<Cs, ()> = Signal::new();
-/// The factory refresh at the start is over.
+/// The factory refresh at the start is over, and the glass is black.
 pub static STARTED: Signal<Cs, ()> = Signal::new();
 
 /// [`Order::Off`] is done: whether the panel's supply is off.
@@ -171,8 +172,6 @@ pub fn counts() -> [u32; 3] {
     ALL.each_ref().map(|n| n.load(Ordering::Relaxed))
 }
 #[cfg(feature = "doze-trial")]
-use core::sync::atomic::AtomicU32;
-#[cfg(feature = "doze-trial")]
 static ALL: [AtomicU32; 3] = [const { AtomicU32::new(0) }; 3];
 #[cfg(feature = "doze-trial")]
 fn count(which: usize, n: u32) {
@@ -230,13 +229,10 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
     #[cfg(feature = "lab")]
     let mut lab = crate::lab::Lab::new();
 
-    NEWS.wait().await;
-    take(frame);
-    TAKEN.signal(());
-    if !even(&mut display, frame).await {
+    if !begin(&mut display, frame).await {
         println!("hand_display failed");
     }
-    STARTED.signal(());
+    ON_GLASS.store(Instant::now().as_millis() as u32, Ordering::Relaxed);
 
     // The start of the last refresh of a movement, and of the next slot.
     let (mut last, mut next) = (None::<Instant>, Instant::now());
@@ -417,6 +413,42 @@ async fn even(display: &mut Display, frame: &mut Frame) -> bool {
     copy(frame);
     black && display.settle(frame).await.is_ok()
 }
+
+/// As [`even`], at the start. It takes 4 s and needs no picture before its
+/// end, so the services and screens are built meanwhile, and the first
+/// picture is that of Home, or the page for the PIN.
+async fn begin(display: &mut Display, frame: &mut Frame) -> bool {
+    display.engine_mut().stride = Some(PULSES);
+    frame.clear(true);
+    let mut any = false;
+    let black = {
+        let mut clean = pin!(display.cleanup(frame));
+        loop {
+            // The interface waits for each of its pictures to be taken.
+            match select(&mut clean, NEWS.wait()).await {
+                Either::First(done) => break done.is_ok(),
+                Either::Second(()) => {
+                    any = true;
+                    TAKEN.signal(());
+                }
+            }
+        }
+    };
+    if !any {
+        NEWS.wait().await;
+        TAKEN.signal(());
+    }
+    STARTED.signal(());
+    // If nothing follows, the page that is there will do.
+    _ = with_timeout(Duration::from_millis(500), NEWS.wait()).await;
+    take(frame);
+    TAKEN.signal(());
+    black && display.settle(frame).await.is_ok()
+}
+
+/// When the first picture was whole, in milliseconds since the chip's timer
+/// began. 0: not yet.
+pub static ON_GLASS: AtomicU32 = AtomicU32::new(0);
 
 /// How many pixels the waiting picture changes, if there is one.
 fn changes(frame: &Frame) -> u32 {

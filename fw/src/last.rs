@@ -8,7 +8,13 @@
 //! files and lines are not in the firmware, they took 200 KB of it;
 //! `tools/where.py` finds them.
 use crate::{memory, parts, update};
-use core::{arch::asm, cell::Cell, fmt::Write, hint::black_box};
+use core::{
+    arch::asm,
+    cell::Cell,
+    fmt::Write,
+    hint::black_box,
+    sync::atomic::{AtomicU32, Ordering},
+};
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs};
 use hand_trial::fall::{self, STEPS, Way};
 use hand_ui::Str;
@@ -72,7 +78,13 @@ static BEFORE: Mutex<Cs, Cell<Option<Before>>> = Mutex::new(Cell::new(None));
 static WAY_BEFORE: Mutex<Cs, Cell<[u32; STEPS]>> = Mutex::new(Cell::new([0; STEPS]));
 static WORDS_BEFORE: Mutex<Cs, Cell<Option<Str<{ WORDS * 4 }>>>> = Mutex::new(Cell::new(None));
 
+/// When each step was reached first, in milliseconds since the chip's timer
+/// began.
+static AT: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8];
+
 pub fn reached(step: Step) {
+    let now = embassy_time::Instant::now().as_millis() as u32;
+    _ = AT[step as usize & 7].compare_exchange(0, now, Ordering::Relaxed, Ordering::Relaxed);
     set(1, step as u32);
     set(2, parts::on());
 }
@@ -91,6 +103,9 @@ pub fn on_purpose() {
 pub fn story() {
     println!("hand_boot reset={:?}", esp_hal::system::reset_reason());
     println!("hand_boot before={:?}", BEFORE.lock(Cell::get));
+    let at = |s: Step| AT[s as usize].load(Ordering::Relaxed);
+    let steps = [Step::Begun, Step::Memory, Step::Guarded, Step::Built, Step::Running];
+    println!("hand_boot steps_ms={:?}", steps.map(at));
     if let Some(words) = WORDS_BEFORE.lock(Cell::get) {
         println!("hand_boot last_words={words:?}");
         let way = way();

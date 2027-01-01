@@ -108,7 +108,8 @@ pub async fn run() {
             "boot" => {
                 last::story();
                 let [first, usable] = ui::seen();
-                println!("hand_boot first_picture_ms={first} usable_ms={usable}");
+                let whole = panel::ON_GLASS.load(core::sync::atomic::Ordering::Relaxed);
+                println!("hand_boot first_picture_ms={first} usable_ms={usable} on_glass_ms={whole}");
                 println!("hand_boot on_trial={} parts={:#08b}", trial::is_on(), parts::on());
                 println!("hand_ok");
             }

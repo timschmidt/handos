@@ -8,7 +8,10 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - All letters of a line stand on it. Until now `b d h k l t` stood a pixel lower than the others: Pillow, which drew the letters on the PC, rounds the place of each by itself. `design/tools/ft.py` now asks FreeType, and a test looks at the feet of the letters.
   - No character was lost. New in normal size are arrows, ₽ and ₴. The few Cyrillic letters that Literata lacks come from DejaVu Serif.
   - It takes 42 KB more of the firmware, 38 of them for the two sizes of large text. Kept page numbers are counted anew once; the place in a book stays.
-  - Not yet: the headings and the large text of the interface have the same fault, and get the same cure. Not seen on the glass yet.
+  - Seen on the unit, in a plain text and a book of 34,681 pages.
+  - Not yet: the headings and the large text of the interface have the same fault, and get the same cure.
+- **The start is 1.2 s shorter:** 5.2 s from the reset until the device can be used, 6.4 before; the plan asks for 4. The first refresh, which cleans the glass and takes 4.1 s, no longer waits for the services, and ends with Home instead of the picture of the hand. `boot` on the console tells the times.
+  - What is left is that refresh, and one second before the memory is there. Not seen: a start with a PIN, and after a full switch-off.
 
 ## 2026-12-31
 
