@@ -84,7 +84,9 @@ impl Walks {
     ) {
         for _ in 0..3 {
             let (before, n) = (d.0, t.sure.places.len());
-            let some = Some(d.below(n)).filter(|_| n > 0);
+            // The dice fall in any case.
+            let at = d.below(n);
+            let some = (n > 0).then_some(at);
             match (d.below(4), some) {
                 (0, Some(i)) => assert!(sys.trash_place(i)),
                 (1, Some(i)) if n > 60 => assert!(sys.trash_place(i)),

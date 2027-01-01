@@ -4,7 +4,7 @@ use crate::block::BlockDevice;
 use crate::cache::Kind;
 use crate::chain::{Place, STRETCH};
 use crate::dir::{ATTR_ARCHIVE, ATTR_DIR, ATTR_RO, DirEntry, EntryInfo, EntryLoc, Locator, NewEntry, name_of_hash};
-use crate::volume::{FsKind, Link, Volume, ZERO, rd16, rd32};
+use crate::volume::{Chain, FsKind, Link, Volume, ZERO, rd16, rd32};
 use crate::{Error, Result};
 
 const CONTIG: u8 = 1;
@@ -658,9 +658,10 @@ impl<D: BlockDevice> Volume<'_, D> {
         self.change_entry(f).await?;
         self.cache.flush(&mut self.dev).await?;
         if contig {
-            self.free_chain(tail, Some(old - keep), None).await?;
+            self.free_chain(tail, Chain::Row(old - keep), None).await?;
         } else {
-            self.free_chain(tail, None, (keep > 0).then_some(last)).await?;
+            let most = if exfat { old - keep } else { u32::MAX };
+            self.free_chain(tail, Chain::Links(most), (keep > 0).then_some(last)).await?;
         }
         if knows {
             f.cuts = self.cuts;

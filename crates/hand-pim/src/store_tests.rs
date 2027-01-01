@@ -593,7 +593,7 @@ fn power_cuts(seed: u64) {
 fn cuts_one_after_another_do_not_block_the_store() {
     let (mut flash, mut arena, mut env, mut x) = (formatted(12), small(), TestEnv::new(), Random(7));
     let class = Class::new(Kind::NOTE);
-    let text = |x: &mut Random| vec![1, x.next() as u8 | 0x80].repeat(20 + x.below(300));
+    let text = |x: &mut Random| [1, x.next() as u8 | 0x80].repeat(20 + x.below(300));
     let ids: Vec<u32> = {
         let (mut s, _) = open(&mut flash, &mut arena, &mut env);
         (0..30).map(|_| run(s.add(class, &text(&mut x), &mut env)).unwrap()).collect()

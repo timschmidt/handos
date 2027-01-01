@@ -170,15 +170,17 @@ struct Owed {
     cluster: u32,
     /// The chain's first one; 0 for a run on exFAT.
     first: u32,
-    /// See [`Place`].
+    /// See [`Place`]; once it was looked through, 1 if the chain was cut off at `most`.
     seen: u32,
+    /// Clusters that it has at most, see [`Chain::Links`].
+    most: u32,
     /// Clusters of a run that are left, 0: nothing is owed. Of a chain [`Owed::CHAIN`] and as many, or [`Owed::LOOK`] and
     /// how far it was looked through.
     left: u32,
 }
 
 impl Owed {
-    const NONE: Owed = Owed { cluster: 0, first: 0, seen: 0, left: 0 };
+    const NONE: Owed = Owed { cluster: 0, first: 0, seen: 0, most: 0, left: 0 };
     /// A chain is looked through first. In a circle one would come to clusters that are free by then, and perhaps
     /// another file's.
     const LOOK: u32 = 1 << 31;
@@ -189,8 +191,9 @@ impl Owed {
         Owed { cluster, left, ..Owed::NONE }
     }
     /// The chain on which `at` is as far as one can go.
-    fn chain(at: &Place) -> Owed {
-        Owed { cluster: at.first, first: at.first, seen: 0, left: Owed::CHAIN + at.idx + 1 }
+    fn chain(at: &Place, most: u32) -> Owed {
+        let n = at.idx + 1;
+        Owed { cluster: at.first, first: at.first, seen: u32::from(n == most), most, left: Owed::CHAIN + n }
     }
 }
 
@@ -320,6 +323,16 @@ pub(crate) fn region_of<E>(s0: &Sector, dev_sectors: u32, partition: Option<u8>)
 
 /// Zero sector used for zero-filling.
 pub(crate) static ZERO: Sector = [0; SECTOR_SIZE];
+
+/// How the clusters of a file or folder hang together, for [`Volume::free_chain`].
+#[derive(Clone, Copy)]
+pub(crate) enum Chain {
+    /// So many in a row, without links.
+    Row(u32),
+    /// By the links of the FAT, and no more than this. On exFAT that has to be what the size says: a power cut while
+    /// the file became longer can leave a link to one that is free by the bitmap, and then belongs to another file.
+    Links(u32),
+}
 
 impl<'c, D: BlockDevice> Volume<'c, D> {
     /// Mount the volume on `dev`, using `cache` (at least 2 slots) for
@@ -1086,8 +1099,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         Ok(())
     }
 
-    /// Free a chain starting at `first`. `contig_len`: exFAT NoFatChain run
-    /// length; otherwise the FAT chain is followed.
+    /// Free a chain starting at `first`.
     ///
     /// The next-free hint then points at `first`, a cluster known to be
     /// free, so the next allocation takes it without a search (a file
@@ -1103,12 +1115,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     /// could not be written. Of a long chain nothing is freed here: [`Volume::tidy_step`] does that afterwards, and only
     /// if another long one waits already, that goes first. Formatting and mounting make a new [`Volume`],
     /// for which no old [`File`](crate::File) is good.
-    pub(crate) async fn free_chain(
-        &mut self,
-        first: u32,
-        contig_len: Option<u32>,
-        after: Option<u32>,
-    ) -> Result<(), D::Error> {
+    pub(crate) async fn free_chain(&mut self, first: u32, chain: Chain, after: Option<u32>) -> Result<(), D::Error> {
         if !self.g.valid_cluster(first) {
             return Ok(());
         }
@@ -1118,22 +1125,22 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             // The new end is on the card before any of the tail is free.
             self.fat_sync(last).await?;
         }
-        let (mut it, is_short) = match contig_len {
+        let (mut it, is_short) = match chain {
             // The size is wrong: nobody knows what is the file's, so nothing is freed.
-            Some(n) if n > self.g.cluster_count + 2 - first => return Err(Error::Corrupt),
-            Some(n) => (Owed::run(first, n), n <= AT_ONCE * self.per_sector().0),
-            None => {
+            Chain::Row(n) if n > self.g.cluster_count + 2 - first => return Err(Error::Corrupt),
+            Chain::Row(n) => (Owed::run(first, n), n <= AT_ONCE * self.per_sector().0),
+            Chain::Links(most) => {
                 // What is wrong with the chain shows up again below.
                 let mut at = Place::start(first);
-                let end = self.look_on(&mut at, AT_ONCE).await;
-                (Owed::chain(&at), !matches!(end, Ok(false)))
+                let end = self.look_on(&mut at, most, AT_ONCE).await;
+                (Owed::chain(&at, most), !matches!(end, Ok(false)))
             }
         };
         if !is_short {
             self.tidy().await?;
             if it.first != 0 {
                 // From its beginning.
-                it.left = Owed::LOOK;
+                (it.seen, it.left) = (Place::start(first).seen, Owed::LOOK);
             }
             self.owed = it;
             return Ok(());
@@ -1143,8 +1150,8 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         self.free_some(&mut it, u32::MAX).await.map(|_| ())
     }
 
-    /// Goes along a chain, over so many sectors of the FAT. True at its end.
-    async fn look_on(&mut self, at: &mut Place, sectors: u32) -> Result<bool, D::Error> {
+    /// Goes along a chain of no more than `most` clusters, over so many sectors of the FAT. True at its end.
+    async fn look_on(&mut self, at: &mut Place, most: u32, sectors: u32) -> Result<bool, D::Error> {
         let (mut sector, mut left) = (u32::MAX, sectors);
         loop {
             let s = self.fat_sector(at.cluster);
@@ -1153,6 +1160,9 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                     return Ok(false);
                 }
                 (sector, left) = (s, left - 1);
+            }
+            if at.idx + 1 >= most {
+                return Ok(true);
             }
             match self.fat_get(at.cluster).await? {
                 Link::Next(n) if at.step(n) => {}
@@ -1192,6 +1202,8 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             match next {
                 Link::Next(n) if it.left > Owed::CHAIN + 1 => (it.cluster, it.left) = (n, it.left - 1),
                 Link::End => it.left = 0,
+                // What follows is not the file's.
+                _ if it.left == Owed::CHAIN + 1 && it.seen == 1 => it.left = 0,
                 _ => return Err(Error::Corrupt),
             }
         }
@@ -1219,10 +1231,10 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         if it.left >= Owed::LOOK {
             let mut at =
                 Place { idx: it.left - Owed::LOOK, seen: it.seen, cluster: it.cluster, ..Place::start(it.first) };
-            match self.look_on(&mut at, 2 * PER_STEP).await {
+            match self.look_on(&mut at, it.most, 2 * PER_STEP).await {
                 Ok(done) => {
                     self.owed = if done {
-                        Owed::chain(&at)
+                        Owed::chain(&at, it.most)
                     } else {
                         Owed { cluster: at.cluster, seen: at.seen, left: Owed::LOOK + at.idx, ..it }
                     };

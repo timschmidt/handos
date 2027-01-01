@@ -218,3 +218,38 @@ fn a_long_circle() {
         vol.flush().await.unwrap();
     });
 }
+
+/// On exFAT the size says which clusters are a file's. Behind them a link can lead into another file, on a card that was
+/// used further after a power cut: that one keeps its clusters, also when the first one is so long that it goes in steps.
+#[test]
+fn what_follows_a_file_by_its_links_is_not_freed() {
+    for clusters in [20, 3000] {
+        let mut slots = vec![CacheSlot::EMPTY; 8];
+        let disk = blank(FsKind::ExFat, 1, 40 << 11);
+        let mut vol = block_on(Volume::mount(disk, &mut slots, MountOptions::default())).unwrap();
+        let (from, to) = block_on(async {
+            long_file(&mut vol, "/a", clusters).await;
+            long_file(&mut vol, "/b", 12).await;
+            vol.flush().await.unwrap();
+            let ends = [vol.open("/a", OpenMode::Read).await.unwrap(), vol.open("/b", OpenMode::Read).await.unwrap()];
+            // One cluster of another file lies between the first ten and the rest.
+            (ends[0].first_cluster() + clusters, ends[1].first_cluster())
+        });
+        let mut disk = vol.into_device();
+        let boot = disk.sector(0);
+        let fat = u32::from_le_bytes(boot[80..84].try_into().unwrap());
+        let mut s = disk.sector(fat + from / 128);
+        let link = &mut s[(from % 128) as usize * 4..][..4];
+        assert_eq!(link, [0xFF; 4], "the last cluster");
+        link.copy_from_slice(&to.to_le_bytes());
+        disk.set_sector(fat + from / 128, &s);
+        let mut slots = vec![CacheSlot::EMPTY; 8];
+        let mut vol = block_on(Volume::mount(disk, &mut slots, MountOptions::default())).unwrap();
+        block_on(async {
+            let free = vol.free_clusters().await.unwrap();
+            vol.remove("/a").await.unwrap();
+            while vol.tidy_step().await.is_err() {}
+            assert_eq!(vol.free_clusters().await.unwrap(), free + clusters);
+        });
+    }
+}

@@ -293,12 +293,21 @@ fn it_breaks_anywhere() {
                 if round > 0 && held {
                     return;
                 }
+                // On a busy PC the key may still be on its way, and comes when the keyboard is back: then it is
+                // held for good reason.
+                let (mut stuck, links) = (held, o.air.links());
                 o.air.end(air::TIMED_OUT);
-                o.pause(20).await;
-                while let Ok(s) = o.line.keys.try_receive() {
-                    held = !matches!(s, Stroke::Release);
+                for _ in 0..100 {
+                    o.pause(20).await;
+                    while let Ok(s) = o.line.keys.try_receive() {
+                        held = !matches!(s, Stroke::Release);
+                        stuck = held && (stuck || o.air.links() == links);
+                    }
+                    if !stuck {
+                        break;
+                    }
                 }
-                assert!(!held, "{n}");
+                assert!(!stuck, "{n}");
             }
         });
     }

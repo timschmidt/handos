@@ -164,6 +164,11 @@ free and in a chain, and none is in two chains. Lost clusters are allowed.
 | folder growth | bitmap, FAT entry of the new cluster → cluster zeroed → link → (exFAT) length in the parent's entry set | the folder as it was, its chain longer |
 | `flush`, `close` | everything above → FSINFO → sync → dirty mark cleared → sync | the mark set |
 
+On exFAT the size counts and not the links: behind the last cluster that it
+says, a chain is neither freed nor is a folder made longer there. After a cut
+the links can go on, on a card of an older version even into another file
+(`tests/cut_then_on.rs`, `what_follows_a_file_by_its_links_is_not_freed`).
+
 Three things make it hold where a sector is not enough:
 
 * **exFAT entry sets.** One that another system put across two sectors can be
@@ -181,10 +186,10 @@ with 8 slots, and in brackets reads (`tests/write_cost.rs` holds the line):
 
 | Card | File in one piece, before | now | in many pieces, before | now |
 |---|---|---|---|---|
-| FAT32, 32 KB clusters | 776 (131) | 300 (131) | 1,542 (1,036,407) | 592 (259) |
-| FAT32, 64 KB | 392 (67) | 154 (67) | 774 (131) | 300 (131) |
-| exFAT, 32 KB | 8 (5) | 8 (5) | 1,029 (1,036,360) | 355 (268) |
-| exFAT, 128 KB | 5 (2) | 5 (2) | 261 (70) | 93 (70) |
+| FAT32, 32 KB clusters | 776 (131) | 300 (131) | 1,542 (1,036,407) | 592 (295) |
+| FAT32, 64 KB | 392 (67) | 154 (67) | 774 (131) | 300 (149) |
+| exFAT, 32 KB | 8 (5) | 8 (5) | 1,029 (1,036,360) | 355 (312) |
+| exFAT, 128 KB | 5 (2) | 5 (2) | 261 (70) | 91 (81) |
 
 `tests/powercut_every.rs` cuts after every sector write of these operations and
 of random scripts, on FAT12/16/32 and exFAT with 2 to 8 slots, lets a reader of
@@ -237,7 +242,7 @@ one. The tests of all crates that use a volume have to pass like that, too.
 | `large_file` | exFAT file of 4.3 GiB (sparse image), reads across the 4 GiB boundary, one extent, allocate-only extension to 5 GiB; FAT32 refuses ≥ 4 GiB |
 | `linux_images` | Files and directories written by mtools (Unicode, 8.3, lower-case 8.3, mixed case) on FAT12/16/32 read back byte-exact; a file fragmented by mtools mapped through `extents` and read raw; read-only mount leaves the image bit-identical |
 | `extents` | Interleaved appends fragment two files (FAT16/32, exFAT incl. NoFatChain→FAT-chain conversion); raw extent reads equal file reads; contiguous scratch file written through raw LBAs |
-| `powercut`, `powercut_every`, `rename_cut`, `write_cost` | See above |
+| `powercut`, `powercut_every`, `cut_then_on`, `rename_cut`, `write_cost` | See above |
 | `recount` | The free clusters of FAT32 after a cut, counted in steps while others write and delete |
 | `remove_step` | Long files and folders go in steps, with others at work in between; none reads more than 40 sectors or writes more than 24 |
 | `mount_options` | MBR with two partitions (partition selection, bytes outside partitions untouched), GPT refused, blank media, write prefix, path rules, fixed FAT16 root full, non-standard exFAT up-case table (name hash checked against `dump.exfat`), 2-slot cache |

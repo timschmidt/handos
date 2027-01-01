@@ -6,7 +6,7 @@ use crate::block::BlockDevice;
 use crate::cache::Kind;
 use crate::chain::Place;
 use crate::unicode::{cp437, fold16, utf16_to_utf8_in_place};
-use crate::volume::{DateTime, FsKind, Volume, rd16, rd32, rd64};
+use crate::volume::{Chain, DateTime, FsKind, Volume, rd16, rd32, rd64};
 use crate::{Error, Result};
 
 /// Maximum UTF-8 length of a name (255 UTF-16 units, 3 bytes each).
@@ -1723,17 +1723,24 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     // ------------------------------------------------------ mutation
 
     /// Count clusters of a directory chain and return the last one.
+    ///
+    /// On exFAT the folder's length counts, if it has one. Its links can lead to one cluster more, if the power went
+    /// while it became longer: an empty one, and whatever is put behind that nobody finds.
     async fn dir_last_cluster(&mut self, spec: &DirSpec) -> Result<(u32, u32), D::Error> {
+        let cnt = (spec.len >> self.g.cbits()).clamp(1, u64::from(self.g.cluster_count)) as u32;
         if spec.contig {
-            let cnt = (spec.len >> self.g.cbits()).clamp(1, u64::from(self.g.cluster_count)) as u32;
             let last = spec.first.wrapping_add(cnt - 1);
             if !self.g.valid_cluster(spec.first) || !self.g.valid_cluster(last) {
                 return Err(Error::Corrupt);
             }
             return Ok((last, cnt));
         }
+        let most = if self.g.is_exfat() { cnt } else { u32::MAX };
         let mut p = Place::start(spec.first);
         loop {
+            if p.idx + 1 == most {
+                return Ok((p.cluster, most));
+            }
             match self.fat_get(p.cluster).await? {
                 crate::volume::Link::Next(n) if p.step(n) => {}
                 crate::volume::Link::End => return Ok((p.cluster, p.idx + 1)),
@@ -2104,7 +2111,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 Ok(())
             }
             Err(e) => {
-                let _ = self.free_chain(c, Some(1), None).await;
+                let _ = self.free_chain(c, Chain::Row(1), None).await;
                 Err(e)
             }
         }
@@ -2138,12 +2145,13 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         if info.first_cluster == 0 {
             return Ok(());
         }
-        let contig = if self.g.is_exfat() && info.contig {
-            Some(u32::try_from(info.size.div_ceil(u64::from(self.g.cluster_bytes()))).unwrap_or(u32::MAX))
-        } else {
-            None
+        let size = u32::try_from(info.size.div_ceil(u64::from(self.g.cluster_bytes()))).unwrap_or(u32::MAX);
+        let chain = match self.g.is_exfat() {
+            true if info.contig => Chain::Row(size),
+            true => Chain::Links(size.max(1)),
+            false => Chain::Links(u32::MAX),
         };
-        self.free_chain(info.first_cluster, contig, None).await
+        self.free_chain(info.first_cluster, chain, None).await
     }
 }
 

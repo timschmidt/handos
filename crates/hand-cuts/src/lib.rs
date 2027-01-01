@@ -24,7 +24,7 @@ use hand_sync::{
     Changes, Consent, Host, Item, Job, Key, Names, Offer, PUBLIC, Pairing, Partner, Question, Reason, SEALED,
     encapsulate,
 };
-#[allow(dead_code, reason = "shared with hand-pim")]
+#[allow(dead_code, clippy::should_implement_trait, reason = "shared with hand-pim")]
 #[path = "../../hand-pim/src/testing.rs"]
 mod flash;
 #[allow(dead_code, reason = "shared with hand-sync")]

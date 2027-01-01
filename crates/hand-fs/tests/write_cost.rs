@@ -70,6 +70,8 @@ fn cost(fmt: Fmt, mb: usize) -> [(u64, u64); 2] {
                 vol.close(a).await.unwrap();
                 vol.close(b).await.unwrap();
                 vol.remove("/a.bin").await.unwrap();
+                // Its clusters are freed in steps. Without them there were no gaps, and nothing was in pieces.
+                while vol.tidy_step().await.is_err() {}
             }
             vol.flush().await.unwrap();
             let d = vol.device();
@@ -81,7 +83,17 @@ fn cost(fmt: Fmt, mb: usize) -> [(u64, u64); 2] {
         });
         let d = vol.device();
         assert_eq!(d.data, mb as u64 * 2048);
-        (d.beside, d.reads)
+        let cost = (d.beside, d.reads);
+        let (runs, clusters) = block_on(async {
+            let f = vol.open("/film.bin", OpenMode::Read).await.unwrap();
+            let (mut it, mut n) = (vol.extents(&f), 0);
+            while vol.next_extent(&mut it).await.unwrap().is_some() {
+                n += 1;
+            }
+            (n, (mb << 20) / vol.cluster_size() as usize)
+        });
+        assert!(if pieces { runs > clusters / 2 } else { runs < 4 }, "{runs} pieces of {clusters} clusters");
+        cost
     })
 }
 

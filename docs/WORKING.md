@@ -21,6 +21,20 @@ Rules for everyone who changes this repository, people and agents alike. The pla
 - **Git:** only the coordinator commits and pushes.
 - **Report** what was done, how it was checked, and what is not known or not finished.
 
+## Long tests
+
+```sh
+cargo xtask cuts 10000            # the power goes at each step of each store; `cuts list` names them
+cargo xtask soak 4320             # random input for three days, shared out among the targets
+cargo xtask soak --go-on          # goes on with that after a stop
+cargo xtask coverage hand-pim     # what no test on the PC has run; without a name, all crates
+```
+
+- **A new store** gets a file in `crates/hand-cuts/src/stores`, a new reader of outside data a target in `crates/hand-soak`. What they find gets a small test of its own beside the code.
+- `cuts` cuts the flash within a page and within an erase, a card only between two blocks of 512 bytes: no FAT without a journal survives half a block.
+- A soak works with a copy of its program, so others can build meanwhile. Three targets run at the same time; `--jobs` changes that.
+- `coverage` takes some GB in `target/coverage`. It does not see the workspaces of Rune and of the firmware.
+
 ## The page Try
 
 HandOS for the browser is `crates/hand-web`, the simulator's device behind a page; the page is `site/try`.

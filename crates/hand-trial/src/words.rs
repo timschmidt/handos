@@ -34,7 +34,6 @@ pub fn unpack<'b>(all: &[u32; ALL], to: &'b mut Bytes) -> Option<&'b str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::string::String;
 
     /// Whatever stood there: a reset after any word leaves the old text, none, or the new one.
     #[test]
@@ -49,8 +48,8 @@ mod tests {
                 for (n, (i, w)) in pack(new).enumerate() {
                     all[i] = w;
                     let mut b = [0; TEXT * 4];
-                    let want: String = new.chars().take(32).collect();
-                    assert_eq!(unpack(&all, &mut b), (n + 1 == steps).then_some(&*want), "{old} {new} {n}");
+                    let want = &new[..new.floor_char_boundary(TEXT * 4)];
+                    assert_eq!(unpack(&all, &mut b), (n + 1 == steps).then_some(want), "{old} {new} {n}");
                 }
             }
         }
