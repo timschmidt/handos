@@ -202,7 +202,7 @@ pub(in crate::mp3) fn decode_scalefactors(
         scf_size[2] = part & 3;
         scf_size[3] = part & 3;
     } else {
-        let ist = (hdr.test_i_stereo() && ch != 0) as usize;
+        let ist = (hdr.is_i_stereo() && ch != 0) as usize;
         let mut sfc = (gr.scalefac_compress >> ist) as i32;
         let mut k = ist * 3 * 4;
         while sfc >= 0 {
@@ -267,7 +267,7 @@ pub(in crate::mp3) fn huffman(
     scf: &[f32; 40],
     layer3gr_limit: i32,
 ) -> usize {
-    let (head, tail) = bs.split_from(0);
+    let (head, tail) = bs.parts();
     let byte = |i: usize| match head.get(i) {
         Some(b) => *b as u32,
         None => tail.get(i - head.len()).copied().unwrap_or(0) as u32,

@@ -1,7 +1,10 @@
+mod made;
+
 use std::vec::Vec;
 
 use super::*;
 use crate::SliceSource;
+use crate::Unsupported;
 
 fn le16(v: &mut Vec<u8>, x: u16) {
     v.extend_from_slice(&x.to_le_bytes());
@@ -179,5 +182,31 @@ fn robust_against_garbage() {
             }
             assert!(done);
         }
+    }
+}
+
+/// A chunk that says it has 4,294,967,288 bytes led back
+/// to itself where addresses have 32 bits: opening such a WAV or AIFF file
+/// never came to an end (`crate::next_chunk`).
+#[test]
+fn a_chunk_of_4_gib_was_walked_in_circles() {
+    let hint = ContainerInfo::default();
+    let bad = Err(OpenError::Unsupported(Unsupported::BadHeader));
+    for size in [0xFFFF_FFF8u32, 0xFFFF_FFF7, 0xFFFF_FFEC, u32::MAX] {
+        // Before the format: nothing to go by.
+        let mut w = Vec::from(*b"RIFF\0\0\0\0WAVELIST");
+        le32(&mut w, size);
+        w.resize(200, 0);
+        assert_eq!(WavDecoder::inspect(&SliceSource::new(&w), &hint).map(|_| ()), bad);
+        let mut a = Vec::from(*b"FORM\0\0\0\0AIFFANNO");
+        a.extend_from_slice(&size.to_be_bytes());
+        a.resize(200, 0);
+        assert_eq!(WavDecoder::inspect(&SliceSource::new(&a), &hint).map(|_| ()), bad);
+        // Behind it: the sound never comes, the track ends.
+        let mut w = wav(1, 2, 44_100, 16, 4, &[1; 64], 8);
+        assert_eq!(w[36..40], *b"LIST");
+        w[40..44].copy_from_slice(&size.to_le_bytes());
+        let (info, pcm) = run(&w, 4096, 4096);
+        assert_eq!((info.rate, pcm.len()), (44_100, 0));
     }
 }

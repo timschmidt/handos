@@ -17,6 +17,10 @@ use hand_library::{Builder, Config, Error, Item, Library, List, Progress, Suspen
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum IoErr {
     Cut,
+    /// One access that failed ([`MemStore::fail_at`]).
+    Fault,
+    /// A place that cannot be read.
+    Bad,
 }
 
 #[derive(Clone, Default)]
@@ -29,9 +33,27 @@ pub struct MemStore {
     pub cut_after: Option<u64>,
     pub dead: bool,
     pub peak_total: usize,
+    /// Accesses so far, and the one that fails.
+    pub ops: u64,
+    pub fail_at: Option<u64>,
+    /// The read (counted from 1) that gives wrong data without an error,
+    /// and how: 0 zeros, 1 ones, 2 half of it, else random bytes.
+    pub garble: Option<(u64, u8)>,
+    /// Bytes of a file that cannot be read.
+    pub bad: Option<(String, std::ops::Range<usize>)>,
 }
 
 impl MemStore {
+    fn op(&mut self) -> Result<(), IoErr> {
+        self.ops += 1;
+        if self.dead {
+            return Err(IoErr::Cut);
+        }
+        if self.fail_at == Some(self.ops) {
+            return Err(IoErr::Fault);
+        }
+        Ok(())
+    }
     pub fn new() -> MemStore {
         MemStore::default()
     }
@@ -53,27 +75,39 @@ impl MemStore {
 impl Storage for MemStore {
     type Error = IoErr;
     fn len(&mut self, file: FileName) -> Result<Option<u32>, IoErr> {
-        if self.dead {
-            return Err(IoErr::Cut);
-        }
+        self.op()?;
         Ok(self.files.get(file.as_str()).map(|v| v.len() as u32))
     }
     fn read_at(&mut self, file: FileName, offset: u32, buf: &mut [u8]) -> Result<usize, IoErr> {
-        if self.dead {
-            return Err(IoErr::Cut);
-        }
+        self.op()?;
         self.reads += 1;
         let Some(v) = self.files.get(file.as_str()) else { return Ok(0) };
         let o = (offset as usize).min(v.len());
         let n = (v.len() - o).min(buf.len());
+        if self.bad.as_ref().is_some_and(|(f, r)| f == file.as_str() && o < r.end && o + n > r.start) {
+            return Err(IoErr::Bad);
+        }
         buf[..n].copy_from_slice(&v[o..o + n]);
+        let mut n = n;
+        if let Some((at, how)) = self.garble {
+            assert!(self.reads < at + 2_000_000, "no end");
+            if at == self.reads {
+                match how {
+                    0 => buf[..n].fill(0),
+                    1 => buf[..n].fill(0xFF),
+                    2 => n /= 2,
+                    _ => {
+                        let mut r = Rng(at * 256 + u64::from(how));
+                        buf[..n].iter_mut().for_each(|b| *b = r.next() as u8);
+                    }
+                }
+            }
+        }
         self.read_bytes += n as u64;
         Ok(n)
     }
     fn write_at(&mut self, file: FileName, offset: u32, data: &[u8]) -> Result<(), IoErr> {
-        if self.dead {
-            return Err(IoErr::Cut);
-        }
+        self.op()?;
         let mut data = data;
         let mut torn = false;
         if let Some(left) = self.cut_after.as_mut() {
@@ -101,24 +135,18 @@ impl Storage for MemStore {
         Ok(())
     }
     fn truncate(&mut self, file: FileName, len: u32) -> Result<(), IoErr> {
-        if self.dead {
-            return Err(IoErr::Cut);
-        }
+        self.op()?;
         let v = self.files.entry(file.as_str().to_string()).or_default();
         assert!(len as usize <= v.len(), "truncate grows");
         v.truncate(len as usize);
         Ok(())
     }
     fn sync(&mut self, _file: FileName) -> Result<(), IoErr> {
-        if self.dead {
-            return Err(IoErr::Cut);
-        }
+        self.op()?;
         Ok(())
     }
     fn remove(&mut self, file: FileName) -> Result<(), IoErr> {
-        if self.dead {
-            return Err(IoErr::Cut);
-        }
+        self.op()?;
         self.files.remove(file.as_str());
         Ok(())
     }
@@ -407,6 +435,9 @@ pub struct Card {
     pub cur_dir: Option<usize>,
     pub pos: usize,
     pub open: Option<VFile>,
+    /// Files that cannot be read, by name.
+    pub bad: std::collections::HashSet<String>,
+    pub open_bad: bool,
     // Accounting.
     pub file_opens: u64,
     pub file_reads: u64,
@@ -422,6 +453,8 @@ impl Card {
             cur_dir: None,
             pos: 0,
             open: None,
+            bad: Default::default(),
+            open_bad: false,
             file_opens: 0,
             file_reads: 0,
             file_bytes: 0,
@@ -521,6 +554,7 @@ impl TagSource for Card {
     }
     fn open_file(&mut self, loc: Locator) -> Result<Option<u64>, IoErr> {
         self.file_opens += 1;
+        self.open_bad = self.find(loc).is_some_and(|e| self.bad.contains(&e.name));
         let Some((c, t, size)) = self.find(loc).and_then(|e| e.file.clone()) else {
             self.open = None;
             return Ok(None);
@@ -530,6 +564,9 @@ impl TagSource for Card {
         Ok(Some(size))
     }
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, IoErr> {
+        if self.open_bad {
+            return Err(IoErr::Bad);
+        }
         let f = self.open.as_ref().expect("no file open");
         let n = f.read(offset, buf);
         self.file_reads += 1;

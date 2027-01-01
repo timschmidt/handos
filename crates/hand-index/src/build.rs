@@ -667,7 +667,8 @@ impl<'s> Builder<'s> {
             let avail = usize::from(s.be - s.bs);
             if avail >= ITEM_HDR {
                 let nl = usize::from(rd16(region, usize::from(s.bs) + RECORD));
-                if nl > MAX_NAME {
+                // Longer than any item put in: it would not fit its slot.
+                if ITEM_HDR + nl > usize::from(self.st.max_item) {
                     return Err(Error::Corrupt);
                 }
                 if avail >= ITEM_HDR + nl {

@@ -115,3 +115,42 @@ fn suspended_while_reading() {
         }
     }
 }
+
+/// Wrong data read back from the sort's own files (a
+/// failing card) with a length larger than any item put in: the merge read
+/// 0 bytes again and again, and the library's scan held the card for good.
+#[test]
+fn a_damaged_sort_file_ends_the_sort() {
+    for (count, max_len, scratch_len) in [(900, 40, MIN_SORT_SCRATCH), (300, 700, 8192)] {
+        let sort = |st: &mut MemStore| -> Result<usize, hand_index::Error<common::IoErr>> {
+            let mut r = rng(5);
+            let mut scratch = vec![0u8; scratch_len];
+            let mut s = ExtSort::new(FileName::new("x-a.tmp").unwrap(), FileName::new("x-b.tmp").unwrap());
+            s.reset(st)?;
+            for _ in 0..count {
+                let n = (r() % (max_len as u64 + 1)) as usize;
+                let item: Vec<u8> = (0..n).map(|_| (r() % 7) as u8 + b'a').collect();
+                s.push(st, &mut scratch, &item, &cmp)?;
+            }
+            s.seal(st, &mut scratch, &cmp)?;
+            while !s.merge(st, &mut scratch, &cmp, 37)? {}
+            let mut got = 0;
+            while let Some(x) = s.next(st, &mut scratch, &cmp)? {
+                assert!(x.len() <= max_len);
+                got += 1;
+            }
+            Ok(got)
+        };
+        let mut st = MemStore::new();
+        assert_eq!(sort(&mut st), Ok(count));
+        let mut refused = 0;
+        for k in 1..=st.reads {
+            for how in 0..6 {
+                let mut s = MemStore::new();
+                s.garble = Some((k, how));
+                refused += usize::from(sort(&mut s) == Err(hand_index::Error::Corrupt));
+            }
+        }
+        assert!(refused > 10, "{refused}");
+    }
+}

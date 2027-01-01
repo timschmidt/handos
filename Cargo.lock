@@ -1344,6 +1344,7 @@ dependencies = [
 name = "hand-dsp"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "hand-audio",
 ]
 

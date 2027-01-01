@@ -147,6 +147,19 @@ impl Encoding {
         }
     }
 
+    /// For fields that do not say how they are written (WAV `INFO`, AIFF
+    /// `NAME`/`AUTH`): UTF-8 when the text up to its NUL is valid UTF-8,
+    /// else the code page. `cut`: the field goes on behind `b`, so its
+    /// last character may be a part of one.
+    #[must_use]
+    pub fn guess(b: &[u8], cut: bool) -> Self {
+        let text = b.split(|&x| x == 0).next().unwrap_or(b);
+        match core::str::from_utf8(text) {
+            Err(e) if e.error_len().is_some() || !cut || text.len() < b.len() => Self::Latin1,
+            _ => Self::Utf8,
+        }
+    }
+
     /// Bytes of a terminating NUL.
     #[must_use]
     pub fn nul_len(self) -> usize {
@@ -429,5 +442,47 @@ mod tests {
         assert_eq!(Encoding::Utf16.terminated(b"a\0\0\0x"), Some((2, 4)));
         assert_eq!(Encoding::Latin1.terminated(b"ab\0c"), Some((2, 3)));
         assert_eq!(Encoding::Utf8.terminated(b"abc"), None);
+    }
+
+    #[test]
+    fn odd_text() {
+        let d = |e: Encoding, b: &[u8]| e.decode(b, CodePage::Latin1);
+        // The order mark goes over the encoding's name; half a character at
+        // the end, half a pair.
+        assert_eq!(d(Encoding::Utf16, b"\xFE\xFF\0A\0b\0").as_str(), "Ab");
+        assert_eq!(d(Encoding::Utf16Be, b"\xFF\xFEA\0").as_str(), "A");
+        assert_eq!(d(Encoding::Utf16Be, b"\xD8\x3D\0A\xD8\x3D\xDE\0").as_str(), "\u{FFFD}A\u{1F600}");
+        assert_eq!(Encoding::from_id3(2), Some(Encoding::Utf16Be));
+        // UTF-8: four bytes, cut short, an overlong form, a surrogate.
+        assert_eq!(d(Encoding::Utf8, "\u{FEFF}\u{1F600}".as_bytes()).as_str(), "\u{1F600}");
+        assert_eq!(d(Encoding::Utf8, b"\xF0\x9F\x98").as_str(), "\u{FFFD}\u{FFFD}\u{FFFD}");
+        assert_eq!(d(Encoding::Utf8, b"\xC0\xAF.").as_str(), "\u{FFFD}\u{FFFD}.");
+        assert_eq!(d(Encoding::Utf8, b"\xED\xA0\x80").as_str(), "\u{FFFD}\u{FFFD}\u{FFFD}");
+        // Code pages outside their tables.
+        assert_eq!(Encoding::Latin1.decode(b"\xE9", CodePage::Windows1252).as_str(), "é");
+        assert_eq!(Encoding::Latin1.decode(b"\xA8\xB9", CodePage::Windows1251).as_str(), "Ё№");
+        // Full to the last byte, and a space that no longer fits.
+        assert_eq!(d(Encoding::Latin1, &[b'a'; 300]).as_str().len(), 127);
+        let t = d(Encoding::Latin1, &[&[b'a'; 126][..], b"  b"].concat());
+        assert_eq!((t.as_str().len(), t.as_str().trim_end().len()), (127, 126));
+        assert_eq!(std::format!("{:?}", d(Encoding::Latin1, b"a\"")), "\"a\\\"\"");
+    }
+
+    #[test]
+    fn odd_numbers() {
+        assert_eq!(decimal("0.98852599", 6), Some(988_525));
+        assert_eq!(decimal("1,5", 1), Some(15));
+        assert_eq!(decimal("1.2.3", 2), Some(120));
+        assert_eq!(decimal("-", 2), None);
+        assert_eq!(decimal("", 2), None);
+        // Numbers without end stay in their range.
+        assert_eq!(decimal(&"9".repeat(400), 6), Some(9_999_999_999_000_000));
+        assert_eq!(leading_u32(&"9".repeat(400)), Some(999_999_999));
+        assert_eq!(number_pair("99999999/70000"), (u16::MAX, u16::MAX));
+        assert_eq!(number_pair("/"), (0, 0));
+        let g = |s: &str| genre(&Text::from_chars(s.chars()));
+        for s in ["(80)", "(999)", "(", "(x)", "()"] {
+            assert_eq!(g(s).as_str(), s);
+        }
     }
 }

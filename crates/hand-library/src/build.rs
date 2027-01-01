@@ -46,8 +46,8 @@ use hand_tags::{Opts, Tags};
 
 use crate::collate;
 use crate::format::{
-    CatFixed, DIR_ROW, GRP_ROW, Group, HEADER, Header, Kind, LETTER_RUN, Sec, SecInfo, TRK_ROW, be32, cat, cat_fields,
-    grp, rd16, rd32, rd64, trk, wr16, wr32,
+    CatFixed, DIR_ROW, GRP_ROW, Group, HEADER, Header, Kind, LETTER_RUN, Sec, SecInfo, TRK_ROW, VERSION, be32, cat,
+    cat_fields, cat_fits, grp, rd16, rd32, rd64, trk, wr16, wr32,
 };
 use crate::io::{In, Out};
 use crate::query::Library;
@@ -290,19 +290,34 @@ impl Js {
         }
     }
 
-    fn cmp(self) -> fn(&[u8], &[u8]) -> Ordering {
-        match self {
-            Js::Dirs => pre::<4>,
-            Js::Strings => str_cmp,
-            Js::Join => pre::<5>,
-            Js::Tracks => pre::<24>,
-            Js::Songs | Js::SongKey => pre::<16>,
-            Js::Genre | Js::Recent => pre::<8>,
-            Js::ByLoc => pre::<12>,
-            Js::AlbYear | Js::AlbName | Js::GAlbYear => pre::<14>,
-        }
+    /// Length of the sorted items (`None`: strings).
+    fn item(self) -> Option<usize> {
+        Some(match self {
+            Js::Dirs => 4 + DIR_ROW,
+            Js::Strings => return None,
+            Js::Join => JOIN_REC,
+            Js::Tracks => 56,
+            Js::Songs | Js::SongKey => 16,
+            Js::Genre => 32,
+            Js::Recent => 8,
+            Js::ByLoc => 12,
+            Js::AlbYear | Js::AlbName | Js::GAlbYear => 14,
+        })
+    }
+
+    fn cmp(self) -> Order {
+        // In the order of the kinds. Of a `match` the compiler makes a table
+        // that the firmware's linker puts into internal memory.
+        static ALL: [Order; 12] = [
+            pre::<4>, str_cmp, pre::<5>, pre::<24>, pre::<16>, pre::<8>, pre::<8>, pre::<12>, pre::<14>, pre::<14>,
+            pre::<14>, pre::<16>,
+        ];
+        ALL.get(self as usize).copied().unwrap_or(str_cmp)
     }
 }
+
+/// Which of two items comes first.
+type Order = fn(&[u8], &[u8]) -> Ordering;
 
 const JOIN_REC: usize = 9;
 
@@ -319,24 +334,28 @@ struct StrItem<'a> {
     tail: &'a [u8],
 }
 
-fn str_item(a: &[u8]) -> StrItem<'_> {
-    let kl = usize::from(u16::from_be_bytes([a[2], a[3]]));
-    let k_end = 4 + kl;
-    let rl = usize::from(a[k_end]);
-    let r_end = k_end + 1 + rl;
-    StrItem { kind: a[0], empty: a[1], key: &a[4..k_end], raw: &a[k_end + 1..r_end], tail: &a[r_end..] }
+/// `None` for bytes that are no such item (read back from a damaged file).
+fn str_item(a: &[u8]) -> Option<StrItem<'_>> {
+    let (&[kind, empty, k0, k1], rest) = a.split_first_chunk()?;
+    let (key, rest) = rest.split_at_checked(usize::from(u16::from_be_bytes([k0, k1])))?;
+    let (&rl, rest) = rest.split_first()?;
+    let (raw, tail) = rest.split_at_checked(usize::from(rl))?;
+    (key.len() <= 400 && tail.len() == 5).then_some(StrItem { kind, empty, key, raw, tail })
 }
 
 fn str_cmp(a: &[u8], b: &[u8]) -> Ordering {
-    let (x, y) = (str_item(a), str_item(b));
-    (x.kind, x.empty, x.key, x.raw, x.tail).cmp(&(y.kind, y.empty, y.key, y.raw, y.tail))
+    let of = |a| str_item(a).map(|x| (x.kind, x.empty, x.key, x.raw, x.tail));
+    of(a).cmp(&of(b))
 }
 
 /// The previous library's catalogue and folder table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Old {
     file: FileName,
+    /// Tags were read worse then: only the days the songs came are taken over.
+    reread: bool,
     cat: u32,
+    cat_len: u32,
     dirs: u32,
     dirs_rows: u32,
 }
@@ -378,10 +397,13 @@ struct Cur {
     opened: bool,
     last: Option<Locator>,
     sig: Signature,
+    /// A file in it could not be read: look again next time.
+    bad: bool,
     cat_start: u32,
     tracks: u32,
     old: Option<OldDir>,
     old_in: In,
+    reread: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -539,6 +561,8 @@ pub struct Suspended {
     /// Things done of the start.
     at: u8,
     slot: u8,
+    /// The old library is damaged: take nothing over from it.
+    fresh: bool,
     old: Option<Old>,
     scratch_len: u32,
     hdr: Header,
@@ -684,10 +708,12 @@ impl Suspended {
             opened: false,
             last: None,
             sig: Signature::default(),
+            bad: false,
             cat_start: 0,
             tracks: 0,
             old: None,
             old_in: empty_in(),
+            reread: false,
         };
         let st = Suspended {
             cfg,
@@ -695,6 +721,7 @@ impl Suspended {
             started: false,
             at: 0,
             slot: 0,
+            fresh: false,
             old: None,
             scratch_len: len as u32,
             hdr: Header::default(),
@@ -793,6 +820,30 @@ impl Run<'_> {
         S: Storage<Error = E>,
         C: TagSource<Error = E>,
     {
+        match self.advance(store, src, budget) {
+            // What was taken over from the old library may be the reason:
+            // once more without it, or no build would ever succeed.
+            Err(Error::Corrupt) if self.st.old.is_some() => {
+                self.start_over();
+                Ok(Progress::Scanning { dirs: 0, files: 0, tracks: 0 })
+            }
+            r => r,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn start_over(&mut self) {
+        if let Some(st) = Suspended::new(self.st.scratch_len as usize, self.st.cfg) {
+            *self.st = Suspended { fresh: true, ..st };
+        }
+    }
+
+    fn advance<S, C, E>(&mut self, store: &mut S, src: &mut C, budget: u32) -> Result<Progress, Error<E>>
+    where
+        S: Storage<Error = E>,
+        C: TagSource<Error = E>,
+    {
         let budget = budget.max(1);
         let store = &mut Meter { store, used: 0 };
         if !self.st.started {
@@ -879,13 +930,21 @@ impl Run<'_> {
                 Some(l) => (1 - l.slot(), l.generation().wrapping_add(1)),
                 None => (0, 1),
             };
-            st.old = prev.map(|l| {
-                let (cat, _) = l.section(Sec::Cat);
+            st.old = prev.filter(|_| !st.fresh).map(|l| {
+                let (cat, cat_len) = l.section(Sec::Cat);
                 let (dirs, dl) = l.section(Sec::Dirs);
-                Old { file: l.file(), cat, dirs, dirs_rows: dl / DIR_ROW as u32 }
+                Old {
+                    file: l.file(),
+                    reread: l.version() != VERSION,
+                    cat,
+                    cat_len,
+                    dirs,
+                    dirs_rows: dl / DIR_ROW as u32,
+                }
             });
             st.slot = slot;
             st.hdr = Header {
+                version: VERSION,
                 options: u16::from(st.cfg.ignore_articles),
                 generation,
                 serial: st.cfg.serial,
@@ -986,6 +1045,7 @@ impl Run<'_> {
                     cur.opened = true;
                     cur.last = None;
                     cur.sig = Signature::default();
+                    cur.bad = false;
                     cur.cat_start = sc.cat.written();
                     cur.tracks = 0;
                     if st.old.is_some() {
@@ -998,7 +1058,8 @@ impl Run<'_> {
                 CurSt::Look => {
                     left -= 1;
                     cur.old = match st.old {
-                        Some(o) => old_dir(store, &o, cur.id)?,
+                        // What cannot be read is a folder never seen.
+                        Some(o) => old_dir(store, &o, cur.id).unwrap_or(None),
                         None => None,
                     };
                     cur.st = if cur.old.is_some() { CurSt::Sig } else { CurSt::Single };
@@ -1006,13 +1067,19 @@ impl Run<'_> {
                 CurSt::Copy => {
                     left -= 1;
                     if cur.old_in.is_empty() {
+                        if cur.old.is_none_or(|o| o.tracks != cur.tracks) {
+                            return Err(Error::Corrupt);
+                        }
                         end_dir(store, sc, s_dirs, &mut st.stats)?;
                         continue;
                     }
-                    let n = (cur.old_in.remaining() as usize).min(s_old.len());
-                    cur.old_in.need(store, s_old, n)?.map_err(short)?;
-                    let b = cur.old_in.take(s_old, n);
-                    sc.cat.put(store, s_cat, b)?;
+                    // About a buffer's worth.
+                    let until = cur.old_in.at().saturating_add(S_OLD as u32);
+                    while !cur.old_in.is_empty() && cur.old_in.at() < until {
+                        let l = old_item(store, &mut cur.old_in, s_old, cur.id).ok_or(Error::Corrupt)?;
+                        sc.cat.put(store, s_cat, cur.old_in.take(s_old, l))?;
+                        cur.tracks += 1;
+                    }
                 }
                 CurSt::Single | CurSt::Sig | CurSt::Tags => {
                     if !cur.opened {
@@ -1032,9 +1099,9 @@ impl Run<'_> {
                                 let old = st.old.map_or(NO_FILE, |o| o.file);
                                 let base = st.old.map_or(0, |o| o.cat) + od.off;
                                 cur.old_in = In::new(old, base, base + od.len);
-                                if od.sig == cur.sig {
+                                cur.reread = st.old.is_some_and(|o| o.reread);
+                                if od.sig == cur.sig && !cur.reread {
                                     cur.st = CurSt::Copy;
-                                    cur.tracks = od.tracks;
                                     st.stats.tracks += od.tracks;
                                     st.stats.reused += od.tracks;
                                     st.stats.files += od.tracks;
@@ -1430,6 +1497,11 @@ fn old_dir<S: Storage>(store: &mut S, o: &Old, id: u32) -> Result<Option<OldDir>
             Ordering::Less => lo = mid + 1,
             Ordering::Greater => hi = mid,
             Ordering::Equal => {
+                let (off, len, tracks) = (rd32(&b, 24), rd32(&b, 28), rd32(&b, 32));
+                // A row without tracks is none of ours.
+                if tracks == 0 || off.checked_add(len).is_none_or(|e| e > o.cat_len) {
+                    return Err(Error::Corrupt);
+                }
                 return Ok(Some(OldDir {
                     sig: Signature {
                         entries: rd32(&b, 4),
@@ -1437,9 +1509,9 @@ fn old_dir<S: Storage>(store: &mut S, o: &Old, id: u32) -> Result<Option<OldDir>
                         max_mtime: rd32(&b, 12),
                         hash: rd64(&b, 16),
                     },
-                    off: rd32(&b, 24),
-                    len: rd32(&b, 28),
-                    tracks: rd32(&b, 32),
+                    off,
+                    len,
+                    tracks,
                 }));
             }
         }
@@ -1447,12 +1519,29 @@ fn old_dir<S: Storage>(store: &mut S, o: &Old, id: u32) -> Result<Option<OldDir>
     Ok(None)
 }
 
+/// The old library's next item of folder `dir`, buffered in `buf`; its
+/// length. `None` at the end, and if it cannot be read or is damaged.
+fn old_item<S: Storage>(store: &mut S, i: &mut In, buf: &mut [u8], dir: u32) -> Option<usize> {
+    if i.is_empty() || !matches!(i.need(store, buf, 2), Ok(Ok(()))) {
+        return None;
+    }
+    let l = usize::from(rd16(buf, usize::from(i.lo)));
+    if !(cat::FIXED..=cat::MAX).contains(&l) || !matches!(i.need(store, buf, l), Ok(Ok(()))) {
+        return None;
+    }
+    let lo = usize::from(i.lo);
+    let b = &buf[lo..lo + l];
+    // No name holds a NUL; a sector of zeros would fit otherwise.
+    let whole = cat_fits(b) && cat_fields(b).iter().all(|s| !s.contains(&0));
+    (whole && CatFixed::decode(b).loc.dir == dir).then_some(l)
+}
+
 fn end_dir<S: Storage>(store: &mut S, sc: &mut Scan, s_dirs: &mut [u8], stats: &mut ScanStats) -> Result<(), S::Error> {
     let cur = &mut sc.cur;
     if cur.tracks > 0 {
         let mut b = [0u8; DIR_ROW];
         wr32(&mut b, 0, cur.id);
-        wr32(&mut b, 4, cur.sig.entries);
+        wr32(&mut b, 4, if cur.bad { !cur.sig.entries } else { cur.sig.entries });
         wr32(&mut b, 8, cur.sig.name_bytes);
         wr32(&mut b, 12, cur.sig.max_mtime);
         b[16..24].copy_from_slice(&cur.sig.hash.to_le_bytes());
@@ -1501,14 +1590,8 @@ where
     let mut added = None;
     if cur.st == CurSt::Tags {
         let oi = &mut cur.old_in;
-        loop {
-            if oi.is_empty() || oi.need(store, s_old, 2)?.is_err() {
-                break;
-            }
-            let l = usize::from(rd16(s_old, usize::from(oi.lo)));
-            if !(cat::FIXED..=cat::MAX).contains(&l) || oi.need(store, s_old, l)?.is_err() {
-                break;
-            }
+        // At its end, or damaged: the file's tags are read.
+        while let Some(l) = old_item(store, oi, s_old, cur.id) {
             let lo = usize::from(oi.lo);
             let f = CatFixed::decode(&s_old[lo..lo + l]);
             let (a, b) = (f.loc.index & MASK31, e.loc.index & MASK31);
@@ -1517,7 +1600,7 @@ where
                 continue;
             }
             if a == b && f.name_hash == hash && f.loc.dir == e.loc.dir {
-                if f.size == e.size as u32 && f.mtime == e.mtime {
+                if f.size == e.size as u32 && f.mtime == e.mtime && !cur.reread {
                     // The contiguity bit of exFAT may have changed.
                     wr32(s_old, lo + 6, e.loc.index);
                     cat_out.put(store, s_cat, oi.take(s_old, l))?;
@@ -1532,13 +1615,29 @@ where
             break;
         }
     }
-    let Some(flen) = src.open_file(e.loc)? else { return Ok(1) };
+    // A file that cannot be read is listed by its name, and tried again by
+    // the next build. (Without a card the next write ends this one.)
+    let mut unread = false;
+    let flen = match src.open_file(e.loc) {
+        Ok(Some(n)) => n,
+        Ok(None) => return Ok(1),
+        Err(e) if C::is_wait(&e) => return Err(Error::Io(e)),
+        Err(_) => {
+            unread = true;
+            0
+        }
+    };
     let format = FileFormat::of(name);
     let mut tags = Tags::default();
     let mut info = hand_tags::window::ReadInfo::default();
     if let Some(tf) = format.tag_format() {
         let opts = Opts { code_page: cfg.code_page };
-        info = read_budgeted(&mut Rd(src), flen, tf, opts, win, cfg.budget, &mut tags)?;
+        match read_budgeted(&mut Rd(src), flen, tf, opts, win, cfg.budget, &mut tags) {
+            Ok(i) => info = i,
+            Err(e) if C::is_wait(&e) => return Err(Error::Io(e)),
+            Err(_) => unread = true,
+        }
+        info.truncated |= unread;
         stats.read += 1;
         stats.tag_reads += u32::from(info.reads);
         stats.tag_bytes += u64::from(info.bytes);
@@ -1546,6 +1645,7 @@ where
             stats.truncated += 1;
         }
     }
+    cur.bad |= unread;
     let mut fl = 0u8;
     if info.truncated {
         fl |= flags::TRUNCATED;
@@ -1577,7 +1677,7 @@ where
         loc: e.loc,
         name_hash: hash,
         size: e.size as u32,
-        mtime: e.mtime,
+        mtime: if unread { !e.mtime } else { e.mtime },
         added: added.unwrap_or(if initial || cfg.now == 0 { e.mtime } else { cfg.now }),
         duration_ms: info.duration_ms.unwrap_or(0),
         year: tags.year,
@@ -1627,7 +1727,10 @@ fn next_rec<S: Storage>(
     };
     i.need(store, buf, n)?.map_err(short)?;
     let at = usize::from(i.lo);
-    i.take(buf, n);
+    let b = i.take(buf, n);
+    if size == 0 && !cat_fits(b) {
+        return Err(Error::Corrupt);
+    }
     Ok(Some((at, n)))
 }
 
@@ -1806,8 +1909,8 @@ fn letter_at<S: Storage>(
     kind: Kind,
     articles: bool,
 ) -> Result<u32, Error<S::Error>> {
-    let target = sj.str_base + r;
     let si = &mut sj.str_in;
+    let target = sj.str_base.checked_add(r).filter(|&t| t < si.end).ok_or(Error::Corrupt)?;
     if target < si.at() {
         // References only grow along a list; a smaller one means a reread.
         si.pos = target;
@@ -1851,6 +1954,9 @@ fn drain<S: Storage>(
     r: &mut Regions<'_>,
     item: &[u8],
 ) -> Result<(), Error<S::Error>> {
+    if js.item().is_some_and(|n| n != item.len()) {
+        return Err(Error::Corrupt);
+    }
     let pos = sj.m;
     sj.m += 1;
     let le = |v: u32| v.to_le_bytes();
@@ -1883,7 +1989,7 @@ fn drain<S: Storage>(
             }
         }
         Js::Strings => {
-            let s = str_item(item);
+            let s = str_item(item).ok_or(Error::Corrupt)?;
             if !sj.aux_ok && sj.have_prev {
                 // Recompute the previous key from the pool (the
                 // auxiliary space was lent out).

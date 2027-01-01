@@ -87,7 +87,7 @@ fn decode_with_arena(
     fill: u8,
     blocks: usize,
 ) -> Option<(Vec<i32>, Option<DecodeError>)> {
-    let cfg = Cfg { ring: 32 * 1024, chunk: 4096, arena: usize::MAX, force: Some(format) };
+    let cfg = Cfg { ring: 64 * 1024, chunk: 4096, arena: usize::MAX, force: Some(format) };
     let mut src = SliceSource::ring(file, cfg.ring);
     let (format, hint) = drive::probe(&mut src, &cfg, None).ok()?;
     // The plan first (inspect), then the open with the arena given.

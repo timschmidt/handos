@@ -507,6 +507,30 @@ try {
   check('and back again', (await canvas()) === top);
   check('nothing was opened by it', (await os('screen()')) === 'Launcher', await os('screen()'));
 
+  // Ghosting is a choice, and the browser remembers it.
+  const colours = () => b.eval(`(() => { const c = document.getElementById('try-screen');
+    return new Set(new Uint32Array(c.getContext('2d').getImageData(0, 0, 240, 320).data.buffer)).size; })()`);
+  const isOn = () => b.eval("document.getElementById('try-ghosts').checked");
+  const most = async () => {
+    let n = 0;
+    for (const app of ['contacts', 'settings', 'calendar', 'launcher']) {
+      await os(`script('open ${app}')`);
+      for (let i = 0; i < 6; i++) { await sleep(30); n = Math.max(n, await colours()); }
+    }
+    return n;
+  };
+  check('old pictures shine through at first', (await isOn()) && (await most()) > 2);
+  await click('#try-ghosts');
+  await sleep(200);
+  check('and not any more when that is switched off', !(await isOn()) && (await most()) === 2);
+  await b.go(URL_OF_PAGE);
+  await running();
+  check('also at the next visit', !(await isOn()) && (await most()) === 2);
+  await keep('no-ghosts');
+  await click('#try-ghosts');
+  await sleep(200);
+  check('until it is switched on again', (await isOn()) && (await most()) > 2);
+
   // Impatient: loaded anew at any moment of its start.
   for (let i = 0; i < 12; i++) {
     await b.go(URL_OF_PAGE);

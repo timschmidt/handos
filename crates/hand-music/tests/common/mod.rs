@@ -153,10 +153,30 @@ pub fn with_rig<R>(disk: &Rc<RefCell<SparseDisk>>, card: &Rc<Card>, f: impl FnOn
     with_opts(disk, card, false, f)
 }
 
+/// The same with so many bytes for the decoder.
+pub fn with_arena<R>(
+    disk: &Rc<RefCell<SparseDisk>>,
+    card: &Rc<Card>,
+    arena: usize,
+    f: impl FnOnce(&mut Rig<'_>) -> R,
+) -> R {
+    with_all(disk, card, false, arena, f)
+}
+
 pub fn with_opts<R>(
     disk: &Rc<RefCell<SparseDisk>>,
     card: &Rc<Card>,
     read_only: bool,
+    f: impl FnOnce(&mut Rig<'_>) -> R,
+) -> R {
+    with_all(disk, card, read_only, ARENA, f)
+}
+
+fn with_all<R>(
+    disk: &Rc<RefCell<SparseDisk>>,
+    card: &Rc<Card>,
+    read_only: bool,
+    arena: usize,
     f: impl FnOnce(&mut Rig<'_>) -> R,
 ) -> R {
     let mut cache = vec![CacheSlot::EMPTY; 8];
@@ -165,7 +185,7 @@ pub fn with_opts<R>(
     let volume = block_on(Volume::mount(slow, &mut cache, opts)).expect("mount");
     let mut stream = vec![0; STREAM];
     let frames: Vec<AtomicU32> = (0..FRAMES).map(|_| AtomicU32::new(0)).collect();
-    let mut arena = vec![0; ARENA];
+    let mut arena = vec![0; arena];
     let (mut bench, mut shelf) = (Box::new(Bench::new()), Box::new(Shelf::new()));
     let deck = Deck::<Raw>::new(Memory { stream: &mut stream, frames: &frames });
     let mut engine = deck.engine(&mut arena, &mut bench);

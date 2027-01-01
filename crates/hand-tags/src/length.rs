@@ -53,19 +53,38 @@ fn mpeg(h: &[u8], stream_len: u64) -> Option<u32> {
         (_, 1) => 9,
         _ => 17,
     };
+    // The tag's frames and bytes; 0 (an encoder that wrote to a pipe) says
+    // nothing. With a frame CRC, LAME writes it over the side information's
+    // end, others behind that.
     let x = at + 4 + side;
-    let tag = h.get(x..x + 4);
-    if tag == Some(b"Xing") || tag == Some(b"Info") {
+    let mut count = (None, None);
+    if let Some(x) = [x, x + 2].into_iter().find(|&x| matches!(h.get(x..x + 4), Some(b"Xing" | b"Info"))) {
         let flags = be32(h, x + 4)?;
         if flags & 1 != 0 {
-            let frames = be32(h, x + 8)?;
-            return ms(u64::from(frames) * u64::from(hdr.samples), hdr.rate);
+            count = (Some(be32(h, x + 8)?), be32(h, x + 12).filter(|_| flags & 2 != 0));
         }
+    } else if h.get(at + 36..at + 40) == Some(b"VBRI") {
+        count = (Some(be32(h, at + 50)?), be32(h, at + 46));
     }
-    let y = at + 4 + 32;
-    if h.get(y..y + 4) == Some(b"VBRI") {
-        let frames = be32(h, y + 14)?;
-        return ms(u64::from(frames) * u64::from(hdr.samples), hdr.rate);
+    if let Some(frames) = count.0.filter(|&n| n != 0) {
+        let samples = u64::from(frames) * u64::from(hdr.samples);
+        // Joined files, as the decoder has it: much longer than the first
+        // one's tag says.
+        let rest = stream_len.saturating_sub(at as u64);
+        let samples = match count.1.map(u64::from) {
+            Some(b) if b != 0 && rest > b + (16 << 10) && rest / 2 >= b => samples.saturating_mul(rest) / b,
+            _ => samples,
+        };
+        return ms(samples, hdr.rate);
+    }
+    // Frames of several bit rates and no count: no length rather than a
+    // wrong one.
+    let mut next = at;
+    while let Some(f) = v.array(next).and_then(MpegHeader::parse).filter(|f| hdr.compatible(f)) {
+        if f.bitrate != hdr.bitrate {
+            return None;
+        }
+        next += (f.frame_len(0) as usize).max(4);
     }
     if hdr.bitrate == 0 {
         return None;
@@ -191,6 +210,47 @@ mod tests {
         assert_eq!(duration_ms(Format::Mpeg, &x, 0, 1_600_000), Some(99_996));
     }
 
+    /// The library showed 0:00 for a file whose Info tag
+    /// counts 0 frames (the player played it), took a file with checksums
+    /// for one of constant rate, and joined files for the first of them.
+    #[test]
+    fn mpeg_lengths_the_decoder_knew_better() {
+        let frame = |at: usize, name: &[u8], count: [u32; 2]| {
+            let mut f = std::vec![0u8; 417 * 4];
+            f.chunks_mut(417).for_each(|f| f[..4].copy_from_slice(&[0xFF, 0xFB, 0x90, 0x00]));
+            f[at..at + 4].copy_from_slice(name);
+            f[at + 7] = 3;
+            f[at + 8..at + 12].copy_from_slice(&count[0].to_be_bytes());
+            f[at + 12..at + 16].copy_from_slice(&count[1].to_be_bytes());
+            f
+        };
+        let len = |f: &[u8], n: u64| duration_ms(Format::Mpeg, f, 0, n);
+        // By its bitrate.
+        assert_eq!(len(&frame(36, b"Info", [0, 0]), 1_600_000), Some(100_000));
+        for at in [36, 38] {
+            let f = frame(at, b"Xing", [3828, 800_000]);
+            assert_eq!(len(&f, 800_000), Some(99_996), "{at}");
+            // A tag with a cover behind it is not sound ...
+            assert_eq!(len(&f, 1_500_000), Some(99_996), "{at}");
+            // ... three files are.
+            assert_eq!(len(&f, 2_400_000), Some(299_990), "{at}");
+        }
+        let mut v = frame(36, b"VBRI", [0, 0]);
+        v[46..50].copy_from_slice(&800_000u32.to_be_bytes());
+        v[50..54].copy_from_slice(&3828u32.to_be_bytes());
+        assert_eq!(len(&v, 800_000), Some(99_996));
+        assert_eq!(len(&v, 1_600_000), Some(199_993));
+        // Frames of several bit rates and no count: none rather than a wrong one.
+        let of = |kinds: &[(u8, usize)]| -> Vec<u8> {
+            let one = |&(b, n): &(u8, usize)| [&[0xFF, 0xFB, b, 0][..], &std::vec![0; n - 4]].concat();
+            kinds.iter().flat_map(one).collect()
+        };
+        assert_eq!(len(&of(&[(0x90, 417); 5]), 1_600_000), Some(100_000));
+        assert_eq!(len(&of(&[(0x90, 417), (0x90, 417), (0x90, 417), (0xA0, 522), (0x90, 417)]), 1_600_000), None);
+        // Cut in the middle of the tag: nothing is made up.
+        assert_eq!(len(&frame(36, b"Info", [3828, 9])[..42], 1_600_000), None);
+    }
+
     #[test]
     fn wav_and_aiff() {
         let mut w = Vec::from(*b"RIFF\0\0\0\0WAVEfmt ");
@@ -210,5 +270,88 @@ mod tests {
         // 44100 as 80-bit extended.
         a.extend_from_slice(&[0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0]);
         assert_eq!(duration_ms(Format::Aiff, &a, 0, 1 << 22), Some(2000));
+    }
+
+    /// Every beginning of every header, and every byte of it at the values
+    /// that hurt: no more than an answer.
+    #[test]
+    fn cut_and_damaged_headers() {
+        let riff = |kind: &[u8; 4]| {
+            let mut w = Vec::from(*b"RIFF\0\0\0\0WAVELIST\x03\0\0\0abc\0fmt \x10\0\0\0");
+            w[8..12].copy_from_slice(kind);
+            w.extend_from_slice(&[1, 0, 2, 0, 0x44, 0xAC, 0, 0, 0x10, 0xB1, 2, 0, 4, 0, 16, 0]);
+            w.extend_from_slice(b"data\x40\xC4\x0A\0");
+            w
+        };
+        let mut a = Vec::from(*b"FORM\0\0\0\0AIFCANNO\0\0\0\x03abc\0COMM\0\0\0\x12\0\x02\0\x01\x58\x88\0\x10");
+        a.extend_from_slice(&[0x40, 0x0E, 0xAC, 0x44, 0, 0, 0, 0, 0, 0]);
+        let flac = include_bytes!("../../hand-audio/tests/data/sine_44100_2.flac");
+        for (format, h, ms) in [
+            (Format::Wav, &riff(b"WAVE")[..], Some(4000)),
+            (Format::Aiff, &a, Some(2000)),
+            (Format::Flac, &flac[..60], Some(150)),
+        ] {
+            assert_eq!(duration_ms(format, h, 0, 1 << 20), ms, "{format:?}");
+            for n in 0..h.len() {
+                let got = duration_ms(format, &h[..n], 0, 1 << 20);
+                assert!(got.is_none() || got == ms, "{format:?} {n}: {got:?}");
+                for v in [0, 1, 0x7F, 0x80, 0xFF] {
+                    let mut d = Vec::from(h);
+                    d[n] = v;
+                    let _ = duration_ms(format, &d, 0, 1 << 20);
+                }
+            }
+        }
+        // Another file under the name; a rate of 0 or beyond all rates.
+        assert_eq!(duration_ms(Format::Wav, &riff(b"AVI "), 0, 1 << 20), None);
+        let mut w = riff(b"WAVE");
+        w[40..44].fill(0);
+        assert_eq!(duration_ms(Format::Wav, &w, 0, 1 << 20), None);
+        for exp in [[0, 0], [0x40, 0x1F], [0x7F, 0xFF]] {
+            let k = a.len() - 10;
+            a[k..k + 2].copy_from_slice(&exp);
+            assert_eq!(duration_ms(Format::Aiff, &a, 0, 1 << 20), None);
+        }
+        assert_eq!(duration_ms(Format::Ogg(hand_audio::OggCodec::Vorbis), b"OggS", 0, 1 << 20), None);
+    }
+
+    /// The tag stands behind the side information, whose length goes by
+    /// version and channels.
+    #[test]
+    fn mpeg_tag_positions() {
+        // (header, bytes of a frame, side information, samples, rate)
+        for (hdr, size, side, samples, rate) in [
+            ([0xFFu8, 0xFB, 0x90, 0x00], 417, 32, 1152u32, 44_100u32),
+            ([0xFF, 0xFB, 0x90, 0xC0], 417, 17, 1152, 44_100),
+            ([0xFF, 0xF3, 0x90, 0x00], 261, 17, 576, 22_050),
+            ([0xFF, 0xF3, 0x90, 0xC0], 261, 9, 576, 22_050),
+        ] {
+            let mut s = Vec::new();
+            for _ in 0..4 {
+                s.extend_from_slice(&hdr);
+                s.resize(s.len() + size - 4, 0);
+            }
+            let ms = (1000u64 * u64::from(samples) * 1000 / u64::from(rate)) as u32;
+            let mut x = s.clone();
+            x[4 + side..8 + side].copy_from_slice(b"Info");
+            x[8 + side..12 + side].copy_from_slice(&1u32.to_be_bytes());
+            x[12 + side..16 + side].copy_from_slice(&1000u32.to_be_bytes());
+            assert_eq!(duration_ms(Format::Mpeg, &x, 0, 100_000), Some(ms), "{hdr:x?}");
+            // A tag that counts nothing leaves the bitrate.
+            x[11 + side] = 0;
+            assert_eq!(
+                duration_ms(Format::Mpeg, &x, 0, 100_000),
+                duration_ms(Format::Mpeg, &s, 0, 100_000),
+                "{hdr:x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_totals() {
+        let mut f = Vec::from(&include_bytes!("../../hand-audio/tests/data/sine_44100_2.flac")[..60]);
+        f[21] &= 0xF0;
+        f[22..26].fill(0);
+        assert_eq!(duration_ms(Format::Flac, &f, 0, 1 << 20), None);
     }
 }

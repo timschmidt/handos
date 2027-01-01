@@ -104,6 +104,19 @@ function measure() {
   page.style.setProperty('--try-width', `${(n * WIDTH) / dots}px`);
 }
 
+// -- the picture --
+
+const GHOSTS = 'handos-ghosts';
+/// The browser keeps the choice, also when everything of HandOS is erased.
+function listenToGhosts() {
+  const box = $('try-ghosts');
+  try { box.checked = localStorage.getItem(GHOSTS) !== 'no'; } catch { /* Then it is asked each time. */ }
+  box.addEventListener('change', () => {
+    try { localStorage.setItem(GHOSTS, box.checked ? 'yes' : 'no'); } catch { /* As above. */ }
+    if (isRunning()) os.ghosts(box.checked);
+  });
+}
+
 // -- keys and fingers --
 
 const down = new Map(); // what holds a key of the device down, and which
@@ -580,6 +593,7 @@ async function start() {
   listenToFiles();
   listenToErase();
   listenToWays();
+  listenToGhosts();
   if (!('WebAssembly' in window)) return state('stopped', 'HandOS needs a browser with WebAssembly.');
   const isBare = isWithout();
   const program = init();
@@ -608,6 +622,7 @@ async function start() {
     console.error(bad);
     return stop('HandOS cannot read what this browser has kept for it. Start without it, or choose “Erase everything” to begin anew.');
   }
+  os.ghosts($('try-ghosts').checked);
   state('running', store ? 'Your changes stay in this browser.' : isBare ?
     'HandOS runs without your changes, and keeps nothing now. Load the page again to have them back.' : 'This browser keeps nothing: your changes last until you leave the page.');
   step();

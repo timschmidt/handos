@@ -6,7 +6,7 @@ import icons as I
 import story
 import ui
 from px import B, BOT, F, H, ROW, ROWC, TITLE, TOP, W, Wh
-from screens_apps import COM, MED, PIM, TOOL
+from screens_apps import COM, MED, PIM, TOOL, music
 from screens_system import calendar_below, launcher, screen
 from ui import act
 
@@ -1031,6 +1031,46 @@ def playlists(c):
     for i, a in enumerate(("Evening", "Long drives", "Rain")):
         ui.row(c, TOP + i * ROWC, a, sel=i == 0, h=ROWC)
     ui.bar(c, ("icon:play|Play", {}), right=("pop:Playlists",))
+
+
+@screen("70k-to-playlist", "A song goes into a playlist, or into a new one. What came of it is said on the page before.", MED)
+def to_playlist(c):
+    ui.title(c, "Add song", back=True)
+    for i, (a, im) in enumerate((("New playlist", "add"), ("Evening", "file"), ("Long drives", "file"), ("Rain", "file"))):
+        ui.row(c, TOP + i * ROWC, a, icon=im, sel=i == 0, h=ROWC)
+
+
+LYRICS = ("The barges wait on the slack of the tide", "And nobody asks for the hour", "", "Slow weather, come over the hill", "Slow weather, lie down on the mill", "There is bread in the oven and oil in the lamp", "And the boat can stay where it will", "", "My father could tell by the smoke", "Which way the morning would turn", "I only know how the kettle sounds")
+
+
+@screen("70l-lyrics", "The words of the song. They stand still while they are sung; the mark shows the line, and the page turns at its last one.", MED)
+def lyrics(c):
+    ui.title(c, "Slow Weather", back=True)
+    y = TOP + 8
+    for i, a in enumerate(LYRICS):
+        part = ui.wrap(a, "ui", 222) or [""]
+        if y + len(part) * 18 > BOT:
+            break
+        if i == 3:
+            c.rect(2, y - 3, 4, 16)
+        for k, l in enumerate(part):
+            c.text(10, y + k * 18, l, "ui")
+        y += len(part) * 18
+    ui.bar(c, ("icon:pause|Pause", {}))
+
+
+@screen("70m-no-lyrics", "A song without words that the player can find.", MED)
+def no_lyrics(c):
+    ui.title(c, "The Long Pier", back=True)
+    ui.empty(c, "music", "No lyrics", "Put a file with the name of the\nsong and the ending .lrc beside it.")
+    ui.bar(c, ("icon:pause|Pause", {}))
+
+
+@screen("70n-speed", "How fast the songs go, with the pitch kept. Any other speed than the song's own stands below the line.", MED)
+def speed(c):
+    music(c)
+    c.text(120, 237, "1.5×", "small", align="c")
+    ui.menu(c, [[(a, None) for a in ("0.5×", "0.75×", "0.9×", "1×", "1.1×", "1.25×", "1.5×", "2×")]], corner=True, sel=6, mark=6)
 
 
 def finding(c, head, line, action, part=None):

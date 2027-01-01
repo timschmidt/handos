@@ -102,6 +102,12 @@ pub fn run(ms: f64) -> u32 {
     })
 }
 
+/// Whether old pictures shine through for a while, as on the panel.
+#[wasm_bindgen]
+pub fn ghosts(on: bool) {
+    with(|d| d.set_ghosts(on));
+}
+
 /// Where the picture lies: 240 by 320 pixels of four bytes.
 #[wasm_bindgen]
 pub fn picture() -> *const u8 {

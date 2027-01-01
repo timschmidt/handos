@@ -1,6 +1,6 @@
 # Code taken from Orpheus
 
-Orpheus is the owner's firmware for a music player, licensed MIT OR Apache-2.0 like HandOS. The crates below started as copies of its revision `162afc97caacc6f339e40978b9510dd5c1aa691d` (2026-11-28). They are now part of HandOS and changed here freely; nothing is synchronised. Single later fixes were brought over by hand; the table says which.
+Orpheus is the owner's firmware for a music player, licensed MIT OR Apache-2.0 like HandOS. The crates below started as copies of its revision `162afc97caacc6f339e40978b9510dd5c1aa691d` (2026-11-28). They are now part of HandOS and changed here freely; nothing is synchronised. Single later fixes were brought over by hand; the table says which, and the list [below](#taken-later).
 
 What changed everywhere: files live under `/.handos` instead of `/.orpheus`, references to Orpheus's plan are gone, tests use `hand-testkit`, leave no files behind and do not pass when a tool or an input is missing, and the fuzz inputs are a selection (a few dozen small files per target; Orpheus has the full set).
 
@@ -23,6 +23,27 @@ What changed everywhere: files live under `/.handos` instead of `/.orpheus`, ref
 | `hand-index` | `orpheus-index`, names from `orpheus-apps` | What a file is and how names sort now live here (`names`), so nothing depends on the applications. |
 | `hand-library` | `orpheus-library` | No longer depends on the applications. Takes the names in Ogg files. |
 | `hand-player` | `orpheus-player` | Uses `hand-index`'s checksum. A queue that is edited may have 4096 songs instead of 256, its file is read and written in pieces, and the order of a shuffle can be left to chance (`stir`). |
+
+## Taken later
+
+Fixes and tests of Orpheus after that revision, from its branch `post-0.1`. None was copied over ours: each was put into the code as it stood here, after its test had failed on it.
+
+| Crate | From | What |
+|---|---|---|
+| `hand-player` | `63084b54`, `de4391c1` | A song of the queue knows its name, so that a new file in the place of a deleted one is not played for it; here the name needs no memory of its own, and the queue's file is named `YQU2`. Songs that open and then fail count as failures in a row. |
+| `hand-music` | the idea of `aecfe52f` | The queue is written under another name first. What is done about a cut between the queue and the place in it is our own. |
+| `hand-index`, `hand-library` | `b705acc9`, `7110f809` | A damaged or unreadable old library, one file that cannot be read, and wrong data in the files of the sort no longer end every scan. A song that was recorded and deleted four times is found again. Not taken: the limit for folders in a circle, as they are walked once here. |
+| `hand-audio` | `8d2649e0`, `ec2ebbc5`, `73f8f1fe`, `d9279c29` | MP3: tags that count no frames, tags of files with checksums, APE tags inside, joined files, and the bits of joint stereo in other modes. The unused part of mbop3's frame search is gone. |
+| | `6d2aa55c`, a part of `7c7cbdbb` | Ogg Vorbis: a missing page is a gap, not noise. |
+| | `48ff4d1e`, the tests of `2ee1198b` | FLAC: seek tables that are wrong, jumps into damaged frames. Large frames are read whole here, as the ring has room; Orpheus reads them in pieces. |
+| | `deb40b73` | FLAC decodes in 33 to 57 % of the time: an unrolled predictor, Rice codes in runs (`hand-stream`). |
+| | `a558d94f` | WAV: a jump behind the end of a file that does not say its length. |
+| `hand-tags` | `3f83b250`, `b3025828`, `73f8f1fe`, a part of `0e99b8bb` | UTF-8 in WAV and AIFF, the order of `TDOR` and `TDRC`, the lower of two tags, lengths of MP3 files, long lines of lyrics. |
+| `hand-music` | the crate `orpheus-playlist`, its `edit` and `tree` | Putting a song into an M3U file: the way to a song's folder, and the lines. Written anew for a card that is read without waiting. Not taken: taking songs out. |
+| | `lyrics` of `orpheus-library` and `orpheus-apps` | The words of a song: where they are, lines of any encoding, pages without a list of the lines. Here a page begins with the line that is sung, 28 KB of a text are read, and the words of one line in `SYLT` are put together. |
+| `hand-dsp` | `stretch` of `orpheus-dsp`, post-0.1 (`5efb1473` to `9ad528b3`) | Playback speed with the pitch kept, and its tests. Without what goes with Orpheus's sound loop (`Tempo`, costs, `room`); `hand-music` has its own (`tempo.rs`). |
+| | `f695d56e`, `982ef726` | The decimator with half the products and only their upper words. Not taken: the faster Vorbis (`f3e89300`), as the firmware has none. |
+| `hand-recorder` | `d62059fc` | One pause of the card is one gap. |
 
 ## Work of others inside these crates
 
@@ -67,6 +88,7 @@ Found here and present in the copied revision. All are fixed in the HandOS crate
 
 - The size of a chunk in a WAV or AIFF file is added to its place in 32 bits: a size near 2^32 stops the firmware, or, without overflow checks, leads back into the file.
 - `orpheus-meta` reads beyond its window (and stops) when a file is shorter than its length says, near the end.
+- Only on the branch `post-0.1`: a FLAC file with two seek tables that have more than 32 kept points together writes behind the list of points and stops the firmware.
 
 **`orpheus-otp`**
 

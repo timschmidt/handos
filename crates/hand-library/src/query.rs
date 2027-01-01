@@ -61,6 +61,7 @@ impl SampleStep {
 pub struct Library {
     file: FileName,
     slot: u8,
+    version: u16,
     options: u16,
     generation: u32,
     serial: u32,
@@ -266,6 +267,7 @@ impl Library {
         Library {
             file,
             slot,
+            version: h.version,
             options: h.options,
             generation: h.generation,
             serial: h.serial,
@@ -299,6 +301,9 @@ impl Library {
         Ok(best)
     }
 
+    pub(crate) fn version(&self) -> u16 {
+        self.version
+    }
     pub(crate) fn slot(&self) -> u8 {
         self.slot
     }
@@ -987,7 +992,6 @@ const CANDIDATES: usize = 4;
 
 #[derive(Default)]
 struct Found {
-    n: usize,
     c: [Option<Song>; CANDIDATES],
 }
 
@@ -995,9 +999,8 @@ impl Found {
     fn add(&mut self, s: Song) {
         if let Some(i) = self.c.iter().position(|c| c.is_some_and(|c| c.loc == s.loc)) {
             self.c[i] = Some(s);
-        } else if self.n < CANDIDATES {
-            self.c[self.n] = Some(s);
-            self.n += 1;
+        } else if let Some(free) = self.c.iter_mut().find(|c| c.is_none()) {
+            *free = Some(s);
         }
     }
 

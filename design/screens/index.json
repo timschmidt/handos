@@ -1239,6 +1239,34 @@
   "grey": false
  },
  {
+  "id": "70k-to-playlist",
+  "group": "Media",
+  "note": "A song goes into a playlist, or into a new one. What came of it is said on the page before.",
+  "black": 0.116,
+  "grey": false
+ },
+ {
+  "id": "70l-lyrics",
+  "group": "Media",
+  "note": "The words of the song. They stand still while they are sung; the mark shows the line, and the page turns at its last one.",
+  "black": 0.108,
+  "grey": false
+ },
+ {
+  "id": "70m-no-lyrics",
+  "group": "Media",
+  "note": "A song without words that the player can find.",
+  "black": 0.066,
+  "grey": false
+ },
+ {
+  "id": "70n-speed",
+  "group": "Media",
+  "note": "How fast the songs go, with the pitch kept. Any other speed than the song's own stands below the line.",
+  "black": 0.134,
+  "grey": false
+ },
+ {
   "id": "71-recorder",
   "group": "Media",
   "note": "Recorder. A steady level meter, elapsed time and what is left on the card.",

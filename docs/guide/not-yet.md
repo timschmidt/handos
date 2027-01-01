@@ -26,7 +26,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - messages by Reticulum: short and long ones went both ways on the device, with one other program in the same network
 - the [VPN](vpn.md): tried on the device in one Wi-Fi, with a server in the same one; not yet with a server on the Internet
 - the terminal: on the device it was tried with one server that was made for the trial, by password. Logging in by a key, the exchange of keys that is safe from quantum computers, and the warning where it is missing were tried in the simulator only. So were the files of a host, two connections at a time, jump hosts, snippets, and the shell of the device
-- the music player: it ran, but nobody has listened to it yet
+- the music player: it ran, but nobody has listened to it yet. **Lyrics**, **Speed** and **Add to a playlist** have not run there at all
 - a card that is put in or taken out while the device runs: it looks for it every few seconds while you use it, and tells you
 - **Format…** on the page **Storage**: on the device it was tried up to its second question. **Eject** was tried there
 - **Updates**, from the website and from a file on the card, and the way back to the version before. There is no release with a key yet: on the device the page says so, and offers nothing
@@ -55,6 +55,7 @@ These are in the firmware and work in the simulator. On the device they have not
 ## Not in the firmware
 
 - Charging the battery. It stays off until the reading of the battery's temperature has been confirmed.
+- Ogg Vorbis and Opus. **Music** lists such files and says that it cannot play them; MP3, FLAC and WAV play. Nor is there room for FLAC files in very large blocks; most programs make none.
 - Bluetooth, in the usual firmware. One that is built with it knows [keyboards](keyboards.md); on the device that was tried with a computer that played one, not with a real one. Phones, headphones and everything else are in none.
 - A web browser, so no sign-in on the web page of a [Wi-Fi network](wifi.md#a-network-that-leads-to-a-web-page).
 - A VPN over anything but Wi-Fi, more than one at a time, and any other kind than WireGuard.

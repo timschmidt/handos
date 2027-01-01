@@ -1,7 +1,8 @@
 //! The panel as somebody sees it: the pictures of the interface go through the
 //! real driver, called as `fw/src/panel.rs` calls it, into the model of the
 //! controller and the glass that the simulator's tests use. So a page leaves
-//! its ghosts here too, and black gets its depth only once nothing moves.
+//! its ghosts here too, and black gets its depth only once nothing moves. Who
+//! would rather not see that has [every picture clean](Glass::set_ghosts).
 
 #[path = "../../hand-sim/tests/panel/mod.rs"]
 #[allow(dead_code, reason = "the tests of the simulator use more of it")]
@@ -134,6 +135,7 @@ pub struct Glass {
     owed: bool,
     asked: u64,
     changed: bool,
+    ghosts: bool,
     /// Refreshes so far.
     pub refreshes: u32,
 }
@@ -163,6 +165,7 @@ impl Glass {
             owed: false,
             asked: 0,
             changed: true,
+            ghosts: true,
             refreshes: 0,
         };
         g.clean(first, us);
@@ -210,8 +213,23 @@ impl Glass {
         self.display.engine().finished()
     }
 
+    /// Whether old pictures shine through for a while, as on paper. Without it
+    /// each picture is there at once, in black and white alone.
+    pub fn set_ghosts(&mut self, on: bool) {
+        self.changed |= on != self.ghosts;
+        self.ghosts = on;
+    }
+
     /// What is to be seen, four bytes for each pixel.
     pub fn paint(&self, out: &mut [u8]) {
+        if !self.ghosts {
+            let [paper, ink] = [PAPER, INK].map(|c| [c[0] as u8, c[1] as u8, c[2] as u8, 255]);
+            for (i, to) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let is_black = self.frame.get((i % W) as i32, (i / W) as i32);
+                *to = if is_black { ink } else { paper };
+            }
+            return;
+        }
         for (to, of) in out.as_chunks_mut::<4>().0.iter_mut().zip(&self.pasts.of) {
             *to = self.pasts.colours[usize::from(*of)];
         }

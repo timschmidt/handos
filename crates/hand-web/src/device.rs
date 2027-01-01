@@ -422,6 +422,11 @@ impl Device {
         self.glass.take_changed()
     }
 
+    /// See [`Glass::set_ghosts`].
+    pub fn set_ghosts(&mut self, on: bool) {
+        self.glass.set_ghosts(on);
+    }
+
     /// See [`Glass::paint`].
     pub fn paint(&self, out: &mut [u8]) {
         self.glass.paint(out);

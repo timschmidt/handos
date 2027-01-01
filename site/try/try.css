@@ -2,6 +2,9 @@
 
 .try-page { --try-width: 240px; }
 .try-columns { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 2rem 3rem; }
+.try-device { flex: 0 0 auto; margin: 0 auto; }
+.try-option { display: flex; align-items: center; justify-content: center; gap: 0.6rem; min-height: 44px; margin-top: 0.4rem; cursor: pointer; }
+.try-option input { width: 20px; height: 20px; margin: 0; accent-color: var(--ink, #151515); }
 .try-words { flex: 1 1 20rem; max-width: 40rem; }
 .try-words h2 { margin-top: 1.8rem; }
 .try-state { min-height: 1.6em; color: var(--muted, #55534d); }

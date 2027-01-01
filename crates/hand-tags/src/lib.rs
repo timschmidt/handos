@@ -155,6 +155,12 @@ pub(crate) fn apply_key(tags: &mut Tags, key: &[u8], value: &str, fill: bool) {
             *t = Text::from_chars(value.chars());
         }
     };
+    // A count of its own ("3/12" has it as well).
+    let total = |t: &mut u16, n: u16| {
+        if n != 0 && (!fill || *t == 0) {
+            *t = n;
+        }
+    };
     match k {
         b"TITLE" => set(&mut tags.title),
         b"ARTIST" => set(&mut tags.artist),
@@ -176,32 +182,33 @@ pub(crate) fn apply_key(tags: &mut Tags, key: &[u8], value: &str, fill: bool) {
             if !fill || tags.track == 0 {
                 let (a, b) = text::number_pair(value);
                 tags.track = a;
-                if b != 0 {
-                    tags.tracks = b;
-                }
+                total(&mut tags.tracks, b);
             }
         }
-        b"TRACKTOTAL" | b"TOTALTRACKS" => tags.tracks = text::number_pair(value).0,
+        b"TRACKTOTAL" | b"TOTALTRACKS" => total(&mut tags.tracks, text::number_pair(value).0),
         b"DISCNUMBER" | b"DISC" => {
             if !fill || tags.disc == 0 {
                 let (a, b) = text::number_pair(value);
                 tags.disc = a;
-                if b != 0 {
-                    tags.discs = b;
-                }
+                total(&mut tags.discs, b);
             }
         }
-        b"DISCTOTAL" | b"TOTALDISCS" => tags.discs = text::number_pair(value).0,
-        b"REPLAYGAIN_TRACK_GAIN" => tags.gains.track_gain = gain(value).or(tags.gains.track_gain),
-        b"REPLAYGAIN_ALBUM_GAIN" => tags.gains.album_gain = gain(value).or(tags.gains.album_gain),
-        b"REPLAYGAIN_TRACK_PEAK" => tags.gains.track_peak = peak(value).or(tags.gains.track_peak),
-        b"REPLAYGAIN_ALBUM_PEAK" => tags.gains.album_peak = peak(value).or(tags.gains.album_peak),
-        b"R128_TRACK_GAIN" => tags.gains.r128_track = r128(value).or(tags.gains.r128_track),
-        b"R128_ALBUM_GAIN" => tags.gains.r128_album = r128(value).or(tags.gains.r128_album),
-        b"ITUNSMPB" => tags.gapless = itunsmpb(value).or(tags.gapless),
+        b"DISCTOTAL" | b"TOTALDISCS" => total(&mut tags.discs, text::number_pair(value).0),
+        b"REPLAYGAIN_TRACK_GAIN" => pick(&mut tags.gains.track_gain, gain(value), fill),
+        b"REPLAYGAIN_ALBUM_GAIN" => pick(&mut tags.gains.album_gain, gain(value), fill),
+        b"REPLAYGAIN_TRACK_PEAK" => pick(&mut tags.gains.track_peak, peak(value), fill),
+        b"REPLAYGAIN_ALBUM_PEAK" => pick(&mut tags.gains.album_peak, peak(value), fill),
+        b"R128_TRACK_GAIN" => pick(&mut tags.gains.r128_track, r128(value), fill),
+        b"R128_ALBUM_GAIN" => pick(&mut tags.gains.r128_album, r128(value), fill),
+        b"ITUNSMPB" => pick(&mut tags.gapless, itunsmpb(value), fill),
         b"HANDOS_PARTIAL" => tags.partial |= value.trim() == "1",
         _ => {}
     }
+}
+
+/// `new` if it says something, but not over a value there is with `fill`.
+fn pick<T: Copy>(old: &mut Option<T>, new: Option<T>, fill: bool) {
+    *old = if fill { old.or(new) } else { new.or(*old) };
 }
 
 fn gain(v: &str) -> Option<i32> {

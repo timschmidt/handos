@@ -82,7 +82,7 @@ impl In {
     }
 
     pub fn remaining(&self) -> u32 {
-        self.end - self.at()
+        self.end.saturating_sub(self.at())
     }
 
     pub fn is_empty(&self) -> bool {

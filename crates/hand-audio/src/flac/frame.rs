@@ -279,9 +279,7 @@ fn residual(br: &mut BitReader<'_>, out: &mut [i32], order: usize) -> Result<(),
                 *x = br.read_signed(n);
             }
         } else {
-            for x in &mut out[i..end] {
-                *x = br.rice(k);
-            }
+            br.rice_run(k, &mut out[i..end]);
             if br.exhausted() {
                 return Err(FrameError::Short);
             }
@@ -326,14 +324,100 @@ fn fixed(x: &mut [i32], order: usize) {
 }
 
 /// Linear prediction with 64-bit accumulation (exact for every valid
-/// stream).
+/// stream). The order is rounded up to the next loop below, the taps that adds
+/// are zero.
 fn lpc(x: &mut [i32], coef: &[i32], shift: u32) {
-    let order = coef.len();
-    for i in order..x.len() {
-        let mut sum = 0i64;
-        for (j, &c) in coef.iter().enumerate() {
-            sum += i64::from(c) * i64::from(x[i - 1 - j]);
+    // Oldest sample first, as the samples lie.
+    let mut c = [0i32; 32];
+    let order = coef.len().min(32);
+    let taps = if order <= 12 { order.next_multiple_of(2) } else { order.next_multiple_of(4) };
+    for (c, &k) in c[..taps].iter_mut().rev().zip(coef) {
+        *c = k;
+    }
+    // The first ones have not that many samples before them.
+    for i in order..taps.min(x.len()) {
+        let sum = x[..i].iter().rev().zip(coef).map(|(&x, &c)| i64::from(c) * i64::from(x)).sum();
+        x[i] = x[i].wrapping_add(shr(sum, shift));
+    }
+    match taps {
+        2 => predict::<2>(x, &c, shift),
+        4 => predict::<4>(x, &c, shift),
+        6 => predict::<6>(x, &c, shift),
+        8 => predict::<8>(x, &c, shift),
+        10 => predict::<10>(x, &c, shift),
+        12 => predict::<12>(x, &c, shift),
+        _ => {
+            for i in taps..x.len() {
+                let (w, r) = x.split_at_mut(i);
+                let (w, c) = (w[i - taps..].as_chunks::<4>().0, c.as_chunks::<4>().0);
+                let mut sum = 0;
+                for (w, c) in w.iter().zip(c) {
+                    sum = products(sum, w, c);
+                }
+                r[0] = r[0].wrapping_add(shr(sum, shift));
+            }
         }
-        x[i] = x[i].wrapping_add((sum >> shift) as i32);
+    }
+}
+
+/// `sum >> shift` for a shift below 32: two 32-bit halves instead of the
+/// general 64-bit shift.
+#[inline(always)]
+fn shr(sum: i64, shift: u32) -> i32 {
+    ((sum as u32 >> (shift & 31)) | (((sum >> 32) as u32) << 1 << (31 - (shift & 31)))) as i32
+}
+
+#[inline(always)]
+fn products(mut sum: i64, x: &[i32], c: &[i32]) -> i64 {
+    sum += i64::from(c[0]) * i64::from(x[0]);
+    sum += i64::from(c[1]) * i64::from(x[1]);
+    sum += i64::from(c[2]) * i64::from(x[2]);
+    sum + i64::from(c[3]) * i64::from(x[3])
+}
+
+/// Order `N`, unrolled: every sample and tap at a constant offset.
+#[inline(always)]
+fn predict<const N: usize>(x: &mut [i32], c: &[i32; 32], shift: u32) {
+    for i in N..x.len() {
+        let Some(w) = x.get_mut(i - N..=i) else { return };
+        let mut sum = 0i64;
+        macro_rules! taps {
+            ($($k:literal)*) => { $(if $k < N { sum += i64::from(c[$k]) * i64::from(w[$k]); })* };
+        }
+        taps!(0 1 2 3 4 5 6 7 8 9 10 11);
+        w[N] = w[N].wrapping_add(shr(sum, shift));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::vec::Vec;
+
+    /// Every order against the formula in the format's description.
+    #[test]
+    fn each_order_predicts_the_same() {
+        let mut s = 1u32;
+        let mut rng = || {
+            s ^= s << 13;
+            s ^= s >> 17;
+            s ^= s << 5;
+            s as i32
+        };
+        for order in 1..=32 {
+            for (len, bits) in [(order, 24), (order + 1, 24), (order + 3, 16), (300, 24), (301, 16)] {
+                // So that no sample grows out of the format's range.
+                let coef: Vec<i32> = (0..order).map(|_| rng() >> 17).collect();
+                let shift = rng() as u32 % 6 + 10;
+                let mut x: Vec<i32> = (0..len).map(|_| rng() >> (32 - bits)).collect();
+                let mut want = x.clone();
+                for i in order..len {
+                    let sum: i64 = (0..order).map(|j| i64::from(coef[j]) * i64::from(want[i - 1 - j])).sum();
+                    want[i] = want[i].wrapping_add((sum >> shift) as i32);
+                }
+                lpc(&mut x, &coef, shift);
+                assert_eq!(x, want, "order {order}, {len} samples");
+            }
+        }
     }
 }

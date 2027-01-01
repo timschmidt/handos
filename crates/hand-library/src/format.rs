@@ -57,8 +57,11 @@ use hand_fs::Locator;
 
 pub(crate) const HEADER: usize = 512;
 pub(crate) const MAGIC: [u8; 4] = *b"YLIB";
-/// Bump when the file layout or an order changes.
-pub const VERSION: u16 = 2;
+/// Bump when the file layout or an order changes, or tags are read better.
+pub const VERSION: u16 = 3;
+/// The oldest version with the same layout. Such a library can be used until
+/// the next build, which reads every file's tags again.
+pub const SAME_LAYOUT: u16 = 2;
 const HDR_CRC: usize = 508;
 const SEC_TABLE: usize = 48;
 
@@ -135,6 +138,8 @@ pub(crate) struct SecInfo {
 /// The header fields.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub(crate) struct Header {
+    /// Of a header that was read.
+    pub version: u16,
     pub options: u16,
     pub generation: u32,
     pub serial: u32,
@@ -173,13 +178,14 @@ impl Header {
     pub fn decode(b: &[u8]) -> Option<Header> {
         if b.len() < HEADER
             || b[..4] != MAGIC
-            || rd16(b, 4) != VERSION
+            || !(SAME_LAYOUT..=VERSION).contains(&rd16(b, 4))
             || rd32(b, 44) != SECTIONS as u32
             || hand_index::crc32_update(0, &b[..HDR_CRC]) != rd32(b, HDR_CRC)
         {
             return None;
         }
         let mut h = Header {
+            version: rd16(b, 4),
             options: rd16(b, 6),
             generation: rd32(b, 8),
             serial: rd32(b, 12),
@@ -307,6 +313,15 @@ pub(crate) fn cat_fields(item: &[u8]) -> [&[u8]; cat::FIELDS] {
         o = end;
     }
     out
+}
+
+/// Whether the strings of `item` are strings of the length they may have
+/// and fill it exactly.
+pub(crate) fn cat_fits(item: &[u8]) -> bool {
+    let f = cat_fields(item);
+    cat::FIXED + f.iter().map(|s| 1 + s.len()).sum::<usize>() == item.len()
+        && usize::from(rd16(item, 0)) == item.len()
+        && f.iter().all(|s| s.len() <= 127 && core::str::from_utf8(s).is_ok())
 }
 
 /// Bytes per `DIRS` row.

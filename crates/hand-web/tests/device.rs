@@ -183,6 +183,43 @@ fn the_glass_ends_at_the_picture() {
     assert!(seen.chunks(4).zip(white).all(|(p, w)| (p[0] > 132) == w));
 }
 
+/// Switched off, no old picture shines through, not even while much moves, and
+/// what one sees is always a picture that the interface has drawn.
+#[test]
+fn ghosts_are_for_those_who_want_them() {
+    let colours = |v: &Visit| {
+        let mut seen = vec![0; 240 * 320 * 4];
+        v.d.paint(&mut seen);
+        seen.as_chunks::<4>().0.iter().copied().collect::<std::collections::BTreeSet<_>>()
+    };
+    let mut v = Visit::new(&[]);
+    let (mut most, mut clean) = (0, true);
+    for on in [true, false] {
+        v.d.set_ghosts(on);
+        assert!(v.d.run(v.ms + 1) || on, "the page has to paint anew");
+        for page in ["tasks", "contacts", "maps", "settings", "calendar"] {
+            script::run(v.d.sim(), &format!("open {page}"), 1).unwrap();
+            for _ in 0..12 {
+                v.go(16);
+                let n = colours(&v).len();
+                if on { most = most.max(n) } else { clean &= n == 2 }
+            }
+        }
+    }
+    assert!(most > 2 && clean, "{most} {clean}");
+    v.go(2000);
+    let (mut seen, drawn) = (vec![0; 240 * 320 * 4], v.d.drawn());
+    v.d.paint(&mut seen);
+    let wrong: Vec<_> = seen
+        .chunks(4)
+        .zip(hand_sim::pixels(&drawn))
+        .enumerate()
+        .filter(|(_, (p, w))| (p[0] > 132) != *w)
+        .map(|(i, _)| (i % 240, i / 240))
+        .collect();
+    assert!(wrong.is_empty(), "{} {:?}", wrong.len(), &wrong[..wrong.len().min(8)]);
+}
+
 #[test]
 fn a_long_pause_costs_nothing() {
     let mut v = Visit::new(&[]);

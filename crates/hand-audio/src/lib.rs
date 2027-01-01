@@ -31,6 +31,8 @@ extern crate std;
 
 #[cfg(any(feature = "wav", feature = "mp3", feature = "flac", feature = "vorbis", feature = "opus"))]
 pub mod any;
+#[cfg(all(test, any(feature = "wav", feature = "vorbis", feature = "opus")))]
+mod card;
 pub mod decoder;
 #[cfg(feature = "flac")]
 pub mod flac;
@@ -48,6 +50,12 @@ pub mod vorbis;
 pub mod wav;
 
 pub use decoder::{Decoder, Plan, SeekStep};
+/// The most bytes any decoder asks for at once: a frame of FLAC. The others
+/// keep to [`MAX_PEEK`].
+#[cfg(feature = "flac")]
+pub const MAX_NEED: usize = flac::MAX_FRAME;
+#[cfg(not(feature = "flac"))]
+pub const MAX_NEED: usize = MAX_PEEK;
 pub use hand_stream::{
     Arena, ArenaFull, ByteSource, MAX_PEEK, SeekSource, SliceSource, SourceError, StreamRing, View, WindowSource,
 };

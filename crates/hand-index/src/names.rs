@@ -23,11 +23,9 @@ fn ext_is(name: &str, exts: &[&str]) -> bool {
     exts.iter().any(|e| ext.eq_ignore_ascii_case(e))
 }
 
-/// Audio extensions the player opens.
-pub const AUDIO_EXTS: &[&str] = &[
-    "mp3", "mp2", "flac", "ogg", "oga", "opus", "spx", "wav", "aif", "aiff", "m4a", "mp4", "aac", "alac", "wv", "ape",
-    "wma", "au", "snd", "aifc",
-];
+/// The endings of sound files that there is a decoder for: others would stand
+/// in the library and not play.
+pub const AUDIO_EXTS: &[&str] = &["mp3", "flac", "ogg", "oga", "opus", "wav", "aif", "aiff", "aifc", "au", "snd"];
 
 /// Whether `name` is an audio file the player opens.
 #[must_use]
@@ -142,6 +140,9 @@ mod tests {
     #[test]
     fn kinds() {
         assert_eq!(kind_of("a.MP3", false), EntryKind::Audio);
+        for n in ["a.m4a", "a.mp4", "a.aac", "a.alac", "a.wv", "a.ape", "a.wma", "a.spx", "a.mp2"] {
+            assert_eq!(kind_of(n, false), EntryKind::Other, "{n}: there is no decoder");
+        }
         assert_eq!(kind_of("Mix.m3u8", false), EntryKind::Playlist);
         assert_eq!(kind_of("OTPAUTH.TXT", false), EntryKind::OtpImport);
         assert_eq!(kind_of("notes.txt", false), EntryKind::Text);

@@ -25,6 +25,7 @@ pub struct Media {
     pub collection: Collection,
     pub trouble: Option<(MusicFault, &'static str)>,
     shuffled: bool,
+    speed: u16,
     /// For a licence text.
     room: hand_about::Room,
 }
@@ -87,6 +88,21 @@ const PAGE: &str = "Nobody in Orrin owned a clock that agreed with another, so t
     its bell came over the water the bakers opened and the school shut, and if there was fog, the day simply waited. \
     Ida had the only tide table. She had ruled it herself, in pencil, on the back of a chart of some other sea.";
 
+/// Of the third song, with their seconds.
+const LYRICS: [(u32, &str); 11] = [
+    (76, "The barges wait on the slack of the tide"),
+    (81, "And nobody asks for the hour"),
+    (86, ""),
+    (90, "Slow weather, come over the hill"),
+    (95, "Slow weather, lie down on the mill"),
+    (101, "There is bread in the oven and oil in the lamp"),
+    (107, "And the boat can stay where it will"),
+    (112, ""),
+    (117, "My father could tell by the smoke"),
+    (122, "Which way the morning would turn"),
+    (127, "I only know how the kettle sounds"),
+];
+
 impl Media {
     /// The text of a sample app.
     pub(super) fn unpack(&mut self, s: &hand_samples::Sample) -> Option<&str> {
@@ -110,6 +126,7 @@ impl Media {
             collection: Collection::Ready,
             trouble: None,
             shuffled: false,
+            speed: 100,
             room: hand_about::Room::new(),
         }
     }
@@ -178,6 +195,12 @@ impl Player for Fake {
     fn set_shuffle(&mut self, on: bool) {
         self.media.shuffled = on;
     }
+    fn speed(&self) -> u16 {
+        self.media.speed
+    }
+    fn set_speed(&mut self, percent: u16) {
+        self.media.speed = percent;
+    }
     fn collection(&self) -> Collection {
         if self.card { self.media.collection } else { Collection::NoCard }
     }
@@ -233,6 +256,22 @@ impl Player for Fake {
             (t.album, t.artist, t.of) = (a.0.into(), a.1.into(), a.2);
         }
     }
+    fn pick_song(&mut self, _: Option<(Shelf, usize)>) {}
+    fn add_to_playlist(&mut self, i: Option<usize>) {
+        self.media.trouble = Some((MusicFault::Added, i.and_then(|i| PLAYLISTS.get(i)).unwrap_or(&"Playlist 1")));
+    }
+    fn lyrics(&self) -> Lyrics {
+        match self.media.track {
+            Some(t) if t.title.as_str() == SONGS[2] => {
+                Lyrics::Timed { at: t.at * 1000, lines: LYRICS.len(), next: None, before: true }
+            }
+            _ => Lyrics::None,
+        }
+    }
+    fn lyric(&self, i: usize) -> Option<(u32, Str<128>)> {
+        LYRICS.get(i).map(|(t, s)| (t * 1000, (*s).into()))
+    }
+    fn turn_lyrics(&mut self, _: u32) {}
     fn play_file(&mut self, _: usize) -> bool {
         self.media.play();
         true

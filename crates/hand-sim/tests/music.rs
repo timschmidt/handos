@@ -87,6 +87,139 @@ fn play(s: &mut Sim<Real>, script: &str) {
     script::run(s, script, 1).unwrap();
 }
 
+/// A song of the library goes into a new playlist, and the one that plays into
+/// the same: by keys, and by touch.
+#[test]
+fn songs_go_into_a_playlist() {
+    let mut s = boot(&Disk::new());
+    until(&mut s, "the songs", |s| s.stage.sys.shelf(Shelf::Songs).is_some_and(|n| n > 1));
+    play(&mut s, "open library; wait 300; key menu; wait 100");
+    assert!(!s.stage.says("Add to a playlist"), "an album is no song");
+    play(&mut s, "key back; tap 200 303; wait 200; key down; key down; key enter; wait 500; key down; wait 300");
+    let second = s.stage.sys.shelf_row(Shelf::Songs, 1).unwrap().title;
+    play(&mut s, "press sym p; wait 500");
+    assert_eq!(s.stage.shell.screen(), Id::ToPlaylist);
+    let lists = s.stage.sys.shelf(Shelf::Playlists).unwrap_or(0);
+    play(&mut s, "key enter; wait 1000");
+    assert_eq!(s.stage.shell.screen(), Id::Library);
+    assert!(s.stage.says("Playlist 1: Song added"));
+
+    s.stage.sys.play_shelf(Shelf::Songs, 0, false);
+    until(&mut s, "a song", |s| s.stage.sys.track().is_some_and(|t| !t.artist.is_empty()));
+    let first = s.stage.sys.track().unwrap().title;
+    play(&mut s, "open music; wait 300; press sym p; wait 1000");
+    assert_eq!(s.stage.sys.shelf(Shelf::Playlists), Some(lists + 1));
+    let row = |s: &Sim<Real>, i| s.stage.sys.shelf_row(Shelf::Playlists, i).is_some_and(|r| &*r.title == "Playlist 1");
+    let at = (0..=lists).find(|i| row(&s, *i)).unwrap();
+    play(&mut s, &format!("tap 100 {}; wait 1000", 24 + 24 * (at + 1) + 12));
+    assert_eq!(s.stage.shell.screen(), Id::Music);
+    assert!(s.stage.says("Playlist 1: Song added"));
+
+    s.stage.sys.play_shelf(Shelf::Playlists, at, false);
+    until(&mut s, "the playlist", |s| title(s) == second.as_str());
+    assert_eq!(s.stage.sys.track().unwrap().of, 2);
+    until(&mut s, "its second song", |s| s.stage.sys.queued(1).is_some());
+    assert_eq!(s.stage.sys.queued(1).unwrap().as_str(), first.as_str());
+}
+
+/// Twice as fast by keys, and at its own speed again by touch.
+#[test]
+fn a_song_at_another_speed() {
+    let mut s = boot(&Disk::new());
+    until(&mut s, "the songs", |s| s.stage.sys.shelf(Shelf::Songs).is_some_and(|n| n > 1));
+    s.stage.sys.play_shelf(Shelf::Songs, 0, false);
+    until(&mut s, "a song", |s| s.stage.sys.track().is_some_and(|t| !t.paused && t.at > 0));
+    play(&mut s, "open music; wait 300; press sym v; wait 200");
+    assert!(s.stage.says("0.75×") && !s.stage.says("2.5×"));
+    play(&mut s, "key down; key down; key down; key down; key enter; wait 1000");
+    assert!(s.stage.says("2×") && !s.stage.says("1.5×"));
+    let at = |s: &Sim<Real>| s.stage.sys.track().unwrap().at;
+    let from = at(&s);
+    s.wait(3000);
+    assert!((5..=7).contains(&(at(&s) - from)), "{} s in 3", at(&s) - from);
+    // The fourth of eight rows.
+    play(&mut s, "key menu; wait 200; tap 60 110; wait 200; tap 120 176; wait 1000");
+    assert_eq!(s.stage.sys.speed(), 100);
+    assert!(!s.stage.says("2×") && !s.stage.says("1×"));
+}
+
+/// The words of a song stand beside it on the card. They are followed while it
+/// plays, and turned by hand if they have no times.
+#[test]
+fn the_words_of_a_song() {
+    let mut card = Card::sample();
+    let times: String = (0..40).map(|i| format!("[00:{:02}.{}0]verse {i}a\n", i / 4, i % 4 * 2)).collect();
+    hand_sim::card::put(&mut card, "/Music/Pier/01 Fog Bell.lrc", times.as_bytes()).unwrap();
+    let plain: String = (0..40).map(|i| format!("plain {i}a\n")).collect();
+    hand_sim::card::put(&mut card, "/Music/Pier/02 Low Tide.lrc", plain.as_bytes()).unwrap();
+    let mut s = boot(&Disk::new());
+    s.helpers.insert(&mut s.stage.sys, Some(card)).unwrap();
+    until(&mut s, "the songs", |s| s.stage.sys.shelf(Shelf::Songs) == Some(2));
+    s.stage.sys.play_shelf(Shelf::Albums, 0, false);
+    until(&mut s, "the song", |s| title(s) == "Fog Bell");
+    play(&mut s, "open music; wait 100; press sym l; wait 500");
+    assert_eq!(s.stage.shell.screen(), Id::Lyrics);
+    // The page begins with the line that is sung.
+    let first = |s: &mut Sim<Real>| (0..40).find(|i| s.stage.says(&format!("verse {i}a"))).unwrap();
+    let begun = first(&mut s);
+    assert!(begun < 8 && s.stage.says(&format!("verse {}a", begun + 13)), "{begun}");
+    // It turns by itself when its last line is sung, and not before.
+    s.wait(1500);
+    assert_eq!(first(&mut s), begun);
+    s.wait(2000);
+    assert_eq!(first(&mut s), begun + 13);
+    // Back to the beginning of the song.
+    s.stage.sys.player_key(PlayerKey::Seek(0));
+    s.wait(500);
+    assert!(first(&mut s) < 4);
+
+    // Space is pause here too.
+    play(&mut s, "press space; wait 300");
+    assert!(s.stage.sys.track().unwrap().paused);
+    s.stage.sys.player_key(PlayerKey::Next);
+    until(&mut s, "the next song", |s| title(s) == "Low Tide");
+    s.wait(500);
+    assert!(s.stage.says("plain 0a") && s.stage.says("plain 13a") && !s.stage.says("plain 14a"));
+    for (turn, first) in [("key down", 14), ("tap 200 150", 28), ("key right", 28), ("tap 30 150", 14), ("key up", 0)] {
+        play(&mut s, &format!("{turn}; wait 300"));
+        assert!(s.stage.says(&format!("plain {first}a")), "{turn}");
+        assert!(first == 0 || !s.stage.says(&format!("plain {}a", first - 1)), "{turn}");
+    }
+}
+
+/// What no decoder is there for is not among the music. Opened from Files it
+/// says so, and no other song of the folder plays in its place.
+#[test]
+fn a_song_of_an_unknown_kind_says_so() {
+    let mut card = Card::sample();
+    hand_sim::card::put(&mut card, "/Music/Pier/Old Phone.m4a", b"\0\0\0\x20ftypM4A \0\0\0\0").unwrap();
+    let mut s = boot(&Disk::new());
+    s.helpers.insert(&mut s.stage.sys, Some(card)).unwrap();
+    until(&mut s, "the songs", |s| s.stage.sys.shelf(Shelf::Songs).is_some());
+    s.wait(1000);
+    for i in 0..s.stage.sys.shelf(Shelf::Songs).unwrap() {
+        until(&mut s, "a song", |s| s.stage.sys.shelf_row(Shelf::Songs, i).is_some());
+        assert_ne!(s.stage.sys.shelf_row(Shelf::Songs, i).unwrap().title.as_str(), "Old Phone");
+    }
+    play(&mut s, "open files; wait 300");
+    for name in ["Music", "Pier", "Old Phone"] {
+        let names: Vec<_> = (0..).map_while(|i| s.stage.sys.file(i)).map(|f| f.name.to_string()).collect();
+        let i = names.iter().position(|n| n.contains(name)).unwrap();
+        if name == "Old Phone" {
+            (0..i).for_each(|_| play(&mut s, "key down"));
+            play(&mut s, "key enter; wait 300");
+        } else {
+            s.stage.sys.enter_folder(i);
+            s.wait(300);
+        }
+    }
+    assert_eq!(s.stage.shell.screen(), Id::Music);
+    s.wait(1000);
+    let t = s.stage.sys.track().unwrap();
+    assert!(t.title.as_str() == "Old Phone" && t.paused, "{t:?}");
+    assert!(s.stage.says("This kind of file cannot be played"));
+}
+
 /// Files and recordings play from their own screens, by keys alone.
 #[test]
 fn files_and_recordings_play_from_their_screens() {

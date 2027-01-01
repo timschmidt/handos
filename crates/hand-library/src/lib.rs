@@ -110,6 +110,10 @@ pub trait TagSource: DirSource {
     fn open_file(&mut self, loc: Locator) -> Result<Option<u64>, Self::Error>;
     /// Read the open file at `offset`; fewer bytes only at its end.
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> Result<usize, Self::Error>;
+    /// The file is not at fault: the same step again will get on with it.
+    fn is_wait(_: &Self::Error) -> bool {
+        false
+    }
 }
 
 /// Container/codec of a track, from its extension (`TRK` byte 54).

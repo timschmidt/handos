@@ -6,7 +6,7 @@
 use hand_audio::any::AnyDecoder;
 use hand_audio::probe::Probe;
 use hand_audio::{
-    ByteSource, ContainerInfo, DecodeError, Format, MAX_PEEK, OpenError, PcmBlock, SeekSource, SeekStep, SliceSource,
+    ByteSource, ContainerInfo, DecodeError, Format, MAX_NEED, OpenError, PcmBlock, SeekSource, SeekStep, SliceSource,
     Step, StreamInfo,
 };
 
@@ -27,10 +27,10 @@ impl Cfg {
     pub fn whole(arena: usize) -> Self {
         Self { ring: 0, chunk: 0, arena, force: None }
     }
-    /// The device ring: 32 KiB, refilled in 4 KiB card-read bursts.
+    /// Half the device ring, as long as it is refilled late: 64 KiB, refilled in 4 KiB card-read bursts.
     #[must_use]
     pub fn device(arena: usize) -> Self {
-        Self { ring: 32 * 1024, chunk: 4096, arena, force: None }
+        Self { ring: 64 * 1024, chunk: 4096, arena, force: None }
     }
 }
 
@@ -110,7 +110,7 @@ pub fn open<'a>(
         match hand_audio::any::inspect(format, src, hint) {
             Ok(p) => break p,
             Err(OpenError::NeedData(n)) => {
-                if n <= src.available() || n > MAX_PEEK {
+                if n <= src.available() || n > MAX_NEED {
                     return Err(Fail::Contract("inspect NeedData out of range"));
                 }
                 if src.at_end() || tries > 100_000 {
@@ -169,8 +169,8 @@ pub fn step(
             if n <= src.available() {
                 return Err(Fail::Contract("NeedData(n) with n bytes already buffered"));
             }
-            if n > MAX_PEEK {
-                return Err(Fail::Contract("NeedData above MAX_PEEK"));
+            if n > MAX_NEED {
+                return Err(Fail::Contract("NeedData above MAX_NEED"));
             }
             if src.at_end() {
                 return Err(Fail::Contract("NeedData at the end of the stream"));
@@ -241,7 +241,7 @@ pub fn seek_and_decode(
             match d.seek(&mut src, t).map_err(Fail::Decode)? {
                 SeekStep::Done(f) => break f,
                 SeekStep::NeedData(n) => {
-                    if n <= src.available() || n > MAX_PEEK {
+                    if n <= src.available() || n > MAX_NEED {
                         return Err(Fail::Contract("seek NeedData out of range"));
                     }
                     if src.at_end() {

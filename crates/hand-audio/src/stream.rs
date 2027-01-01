@@ -101,7 +101,7 @@ pub enum Step<'a> {
     Pcm(PcmBlock<'a>),
     /// Call again once `available() >= n` or the source is at its end.
     /// `n` is larger than what is buffered now and at most
-    /// [`crate::MAX_PEEK`].
+    /// [`crate::MAX_NEED`].
     NeedData(usize),
     /// The stream is finished; further calls return `EndOfStream` again.
     EndOfStream,

@@ -391,7 +391,8 @@ impl ExtSort {
             let avail = usize::from(s.be - s.bs);
             if avail >= ITEM_HDR {
                 let nl = usize::from(rd16(region, usize::from(s.bs)));
-                if nl > MAX_SORT_ITEM {
+                // Longer than any item put in: it would not fit its slot.
+                if ITEM_HDR + nl > usize::from(self.max_item) {
                     return Err(Error::Corrupt);
                 }
                 if avail >= ITEM_HDR + nl {

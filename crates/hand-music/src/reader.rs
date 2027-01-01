@@ -23,34 +23,36 @@ use hand_fs::{BlockDevice, DirEntry, Error, File, Locator, Volume};
 use hand_index::card::Handles;
 use hand_library::card::TagState;
 use hand_library::{FindStep, Library, Suspended};
-use hand_player::queue::{Edit, edit};
-use hand_player::{Action, Actions, Command, Config, Event, Player, State, TrackRef, image};
+use hand_player::queue::{Edit, Item, edit};
+use hand_player::{Action, Actions, Command, Config, Event, Player, State, TrackRef, image, name_hash};
 use hand_stream::ByteSource;
 use hand_stream::ring::Target;
 use hand_ui::Str;
 
+use crate::adding::{Adding, Picked};
 use crate::engine::Tape;
 use crate::front::{Front, Press, Shown, Trouble};
 use crate::keep::{Keep, Load};
 use crate::lists::Fill;
 use crate::loan::Turn;
 use crate::sound::{Order, What};
+use crate::words::Search;
 use crate::{Complaint, Deck, QUEUE, Scan};
 
 /// Bytes of one read: long enough that the card works at a good speed, short
 /// enough to give it away again after 2 to 8 ms.
 pub(crate) const CHUNK: usize = 8 * 1024;
 /// Working memory for the library's tables.
-const SCRATCH: usize = 20 * 1024;
+const SCRATCH: usize = 18 * 1024;
 /// So often a read is tried before the rest of the file is given up.
 const TRIES: u8 = 3;
 
 pub(crate) type Failure<D> = Error<<D as BlockDevice>::Error>;
 
-/// Memory for the [`Reader`], for PSRAM: 92 KB.
+/// Memory for the [`Reader`], for PSRAM: 90 KB.
 pub struct Shelf {
     /// The queue, and the one that is being put together.
-    pub(crate) queues: [[Locator; QUEUE]; 2],
+    pub(crate) queues: [[Item; QUEUE]; 2],
     pub(crate) chunk: [u8; CHUNK],
     pub(crate) scratch: [u8; SCRATCH],
 }
@@ -58,7 +60,7 @@ pub struct Shelf {
 impl Shelf {
     #[must_use]
     pub const fn new() -> Self {
-        Self { queues: [[Locator { dir: 0, index: 0 }; QUEUE]; 2], chunk: [0; CHUNK], scratch: [0; SCRATCH] }
+        Self { queues: [[Item::EMPTY; QUEUE]; 2], chunk: [0; CHUNK], scratch: [0; SCRATCH] }
     }
 }
 
@@ -133,6 +135,11 @@ pub struct Reader<'d, M: RawMutex> {
     /// For what is left to chance.
     pub(crate) chance: u32,
     pub(crate) lists: crate::lists::Lists,
+    /// The song for a playlist, and on its way there.
+    pub(crate) picked: Option<Picked>,
+    pub(crate) adding: Option<Adding>,
+    /// Where the words of the song are.
+    pub(crate) search_words: Search,
     /// What the rows of the queue on the screen were made for.
     rows_of: (u32, Option<hand_player::Shuffle>),
     there: bool,
@@ -172,6 +179,9 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             scanned: false,
             chance: 0,
             lists: crate::lists::Lists::new(),
+            picked: None,
+            adding: None,
+            search_words: Search::new(),
             rows_of: (0, None),
             there: false,
             ms: None,
@@ -194,6 +204,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         (self.scan, self.scanned, self.ending) = (None, false, false);
         (self.handles, self.scan_handles, self.scan_tags) = (Handles::new(), Handles::new(), TagState::new());
         self.lists = crate::lists::Lists::new();
+        (self.picked, self.adding, self.search_words) = (None, None, Search::new());
         (self.there, self.ms, self.rested) = (there, None, None);
         // Who looks at the library now, asks again.
         self.deck.with(|f| f.clear(there));
@@ -240,10 +251,12 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         }
         self.share().await;
         did.more = self.feed(card, true).await || self.follow(card).await;
-        if !did.more && (self.name(card).await || self.fill(card).await || self.title(card).await) {
+        if !did.more
+            && (self.name(card).await || self.fill(card).await || self.words(card).await || self.title(card).await)
+        {
             (did.more, did.changed) = (true, true);
         }
-        if !did.more && (self.rows(card).await || self.find_lists(card).await) {
+        if !did.more && (self.rows(card).await || self.find_lists(card).await || self.add_step(card).await) {
             (did.more, did.changed) = (true, true);
         }
         did.more = did.more || self.feed(card, false).await || self.save(card).await;
@@ -310,7 +323,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         self.deck.with(|f| f.trouble = Some(Trouble { what, name: name.into() }));
     }
 
-    pub(crate) fn queue(&self) -> &[Locator] {
+    pub(crate) fn queue(&self) -> &[Item] {
         self.shelf.queues.get(self.side).and_then(|q| q.get(..self.len)).unwrap_or(&[])
     }
 
@@ -350,7 +363,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
                 Action::OpenTrack { track, start_frame, paused } => {
                     self.want_ahead = None;
                     self.set_paused(paused);
-                    let at = (track.serial == self.serial).then(|| track.locator());
+                    let at = (track.serial == self.serial).then(|| track.into());
                     match self.open(card, at, u32::MAX).await {
                         Ok(song) if song.track == track => self.begin(song, start_frame).await,
                         _ => failed = Some(Event::OpenFailed),
@@ -390,11 +403,11 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         }
     }
 
-    /// Opens the file of a queue item.
+    /// Opens the file of a queue item, if it is still the same one.
     async fn open<D: BlockDevice>(
         &mut self,
         card: &mut Volume<'_, D>,
-        at: Option<Locator>,
+        at: Option<Item>,
         item: u32,
     ) -> Result<Song, (Complaint, Str<64>)> {
         let at = at.ok_or((Complaint::Gone, Str::new()))?;
@@ -403,7 +416,10 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             Error::NotFound | Error::Corrupt | Error::IsADirectory => Complaint::Gone,
             _ => Complaint::Card,
         };
-        card.open_locator(at, e).await.map_err(|x| (why(x), Str::new()))?;
+        card.open_locator(at.locator(), e).await.map_err(|x| (why(x), Str::new()))?;
+        if !at.fits(name_hash(e.name())) {
+            return Err((Complaint::Gone, Str::new()));
+        }
         let (name, kind) = e.name().rsplit_once('.').unwrap_or((e.name(), ""));
         let name: Str<64> = name.into();
         let mut lower = Str::<8>::new();
@@ -413,7 +429,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         }
         let file = card.open_entry(e).map_err(|x| (why(x), name))?;
         self.ids = self.ids.wrapping_add(1).max(1);
-        let track = TrackRef::new(self.serial, at, e.name());
+        let track = TrackRef::new(self.serial, at.locator(), e.name());
         Ok(Song { id: self.ids, item, track, file, name, kind: lower, failed: 0 })
     }
 
@@ -469,6 +485,9 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             let Some(now) = &self.now else { continue };
             let event = match what {
                 What::Start(s) if s.song == now.id => {
+                    if s.speed != s.wanted {
+                        self.complain(Complaint::Speed, &now.name);
+                    }
                     let length = s.frames.map(|n| (n / u64::from(s.rate.max(1))) as u32);
                     self.deck.with(|f| {
                         if let (Some(shown), Some(l)) = (&mut f.shown, length)
@@ -498,6 +517,12 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             let mut out = Actions::default();
             self.player.position(frame, &mut out);
             self.act(card, &out).await;
+            // What lies ready goes at the old speed: from here once more.
+            let goes = matches!(self.player.state(), State::Playing | State::Paused);
+            if goes && start.wanted != self.deck.sound.speed() {
+                let ms = (frame * 1000 / u64::from(start.rate.max(1))) as u32;
+                self.tell(card, Event::Command(Command::SeekMs(ms))).await;
+            }
         }
         match self.player.state() {
             State::Playing if passed > 0 => {
@@ -592,6 +617,8 @@ impl<'d, M: RawMutex> Reader<'d, M> {
                 }
                 return;
             }
+            Press::Pick(from) => return self.pick(card, from).await,
+            Press::AddTo(list) => return self.add_to(card, list),
             Press::PlayList(list, row, shuffle) => return self.fill_from(card, list, row, shuffle).await,
             Press::PlayAll => return self.fill_any(),
             Press::PlayListed(i) => return self.fill_listed(card, i).await,
@@ -602,7 +629,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         self.tell(card, Event::Command(command)).await;
     }
 
-    async fn edit<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, e: Edit<Locator>) {
+    async fn edit<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, e: Edit<Item>) {
         if self.player.is_empty() {
             if let Edit::PlayNext(at) | Edit::Add(at) = e {
                 self.shelf.queues[1 - self.side][0] = at;

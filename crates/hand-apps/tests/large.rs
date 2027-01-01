@@ -313,12 +313,12 @@ fn large_text_hides_nothing() {
         }
         for t in wanted.difference(&found) {
             // The rest of the page of a book is on its next one, and the setting
-            // itself says something else now. The name of a recording is broken
+            // itself says something else now. That of a song comes when it is sung. The name of a recording is broken
             // over two lines. A turned terminal says its size. A page of a
             // licence holds less, and a console shows what was said last.
             if !matches!(
                 (name, t.as_str()),
-                ("72-reader" | "72c-find-in-book" | "93c-licence" | "r11-console", _)
+                ("72-reader" | "72c-find-in-book" | "93c-licence" | "r11-console" | "70l-lyrics", _)
                     | ("84-display", "Normal")
                     | ("51-terminal-wide", "64" | "27")
                     | ("27c-voice-note", "[REC-20261224-104100.flac]")

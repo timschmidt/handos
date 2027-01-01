@@ -12,7 +12,7 @@ use super::drive::{self, Cfg, Fail, Next};
 const CHUNKS: [usize; 5] = [0, 1, 7, 509, 4096];
 
 fn cfg(sel: u8, force: Option<Format>) -> Cfg {
-    Cfg { ring: 32 * 1024, chunk: CHUNKS[usize::from(sel) % CHUNKS.len()], arena: 72 * 1024, force }
+    Cfg { ring: 64 * 1024, chunk: CHUNKS[usize::from(sel) % CHUNKS.len()], arena: 72 * 1024, force }
 }
 
 fn verdict(r: Result<(), Fail>) {
@@ -50,7 +50,7 @@ fn run(file: &[u8], cfg: &Cfg, seek_after: Option<(u32, u64)>) -> Result<(), Fai
                 match d.seek(&mut src, target).map_err(Fail::Decode)? {
                     SeekStep::Done(_) => break,
                     SeekStep::NeedData(n) => {
-                        if n <= hand_audio::ByteSource::available(&src) || n > hand_audio::MAX_PEEK {
+                        if n <= hand_audio::ByteSource::available(&src) || n > hand_audio::MAX_NEED {
                             return Err(Fail::Contract("seek NeedData out of range"));
                         }
                         if hand_audio::ByteSource::at_end(&src) {

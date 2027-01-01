@@ -45,6 +45,8 @@ enum Kind {
     AlbumArtist,
     Genre,
     Year,
+    /// Of the first release: only without a year of this one.
+    FirstYear,
     Track,
     Disc,
     Txxx,
@@ -61,7 +63,8 @@ fn kind(id: &[u8]) -> Option<Kind> {
         b"TALB" | b"TAL" => Kind::Album,
         b"TPE2" | b"TP2" => Kind::AlbumArtist,
         b"TCON" | b"TCO" => Kind::Genre,
-        b"TYER" | b"TYE" | b"TDRC" | b"TDOR" => Kind::Year,
+        b"TYER" | b"TYE" | b"TDRC" => Kind::Year,
+        b"TDOR" => Kind::FirstYear,
         b"TRCK" | b"TRK" => Kind::Track,
         b"TPOS" | b"TPA" => Kind::Disc,
         b"TXXX" | b"TXX" => Kind::Txxx,
@@ -255,7 +258,7 @@ impl Id3 {
         // v2.4 data length indicator: the content's length once
         // unsynchronisation is removed.
         let logical = if dli {
-            synchsafe(&content[usize::from(grouped)..usize::from(grouped) + 4]).unwrap_or(size)
+            synchsafe(&content[usize::from(grouped)..usize::from(grouped) + 4]).unwrap_or(size).min(size - pre as u64)
         } else {
             size - pre as u64
         };
@@ -282,6 +285,7 @@ impl Id3 {
             Kind::AlbumArtist => set(&mut tags.album_artist, enc.decode(rest, cp)),
             Kind::Genre => set(&mut tags.genre, text::genre(&enc.decode(rest, cp))),
             Kind::Year => apply_key(tags, b"YEAR", enc.decode(rest, cp).as_str(), fill),
+            Kind::FirstYear => apply_key(tags, b"YEAR", enc.decode(rest, cp).as_str(), true),
             Kind::Track => apply_key(tags, b"TRACK", enc.decode(rest, cp).as_str(), fill),
             Kind::Disc => apply_key(tags, b"DISC", enc.decode(rest, cp).as_str(), fill),
             Kind::Txxx => {

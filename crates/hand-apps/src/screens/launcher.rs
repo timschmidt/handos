@@ -72,7 +72,7 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         Conversation | Letter | Nodes | Channel | Post | WriteTo => Messages,
         InCall | SimPin => Phone,
         Picture => Pictures,
-        Library | Shelf | Queue => Music,
+        Library | Shelf | Queue | ToPlaylist | Lyrics => Music,
         Page | Contents => Books,
         // Files opens one too.
         TrackShow => Maps,

@@ -86,7 +86,8 @@ impl Riff {
                             let want = (size as usize).min(SCRATCH);
                             let v = tryp!(peek(src, 8 + want));
                             v.copy_to(8, &mut scratch[..want]);
-                            let t = Encoding::Latin1.decode(&scratch[..want], opts.code_page);
+                            let t = Encoding::guess(&scratch[..want], size > want as u64)
+                                .decode(&scratch[..want], opts.code_page);
                             let field = if &id == b"NAME" { &mut tags.title } else { &mut tags.artist };
                             if field.is_empty() {
                                 *field = t;
@@ -108,7 +109,8 @@ impl Riff {
                     let want = (size.min(end - pos - 8) as usize).min(SCRATCH);
                     let v = tryp!(peek(src, 8 + want));
                     v.copy_to(8, &mut scratch[..want]);
-                    let t: Text = Encoding::Latin1.decode(&scratch[..want], opts.code_page);
+                    let t: Text =
+                        Encoding::guess(&scratch[..want], size > want as u64).decode(&scratch[..want], opts.code_page);
                     let key: &[u8] = match &id {
                         b"INAM" => b"TITLE",
                         b"IART" => b"ARTIST",

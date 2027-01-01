@@ -1,7 +1,7 @@
 //! The half that the screens see.
 
 use embassy_sync::blocking_mutex::raw::RawMutex;
-use hand_apps::services::{self, Again, Collection, MusicFault, Player, PlayerKey, ShelfRow, Track};
+use hand_apps::services::{self, Again, Collection, Lyrics, MusicFault, Player, PlayerKey, ShelfRow, Track};
 use hand_fs::DateTime;
 use hand_library::List;
 use hand_player::Repeat;
@@ -9,6 +9,7 @@ use hand_ui::Str;
 
 use crate::Deck;
 use crate::front::{LISTS, Line, Press, Scan, Trouble};
+use crate::words::Kind;
 
 /// Music for the screens: [`Player`], and beyond it what they have no place
 /// for: the queue's order, playing next, and a timer to fall asleep. Nothing here waits; what is pressed is done by the
@@ -54,6 +55,19 @@ impl<'d, M: RawMutex> Music<'d, M> {
         self.deck.with(|f| f.shown.as_mut().map(|s| s.track.paused = true));
         self.deck.sound.set_play(false);
         self.press(Press::Pause);
+    }
+
+    /// How fast songs go, in percent of their own speed.
+    #[must_use]
+    pub fn speed(&self) -> u16 {
+        self.deck.sound.speed()
+    }
+
+    /// From 50 to 200 percent, with the pitch kept; the song that plays goes on
+    /// where it is.
+    pub fn set_speed(&mut self, percent: u16) {
+        self.deck.sound.set_speed(percent);
+        self.deck.card_wake.signal(());
     }
 
     /// Pauses after so many minutes of playing; 0 calls that off.
@@ -199,6 +213,12 @@ impl<'d, M: RawMutex> Music<'d, M> {
         fits
     }
 
+    /// Notes the song in row `i` of a list, or the one that plays, for
+    /// [`add_to_playlist`](Player::add_to_playlist).
+    pub fn pick(&mut self, from: Option<(List, usize)>) {
+        self.press(Press::Pick(from.map(|(l, i)| (l, i as u32))));
+    }
+
     // ---------------------------------------------------------- the queue
 
     /// Puts the song in row `i` behind the present one, or behind all.
@@ -283,6 +303,14 @@ impl<M: RawMutex> Player for Music<'_, M> {
         self.set_shuffle(on);
     }
 
+    fn speed(&self) -> u16 {
+        self.speed()
+    }
+
+    fn set_speed(&mut self, percent: u16) {
+        self.set_speed(percent);
+    }
+
     fn collection(&self) -> Collection {
         match self.scan() {
             _ if !self.has_card() => Collection::NoCard,
@@ -328,6 +356,46 @@ impl<M: RawMutex> Player for Music<'_, M> {
             Some(l) => self.play_list(l, i, shuffle),
             None => self.play_playlist(i),
         }
+    }
+
+    fn pick_song(&mut self, from: Option<(services::Shelf, usize)>) {
+        self.pick(from.and_then(|(s, i)| Some((list(s)?, i))));
+    }
+
+    fn add_to_playlist(&mut self, i: Option<usize>) {
+        self.press(Press::AddTo(i));
+    }
+
+    fn lyrics(&self) -> Lyrics {
+        let heard = self.deck.heard_ms();
+        let (lyrics, wake) = self.deck.with(|f| {
+            let Some(shown) = f.shown else { return (Lyrics::None, false) };
+            let wake = f.words.look(shown.song);
+            let lines = f.words.count();
+            let lyrics = match f.words.kind {
+                Kind::Looking => Lyrics::Looking,
+                Kind::None => Lyrics::None,
+                Kind::Timed { next, before } => {
+                    let heard = heard.filter(|h| h.0 == shown.song).map(|h| h.1);
+                    Lyrics::Timed { at: heard.unwrap_or(shown.track.at.saturating_mul(1000)), lines, next, before }
+                }
+                Kind::Plain { first, of } => Lyrics::Plain { first, lines, of },
+            };
+            (lyrics, wake)
+        });
+        if wake {
+            self.deck.card_wake.signal(());
+        }
+        lyrics
+    }
+
+    fn lyric(&self, i: usize) -> Option<(u32, Str<128>)> {
+        self.deck.with(|f| f.words.line(i).map(|(t, s)| (t, s.into())))
+    }
+
+    fn turn_lyrics(&mut self, from: u32) {
+        self.deck.with(|f| f.words.turn(from));
+        self.deck.card_wake.signal(());
     }
 
     /// Which file that is, only the system knows: it calls

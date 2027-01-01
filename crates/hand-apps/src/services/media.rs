@@ -95,6 +95,10 @@ pub enum MusicFault {
     TooMany,
     /// A recording runs, and has the player's memory.
     Records,
+    /// No fault: the song is in the playlist.
+    Added,
+    /// It goes at its own speed only.
+    Speed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -109,6 +113,31 @@ pub enum PlayerKey {
     Seek(u32),
 }
 
+/// What there is of the words of a song: some lines of them, or all.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Lyrics {
+    /// They are being looked for.
+    #[default]
+    Looking,
+    None,
+    /// Each line has its time.
+    Timed {
+        /// Where the song is, in milliseconds.
+        at: u32,
+        lines: usize,
+        /// When the first line begins that is not here.
+        next: Option<u32>,
+        /// There are lines before these.
+        before: bool,
+    },
+    Plain {
+        /// The number of the first line here, and of all.
+        first: u32,
+        lines: usize,
+        of: u32,
+    },
+}
+
 pub trait Player {
     fn track(&self) -> Option<Track>;
     fn player_key(&mut self, k: PlayerKey);
@@ -117,6 +146,10 @@ pub trait Player {
     fn shuffled(&self) -> bool;
     /// Plays what is left of the queue in any order, or in its own again.
     fn set_shuffle(&mut self, on: bool);
+    /// How fast songs go, in percent of their own speed.
+    fn speed(&self) -> u16;
+    /// From 50 to 200, with the pitch kept.
+    fn set_speed(&mut self, percent: u16);
     /// The first look at any shelf begins to look for music.
     fn collection(&self) -> Collection;
     /// Goes over the card for what has changed, or stops doing so.
@@ -131,6 +164,19 @@ pub trait Player {
     /// Plays a list from row `i` on: songs, or all the songs in what the row
     /// stands for.
     fn play_shelf(&mut self, s: Shelf, i: usize, shuffle: bool);
+    /// Notes a song for a playlist: the one in row `i` of a list with songs, or
+    /// the one that plays.
+    fn pick_song(&mut self, from: Option<(Shelf, usize)>);
+    /// Puts it at the end of the playlist in row `i` of their shelf, or into a
+    /// new one. [`music_trouble`](Self::music_trouble) says what came of it.
+    fn add_to_playlist(&mut self, i: Option<usize>);
+    /// The words of the song that plays. To ask for them begins the search.
+    fn lyrics(&self) -> Lyrics;
+    /// Line `i` of those that are here, with its time in milliseconds.
+    fn lyric(&self, i: usize) -> Option<(u32, Str<128>)>;
+    /// Asks for the lines from this millisecond on, or from the line with this
+    /// number if they have no times.
+    fn turn_lyrics(&mut self, from: u32);
     /// Plays file `i` of the folder that [`Files`](super::Files) shows, and
     /// what follows it there. False if it is not on the card.
     fn play_file(&mut self, i: usize) -> bool;
