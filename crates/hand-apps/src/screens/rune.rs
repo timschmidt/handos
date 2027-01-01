@@ -245,7 +245,20 @@ impl NewProject {
         let t = &TEMPLATES[self.on];
         let name = if self.name.trim().is_empty() { t.name } else { self.name.trim() };
         match cx.sys.create_program(name, t.text) {
-            Some(id) => Nav::Replace(Id::Code, id),
+            Some(id) => {
+                // The page has the name of the app, not that of the template.
+                // What means something else in a text of Rune stays out.
+                let (old, new): (Str<48>, Str<48>) = (text!("ui::page(\"{}\"", t.name), text!("ui::page(\"{}\"", name));
+                if name != t.name && !name.contains(['"', '\\']) && cx.sys.edit_program(id) {
+                    cx.sys.workshop(&mut |w| {
+                        // A template has room for it.
+                        _ = w.ed.replace_all(&old, &new, hand_edit::Find { case: true, word: false });
+                        w.ed.go_line(0, 0);
+                        w.changed(false);
+                    });
+                }
+                Nav::Replace(Id::Code, id)
+            }
             None => {
                 cx.toast(cx.s.store_full);
                 Nav::Stay

@@ -78,6 +78,8 @@ pub struct Code {
     foreign: bool,
     signs: Option<Signs>,
     finder: Option<Finder>,
+    /// The bar for finding came or went: the keys go elsewhere now.
+    moved: bool,
     wide: bool,
     /// Rows of a drag that were not scrolled yet, in pixels.
     rest: i32,
@@ -115,7 +117,7 @@ fn take_flaws(cx: &mut Cx<'_>) {
 }
 
 /// Copy, cut and the like; false for other keys.
-fn text_command(ui: &mut Ui<'_>, w: &mut Workshop<'_>, full: &'static str, nothing: [&'static str; 2]) -> bool {
+fn text_command(ui: &mut Ui<'_>, w: &mut Workshop<'_>, full: &'static str, nothing: [&'static str; 3]) -> bool {
     let Some(Key::Command(c)) = ui.press().map(|p| p.key) else { return false };
     let range = w.ed.selection();
     match c {
@@ -143,6 +145,12 @@ fn text_command(ui: &mut Ui<'_>, w: &mut Workshop<'_>, full: &'static str, nothi
         'Z' => {
             if !w.ed.undo() {
                 ui.say(nothing[1]);
+            }
+            w.changed(false);
+        }
+        'Y' => {
+            if !w.ed.redo() {
+                ui.say(nothing[2]);
             }
             w.changed(false);
         }
@@ -198,7 +206,7 @@ impl Code {
         if self.waits(cx) {
             // What is kept has to be what came, so it can only be read. Then
             // Backspace leads back, as wherever there is nothing to type.
-            let types = |k| matches!(k, Key::Char(_) | Key::Sign(_) | Key::Enter | Key::Command('X' | 'V' | 'Z'));
+            let types = |k| matches!(k, Key::Char(_) | Key::Sign(_) | Key::Enter | Key::Command('X' | 'V' | 'Y' | 'Z'));
             match ui.press().map(|p| p.key) {
                 Some(Key::Backspace) => return,
                 Some(k) if types(k) => {
@@ -209,7 +217,7 @@ impl Code {
             }
         }
         with(cx, |w| {
-            if text_command(ui, w, s.text_full, [s.nothing_selected, s.nothing_to_undo]) {
+            if text_command(ui, w, s.text_full, [s.nothing_selected, s.nothing_to_undo, s.nothing_to_redo]) {
                 return;
             }
             let Some(p) = ui.press() else { return };
@@ -386,25 +394,32 @@ impl Code {
         let [a, b] = &mut f.edits;
         ui.autofocus().field(Rect::new(8, y + 5, 224, 26), a, &mut f.what, s.find_what);
         ui.field(Rect::new(8, y + 34, 224, 26), b, &mut f.with, s.replace_with);
+        // With shift it goes back, as in most editors.
+        let back = matches!(ui.press().map(|p| (p.key, p.shift)), Some((Key::Enter, true)));
+        if back {
+            ui.take();
+        }
         let mut bar = ui.bar();
         let next = bar.left(Button::new(s.next).enter());
         let replace = bar.left(s.replace);
         let all = bar.left(s.all);
         let close = bar.right(Button::only(&icons::CLOSE, s.close)) || ui.key(Key::Menu);
-        if next || replace || all {
+        if next || back || replace || all {
             let (what, new) = (f.what, f.with);
             let found = with(cx, |w| {
                 let how = Find::default();
                 let done = match () {
-                    () if all => w.ed.replace_all(&what, &new, how).map(|n| n > 0),
-                    () if replace => w.ed.replace_next(&what, &new, how),
-                    () => Ok(w.ed.find_next(&what, how)),
+                    () if back => Ok(usize::from(w.ed.find_previous(&what, how))),
+                    () if all => w.ed.replace_all(&what, &new, how),
+                    () if replace => w.ed.replace_next(&what, &new, how).map(usize::from),
+                    () => Ok(usize::from(w.ed.find_next(&what, how))),
                 };
                 w.changed(false);
                 done
             });
             match found {
-                Some(Ok(false)) => cx.toast(s.nothing_found),
+                Some(Ok(0)) => cx.toast(s.nothing_found),
+                Some(Ok(n)) if all => cx.toast(&text!("{} {}", n, s.replaced) as &Str<32>),
                 Some(Err(_)) => cx.toast(s.text_full),
                 _ => {}
             }
@@ -437,6 +452,9 @@ impl Screen for Code {
         if self.wide {
             self.view_wide(ui, cx);
             return Nav::Stay;
+        }
+        if core::mem::take(&mut self.moved) {
+            ui.refocus();
         }
         // The sheet of signs lies above all else and takes the event first.
         let mut typed = None;
@@ -572,6 +590,8 @@ impl Screen for Code {
                     cx.toast(s.no_errors);
                 }
             }
+            // Once more: back to the text, at the place that was found.
+            Message::Command(command::FIND) if self.finder.is_some() => (self.finder, self.moved) = (None, true),
             Message::Command(command::FIND) => {
                 let mut f = Finder::default();
                 with(cx, |w| {
@@ -579,8 +599,9 @@ impl Screen for Code {
                     f.what = w.ed.text().copy(w.ed.selection(), &mut buf).unwrap_or("").into();
                     w.close_names();
                 });
-                f.edits[0] = Edit::at_end(&f.what);
-                self.finder = Some(f);
+                // The first letter replaces it.
+                f.edits[0].select_all(&f.what);
+                (self.finder, self.moved) = (Some(f), true);
             }
             Message::Command(command::GO_TO) => return Nav::Go(Id::GoTo, self.id),
             Message::Command(command::LOOK_UP) => {
@@ -658,6 +679,8 @@ pub struct GoTo {
     id: u32,
     list: ListState,
     look_up: LookUp,
+    /// Digits that were typed: the number of a line.
+    number: Str<5>,
 }
 
 impl Screen for GoTo {
@@ -674,12 +697,28 @@ impl Screen for GoTo {
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
-        ui.title_back(s.go_to);
         let count = with(cx, |w| w.items().len()).unwrap_or(0);
         if count == 0 {
             ui.empty(&icons::APP_RUNE, s.no_functions, "", None);
         }
         let mut line = None;
+        if let Some(Key::Char(c @ '0'..='9')) = ui.press().map(|p| p.key) {
+            self.number.push(c);
+            ui.take();
+        } else if !self.number.is_empty() {
+            if ui.key(Key::Backspace) {
+                // The digits without the last one.
+                let digits = self.number.clone();
+                self.number = text!("{}", &digits[..digits.len() - 1]);
+            } else if ui.key(Key::Enter) {
+                line = self.number.parse::<usize>().ok().map(|n| n.saturating_sub(1));
+            }
+        }
+        if self.number.is_empty() {
+            ui.title_back(s.go_to);
+        } else {
+            ui.title_back(&text!("{} {}", s.line, self.number) as &Str<24>);
+        }
         let (list, look_up) = (&mut self.list, &mut self.look_up);
         with(cx, |w| {
             let event = ui.autofocus().list(CONTENT, ROW_COMPACT, count, list, |c, r, i, on| {
@@ -704,6 +743,7 @@ impl Screen for GoTo {
         });
         ui.set_mode(Mode::List);
         ui.bar();
+        ui.c.label(8, BAR_TOP + 12, 224, s.go_to_number, &SMALL, Ink::Black);
         if line.is_some() { Nav::Back } else { Nav::Stay }
     }
 }
