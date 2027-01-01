@@ -1,6 +1,6 @@
 # Code taken from Orpheus
 
-Orpheus is the owner's firmware for a music player, licensed MIT OR Apache-2.0 like HandOS. The crates below started as copies of its revision `162afc97caacc6f339e40978b9510dd5c1aa691d` (2026-11-28). They are now part of HandOS and changed here freely; nothing is synchronised.
+Orpheus is the owner's firmware for a music player, licensed MIT OR Apache-2.0 like HandOS. The crates below started as copies of its revision `162afc97caacc6f339e40978b9510dd5c1aa691d` (2026-11-28). They are now part of HandOS and changed here freely; nothing is synchronised. Single later fixes were brought over by hand; the table says which.
 
 What changed everywhere: files live under `/.handos` instead of `/.orpheus`, references to Orpheus's plan are gone, tests use `hand-testkit`, leave no files behind and do not pass when a tool or an input is missing, and the fuzz inputs are a selection (a few dozen small files per target; Orpheus has the full set).
 
@@ -10,14 +10,14 @@ What changed everywhere: files live under `/.handos` instead of `/.orpheus`, ref
 | `hand-testkit` | shared test files in `tests/` | Made a crate: damaged inputs, replay of fuzz inputs, a scratch folder that goes when the test ends, and a clear failure when a tool is missing. Tests only. |
 | `hand-settings` | `orpheus-settings` | Another format on flash; a store of the old one is erased. The checksum covers key, length and value and is checked by every `get`, which falls back to the previous value. A failed write followed by another no longer loses a value, nor a read error during compaction a key. |
 | `hand-otp` | `orpheus-otp` | Only codes, `otpauth://` links, Base32 and key entry. The vault, its key derivation and the clock-drift search are out: secrets get a store of their own here. |
-| `hand-books` | `orpheus-books` | Larger page and read window. |
+| `hand-books` | `orpheus-books` | Larger page and read window. Books open while they are still being made ready, and that goes on after a restart. Taken over later, adapted: what `dfcfa1c2`, `0deefb30` and `5d238ea1` mend (text formats, damaged EPUB files, a card that fails for a moment or is full, places that move with a text made anew), with their tests. |
 | `hand-stream` | `orpheus-audio` | The part that pictures and sound share: byte sources, ring, arena, bit reader, checksums. The ring also takes bytes from a buffer of the reader's own (`want`, `put`), so that nobody holds it while the card works. |
 | `hand-audio` | `orpheus-audio`, `crates/codecs/*` | One crate, one feature per codec: WAV, MP3, FLAC, Ogg Vorbis, Ogg Opus. Without Speex, the scheduler and the memory ledger. New tests against `ffmpeg`'s output. A chunk of nearly 4 GB in a WAV or AIFF file no longer overflows on a 32-bit processor. |
-| `hand-image` | `orpheus-img` | Scales to 8-bit grey instead of RGB565; dithering for e-paper is new; thumbnail files are grey, read asynchronously, and in sizes for this screen. |
+| `hand-image` | `orpheus-img` | Scales to 8-bit grey instead of RGB565; dithering for e-paper is new; thumbnail files are grey, read asynchronously, and in sizes for this screen. Taken over later: `6b3502d2`, by which the work on a picture ends with its data, with its tests. |
 | `hand-games` | `orpheus-games` | All five games always built in. Bricks and Salvo have new worlds for 240×320 and can be played by touch; `shelf` keeps the five games, their rules and scores. The screens are in `hand-apps`. Saved games of these two in the old format are refused. |
 | `hand-update` | `orpheus-update` | Rewritten: a signed header, a writer for the free slot, a check before the slot may be chosen, and the boot loader's record of which slot to start (`boot`). `cargo xtask sign` makes the files. |
 | `hand-recorder` | `orpheus-rec` | FM source and its level control removed. Writes WAV (PCM or ADPCM) and FLAC, as before. |
-| `hand-speech` | `orpheus-tts`, parts of `orpheus-synth` and `orpheus-dsp` | The dictionary is one piece instead of 16 KiB pages. The tool that builds it stays in Orpheus. |
+| `hand-speech` | `orpheus-tts`, parts of `orpheus-synth` and `orpheus-dsp` | The dictionary is one piece instead of 16 KiB pages. The tool that builds it stays in Orpheus. Taken over later: "CHAPTER I." is chapter one (`d263c037`). |
 | `hand-dsp` | `orpheus-dsp`, `rate` from `orpheus-audio` | The cycle estimates for the old processor are gone. `resample` is new: any rate to one that the converter can run at. |
 | `hand-tags` | `orpheus-meta` | Reads the names in Ogg Vorbis and Opus files, and their length from the last page. A chunk of nearly 4 GB no longer overflows on a 32-bit processor, and a file that ends before the place where its tags should lie is no fault any more. |
 | `hand-index` | `orpheus-index`, names from `orpheus-apps` | What a file is and how names sort now live here (`names`), so nothing depends on the applications. |

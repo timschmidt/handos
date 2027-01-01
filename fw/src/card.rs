@@ -788,8 +788,9 @@ static TAKEN: Signal<Cs, ()> = Signal::new();
 /// wanted for comparing a code.
 static DROPPED: AtomicBool = AtomicBool::new(false);
 
-/// What became of a picture; `None` if it cannot be shown.
-struct Print(Option<&'static gallery::Darkroom>);
+/// What became of a picture: `None` if the card did not give it, and in it
+/// `None` if it cannot be shown.
+struct Print(Option<Option<&'static gallery::Darkroom>>);
 
 /// Makes pictures, in the network's thread as [`desk`]: a photograph takes
 /// seconds. The card is free between two pieces of at most 16 KB, and the work
@@ -822,14 +823,14 @@ async fn darkroom() {
         };
         let ok = match &mut room {
             Some(r) => r.develop(&mut Lent(Some(card)), &job, pause).await,
-            None => false,
+            None => None,
         };
-        println!("hand_picture ok={ok} ms={}", start.elapsed().as_millis());
+        println!("hand_picture ok={ok:?} ms={}", start.elapsed().as_millis());
         TAKEN.reset();
         // SAFETY: the interface only reads it, and nothing changes it, or gives
         // the room back, before the interface says that it is done.
-        let print = room.as_deref().filter(|_| ok).map(|r| unsafe { &*core::ptr::from_ref(r) });
-        DEVELOPED.signal(Print(print));
+        let print = room.as_deref().filter(|_| ok == Some(true)).map(|r| unsafe { &*core::ptr::from_ref(r) });
+        DEVELOPED.signal(Print(ok.map(|_| print)));
         input::send(input::What::Services).await;
         TAKEN.wait().await;
     }
@@ -1287,7 +1288,10 @@ impl Desk {
             if let Some(job) = self.develops.take().filter(|_| !dropped)
                 && want == Some(job)
             {
-                sys.gallery.done(&job, made);
+                match made {
+                    Some(made) => sys.gallery.done(&job, made),
+                    None => sys.gallery.missed(&job),
+                }
                 new = true;
             }
             TAKEN.signal(());

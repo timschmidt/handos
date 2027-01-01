@@ -926,8 +926,10 @@ impl<R: Outside> Machine for Real<R> {
                 }
             }
             if let Some(job) = self.gallery.want() {
-                let ok = block_on(h.darkroom.develop(&mut Held(c), &job, async || false));
-                self.gallery.done(&job, ok.then_some(&*h.darkroom));
+                match block_on(h.darkroom.develop(&mut Held(c), &job, async || false)) {
+                    Some(ok) => self.gallery.done(&job, ok.then_some(&*h.darkroom)),
+                    None => self.gallery.missed(&job),
+                }
                 return Work::Changed;
             }
         }
