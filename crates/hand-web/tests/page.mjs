@@ -373,10 +373,11 @@ try {
   await running();
   const ms = Number(await data('ms'));
   check('the first screen within 3 s', ms > 0 && ms < 3000, `${ms} ms`);
-  await compare('home');
   await until('the files of the card are there', async () => (await data('card')) === 'full', 60);
   await until('Rune runs', async () => ['running', 'absent'].includes(await data('rune')), 60);
   check('Rune runs in this browser', (await data('rune')) === 'running');
+  // Its apps are in the list only then, and the bar at the side says how long that is.
+  await compare('home');
 
   await focus();
   await open('calendar');
