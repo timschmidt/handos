@@ -310,6 +310,8 @@ pub struct Maps {
 }
 
 const PLACES: u16 = 100;
+/// The question before the map comes from the network.
+const ONLINE: u32 = 0;
 
 impl Maps {
     fn locate(&mut self, cx: &mut Cx<'_>) {
@@ -329,7 +331,27 @@ impl Maps {
     }
 
     fn has_maps(cx: &Cx<'_>) -> bool {
-        cx.sys.has(Part::Card) && cx.sys.area(0).is_some()
+        cx.sys.has(Part::Card) && (cx.sys.area(0).is_some() || Self::is_online(cx))
+    }
+
+    fn is_online(cx: &Cx<'_>) -> bool {
+        Self::can_online(cx) && cx.sys.pref(Pref::OnlineMap) != 0
+    }
+
+    fn can_online(cx: &Cx<'_>) -> bool {
+        cx.sys.built(Feature::Pref(Pref::OnlineMap))
+    }
+
+    /// Switches it off at once, and on after a question: somebody else learns
+    /// then where the owner looks.
+    fn switch_online(cx: &mut Cx<'_>) {
+        let s = cx.s;
+        if Self::is_online(cx) {
+            cx.sys.set_pref(Pref::OnlineMap, 0);
+            return cx.toast(s.online_map_off);
+        }
+        let (head, body) = (s.online_map_head, s.online_map_ask.into());
+        cx.ask(Question { id: ONLINE, head, body, icon: None, yes: s.online_map_yes });
     }
 
     /// What there is instead of a map: all maps are on the card, but the
@@ -349,6 +371,9 @@ impl Maps {
         let mut bar = ui.bar();
         if card && bar.left(Button::only(&icons::LAYERS, cx.s.saved_areas)) {
             nav = Nav::Go(Id::MapAreas, 0);
+        }
+        if card && Self::can_online(cx) && bar.left(s.online) {
+            Self::switch_online(cx);
         }
         if bar.right(s.storage) { Nav::Go(Id::SettingsPage, 6) } else { nav }
     }
@@ -419,6 +444,12 @@ impl Screen for Maps {
                 }
             });
             draw_scale(&mut ui.c, &self.w);
+            let trouble = cx.sys.map_trouble();
+            if !trouble.is_empty() {
+                let w = SMALL.width(trouble) + 8;
+                ui.c.fill(Rect::new(0, CONTENT.y, w, 15), Ink::White);
+                ui.c.text(4, CONTENT.y + 3, trouble, &SMALL, Ink::Black);
+            }
             // Licence and address are on the page of saved areas.
             draw_credit(&mut ui.c, CONTENT, &cx.sys.map_credit());
         }
@@ -458,6 +489,9 @@ impl Screen for Maps {
         if !Self::has_maps(cx) {
             if cx.sys.has(Part::Card) {
                 m.item(s.saved_areas, 'A', 2);
+                if Self::can_online(cx) {
+                    m.item(s.online_map[usize::from(Self::is_online(cx))], 'I', 7);
+                }
             }
             m.item(s.my_places, 'L', 5).item(s.gps, 'G', 4);
             return;
@@ -465,6 +499,9 @@ impl Screen for Maps {
         m.item(s.position, 'P', 0).item(s.track, 'T', 1).group();
         m.item(s.save_place, 'N', 6).item(s.my_places, 'L', 5).group();
         m.item(s.saved_areas, 'A', 2).item(s.save_area, 'S', 3).item(s.gps, 'G', 4);
+        if Self::can_online(cx) {
+            m.item(s.online_map[usize::from(Self::is_online(cx))], 'I', 7);
+        }
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -476,6 +513,8 @@ impl Screen for Maps {
             Message::Command(4) => return Nav::Go(Id::Gps, 0),
             Message::Command(5) => return Nav::Go(Id::MapPlaces, 0),
             Message::Command(6) => return What::Place(NEW_PLACE).ask(),
+            Message::Command(7) => Self::switch_online(cx),
+            Message::Confirmed(ONLINE) => cx.sys.set_pref(Pref::OnlineMap, 1),
             _ => {}
         }
         Nav::Stay

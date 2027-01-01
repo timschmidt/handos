@@ -1,7 +1,7 @@
 //! Downloads: maps from the server that the owner has set, and what programs
 //! ask for with `http`.
 //!
-//! No server is built in. Requests say no more than `HandOS/version`.
+//! No server for maps to keep is built in. Requests say no more than `HandOS/version`.
 //!
 //! Three sides work together, and none waits for another with a lock:
 //!
@@ -14,7 +14,8 @@
 //! - [`Joined::serve_net`](crate::Joined::serve_net) does the task's work on the card, a few KB at a time,
 //!   wherever the card's file system lives.
 //!
-//! A new HandOS goes the same way, ordered by [`Updates`](crate::updates::Updates).
+//! Single pictures of a map come this way too, if the owner wants that:
+//! [`tiles`](crate::tiles). A new HandOS goes the same way, ordered by [`Updates`](crate::updates::Updates).
 //!
 //! Until a map is complete its file has another name, with `.part` at the
 //! end, and a small file beside it says how far it is.
@@ -34,7 +35,7 @@ use hand_fs::{BlockDevice, File, OpenMode, Volume};
 use hand_net::http::{Client, Get};
 use hand_net::maps::{self, Card, Failed, NOTE, Region};
 use hand_net::pick::{self, Memory, Wish};
-use hand_net::tiles::{self, Purpose::Keep};
+use hand_net::tiles::{self, Purpose, Purpose::Keep};
 use hand_net::update;
 use hand_net::url::{MAX, Text, Url, is_nearby};
 use hand_net::{Apart, Certificate, Error};
@@ -640,6 +641,15 @@ pub(crate) struct Order {
     pub seek: Seek,
 }
 
+/// A picture of the map that the owner looks at now: see
+/// [`tiles`](crate::tiles).
+#[derive(Clone, Copy)]
+pub(crate) struct TileOrder {
+    pub serial: u32,
+    pub url: Text<MAX>,
+    pub purpose: Purpose,
+}
+
 /// What the task says about it.
 #[derive(Clone, Copy)]
 #[expect(clippy::large_enum_variant, reason = "there is one at a time")]
@@ -711,6 +721,12 @@ struct State {
     /// Nobody waits for it any more. What there is of this file goes too.
     update_ends: Option<Option<Name>>,
     heard: Option<(u32, Heard)>,
+    tile: Option<TileOrder>,
+    /// For how many seconds the server lets it be used. The picture itself is
+    /// where the text of a program would be.
+    tile_news: Option<(u32, Result<Option<u32>, Error>)>,
+    /// So many bytes of a picture are there.
+    picture: Option<usize>,
 }
 
 /// The address with the text to send, then what came back.
@@ -786,6 +802,9 @@ impl<M: RawMutex> Line<M> {
             update: None,
             update_ends: None,
             heard: None,
+            tile: None,
+            tile_news: None,
+            picture: None,
         };
         Self {
             state: Mutex::new(RefCell::new(state)),
@@ -830,7 +849,7 @@ impl<M: RawMutex> Line<M> {
             return Err("The text to send is longer than 56 KB");
         }
         let url = Text::of(url).ok_or("The address is too long")?;
-        let free = self.with(|s| s.web == Web::Free);
+        let free = self.with(|s| s.web == Web::Free && s.picture.is_none());
         let Some(mut t) = self.text.try_lock().ok().filter(|_| free) else { return Ok(false) };
         t.url = url;
         t.body = body.map(|b| {
@@ -891,6 +910,33 @@ impl<M: RawMutex> Line<M> {
         self.with(|s| s.heard.take())
     }
 
+    // -- the side of the map --------------------------------------------------
+
+    pub(crate) fn order_tile(&self, o: TileOrder) {
+        self.with(|s| (s.tile, s.tile_news) = (Some(o), None));
+        self.poke.signal(());
+    }
+
+    pub(crate) fn tile_news(&self) -> Option<(u32, Result<Option<u32>, Error>)> {
+        self.with(|s| s.tile_news.take())
+    }
+
+    /// Lends the picture that came, and then makes room for the next. Empty
+    /// without one.
+    pub(crate) async fn with_tile<T>(&self, f: impl AsyncFnOnce(&[u8]) -> T) -> T {
+        let room = self.text.lock().await;
+        let n = self.with(|s| s.picture).unwrap_or(0);
+        let done = f(&room.buf[..n]).await;
+        drop(room);
+        self.drop_tile();
+        done
+    }
+
+    pub(crate) fn drop_tile(&self) {
+        self.with(|s| s.picture = None);
+        self.poke.signal(());
+    }
+
     // -- the side of the card -------------------------------------------------
 
     /// The task has left the download that it had.
@@ -935,9 +981,15 @@ fn is_asked(s: &mut State) -> Option<()> {
     matches!(s.web, Web::Asked(_)).then_some(())
 }
 
+/// The room of a program's text is for others, once the last one has its answer
+/// and the last picture is taken.
+fn is_room_free(s: &mut State) -> Option<()> {
+    (!matches!(s.web, Web::Done(..)) && s.picture.is_none()).then_some(())
+}
+
 /// Something that goes before a map: the owner waits for it.
 fn goes_first(s: &mut State) -> Option<()> {
-    (is_asked(s).is_some() || s.update.is_some()).then_some(())
+    (is_asked(s).is_some() || s.tile.is_some() || s.update.is_some()).then_some(())
 }
 
 /// The unfinished file, which stays open between two pieces.
@@ -1177,8 +1229,7 @@ async fn seek<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns>(line: &Line<M>, clien
     };
     let heard = match &o.seek {
         Seek::Look => {
-            // That of a program's text, once the last one has its answer.
-            line.wait(|s| (!matches!(s.web, Web::Done(..))).then_some(())).await;
+            line.wait(is_room_free).await;
             let mut room = line.text.lock().await;
             const { assert!(POSTER_MAX <= LONGEST) };
             let done = Apart(pin!(update::look(client, &o.url, o.keys, o.board, &mut room.buf))).await;
@@ -1199,6 +1250,22 @@ async fn seek<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns>(line: &Line<M>, clien
         }
     };
     tell(heard);
+}
+
+/// Fetches one picture of a map.
+async fn tile<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns>(
+    line: &Line<M>,
+    client: &mut Client<'a, T, D>,
+    o: &TileOrder,
+) -> Result<Option<u32>, Error> {
+    line.wait(is_room_free).await;
+    let mut room = line.text.lock().await;
+    let get = Get::new(o.url.as_str(), o.purpose).up_to(LONGEST as u64);
+    let mut reply = client.get(&get).await?;
+    let age = reply.answer.max_age;
+    let n = reply.read_all(&mut room.buf).await?.len();
+    line.with(|s| s.picture = Some(n));
+    Ok(age)
 }
 
 /// A whole map, or a part of a large one.
@@ -1295,6 +1362,7 @@ async fn browse<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns>(line: &Line<M>, cli
 #[allow(clippy::large_enum_variant, reason = "there is one, for a moment")]
 enum Next {
     Web(u32),
+    Tile(TileOrder),
     Update(Order),
     /// This file is not wanted any more.
     Away(Name),
@@ -1365,6 +1433,9 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
                 s.web = Web::Working(n);
                 return Some(Next::Web(n));
             }
+            if let Some(o) = s.tile.take() {
+                return Some(Next::Tile(o));
+            }
             if let Some(o) = update {
                 return Some(Next::Update(o));
             }
@@ -1404,8 +1475,17 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
                     _ = select(line.wait(is_asked), Timer::after(LINGER)).await;
                 }
             }
+            Next::Tile(o) => {
+                let done = {
+                    let tile = pin!(tile(line, client, &o));
+                    Apart(tile).await
+                };
+                line.with(|s| s.tile_news = Some((o.serial, done)));
+                line.news.signal(());
+            }
             Next::Update(o) => {
-                if let Either::First(()) = select(seek(line, client, &o), stopped(line, update_left, is_asked)).await {
+                let first = |s: &mut State| is_asked(s).or(s.tile.is_some().then_some(()));
+                if let Either::First(()) = select(seek(line, client, &o), stopped(line, update_left, first)).await {
                     update = None;
                 }
             }

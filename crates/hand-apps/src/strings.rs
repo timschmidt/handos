@@ -776,6 +776,13 @@ strings! {
         item("Go back to", "Keeps your data", &[]),
     ],
     // Above `update_where`, where it can ask the network too.
+    online: &'static str = "Online…",
+    // To switch it on, and off.
+    online_map: [&'static str; 2] = ["Map from Internet…", "No map from Internet"],
+    online_map_head: &'static str = "Map from the Internet?",
+    online_map_ask: &'static str = "Where no map is on the card, openstreetmap.org sends one while you look. It sees your internet address and which places you look at.",
+    online_map_yes: &'static str = "Use it",
+    online_map_off: &'static str = "Switched off. What had come is deleted.",
     update_asks: &'static str = "Look now asks the card and the website of HandOS, which sees your internet address and nothing else of you.",
     look_now: &'static str = "Look now",
     // Beside the name of the version, in the order of `UpdateState`.

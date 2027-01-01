@@ -31,6 +31,7 @@ Drag to move the map. It stops a little beyond the edge of the maps on the card.
 | `sym` `G` | **GPS** |
 | `sym` `A` | **Saved areas** |
 | `sym` `S` | **Save area** |
+| `sym` `I` | **Map from Internet…**, and **No map from Internet** |
 
 ## Where you are
 
@@ -65,6 +66,18 @@ Both are GPX files on the card, which other programs can read as well.
 ## Loading a map by Wi-Fi
 
 **Save area** can fetch a part of a map from a server of your own: on a computer in the same network, `cargo xtask maps serve` offers a folder. Its address goes into the page **Map server**. On the device a small map came that way. Copying the file to the card is quicker for a large one.
+
+## A map from the Internet
+
+Without a map file you can still look at one, over Wi-Fi: press **Online…** on the empty page, or `sym` `I` for **Map from Internet…**. Pictures of the map then come from openstreetmap.org, for every place that no file on the card covers. Your own maps always go first.
+
+This is off until you say yes, because openstreetmap.org then sees your internet address and which places you look at. It needs a card.
+
+The server is run by volunteers, so HandOS asks for little: only for what is on the screen, and only once the map lies still. Each picture stays on the card for a week at least, and you see it there without a network too. They take 18 MB at most, then the oldest go. Nothing is fetched ahead, so this is no map for a walk without a network.
+
+**No map from Internet** switches it off and deletes the pictures, as they tell where you have looked.
+
+These pictures were made for a colour screen. Roads, water, woods and large names can be seen, small names are hard to read. The names in them cannot be searched.
 
 ## Do not rely on it alone
 

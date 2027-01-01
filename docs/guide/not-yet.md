@@ -38,6 +38,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - sleeping by itself on battery: it was tried for some minutes on a cable. Whether a key, a finger and the side key wake it at once, nobody has tried yet
 - **Battery saver**: whether it comes in time shows only when a battery runs low
 - recording a track, and your position on a map
+- the map from the Internet: it was seen in the simulator, with a server on the same computer
 
 ## Not on this device
 

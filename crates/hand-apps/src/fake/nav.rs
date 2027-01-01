@@ -16,7 +16,7 @@ pub struct Nav {
     place: (World, u8),
     /// Of all maps together; `None`: they never end.
     pub edges: Option<(World, World)>,
-    areas: [Option<MapArea>; 4],
+    pub(crate) areas: [Option<MapArea>; 4],
     places: [Option<Pin>; 6],
     gone: Option<Pin>,
     tracks: [Option<TrackFile>; 3],

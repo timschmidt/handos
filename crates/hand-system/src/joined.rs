@@ -460,6 +460,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             _ => None,
         };
         self.next_list.front = self.turns.front;
+        self.map.online.watch(matches!(screen, Id::Maps | Id::Track | Id::MapSave | Id::TrackShow));
         // An app from a file is there as long as somebody decides on it. What
         // comes over the page by itself does not end that.
         let decides = matches!(screen, Id::Received | Id::Code | Id::GoTo | Id::Output)
@@ -807,6 +808,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             early: self.rest.pref(Pref::EarlyVersions) != 0,
         };
         let new = self.updates.exchange(line, net, self.ms, self.words);
+        let offline = (!online).then_some(why);
+        let utc = if self.rest.knows_time() { self.organiser.utc() } else { 0 };
+        let wants = self.rest.pref(Pref::OnlineMap) != 0;
+        let new = new | self.map.exchange(line, (wants, offline), (self.ms, utc));
         self.map.downloads.exchange(line, online, self.ms) | new
     }
 
@@ -1830,6 +1835,7 @@ forward!(map: Maps {
     &map_place() -> (World, u8);
     set_map_place(at: World, zoom: u8);
     &map_credit() -> Str<64>;
+    &map_trouble() -> &'static str;
     &fix() -> Option<Fix>;
     &satellite(i: usize) -> Option<Satellite>;
     restart_gps();

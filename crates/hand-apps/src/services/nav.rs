@@ -186,6 +186,11 @@ pub trait Maps {
     fn set_map_place(&mut self, at: World, zoom: u8);
     /// Who made the data, for the corner of the map.
     fn map_credit(&self) -> Str<64>;
+    /// Why a part of the map that should come from the network does not; empty
+    /// if nothing is wrong.
+    fn map_trouble(&self) -> &'static str {
+        ""
+    }
     /// `None` without GPS, or as long as it finds nothing.
     fn fix(&self) -> Option<Fix>;
     fn satellite(&self, i: usize) -> Option<Satellite>;

@@ -12,10 +12,12 @@
 //! While a picture is missing, one of the neighbouring zoom levels stands in
 //! for it, so that zooming answers at once.
 
-use crate::fetch::{Downloads, FOLDER, Name as FileName};
+use crate::fetch::{Downloads, FOLDER, Line, Name as FileName};
+use crate::tiles::{self, Online};
 use crate::trip::Recorder;
 use crate::walks::{Sheets, Walks};
 use core::cell::{Cell, RefCell};
+use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_apps::services::*;
 use hand_apps::strings::EN;
 use hand_fs::{BlockDevice, DirEntry, Error, File, Volume};
@@ -239,6 +241,14 @@ pub enum Job {
         what: Str<48>,
         near: World,
     },
+    /// What the network brought, or [`Done::Nothing`]. Look first for what the
+    /// card has of it.
+    Kept(Place),
+    /// What has just come from there: [`Painter::develop`], then
+    /// [`Painter::keep`].
+    Arrived(tiles::Arrived),
+    /// The pictures from the network go.
+    Forget,
 }
 
 /// A named place on a map.
@@ -256,6 +266,11 @@ pub enum Done<'p> {
     /// White if the map could not be read.
     Picture(Place, &'p Bitmap),
     Names(Str<48>, [Option<Named>; FOUND]),
+    /// From the card, and until when it is new; `None` if it is not there.
+    Kept(Place, Option<(u32, &'p Bitmap)>),
+    /// `None` if it cannot be used.
+    Developed(Place, Option<&'p Bitmap>),
+    Forgotten,
 }
 
 /// What a picture is made in, 64 KB. For PSRAM, and only while the [`Painter`]
@@ -318,6 +333,32 @@ impl Painter {
             on.picture.0.fill(0);
         }
         Done::Picture(p, &on.picture)
+    }
+
+    /// For [`Job::Kept`].
+    pub async fn kept<'p, D: BlockDevice>(&self, on: &'p mut Easel, card: &mut Volume<'_, D>, p: Place) -> Done<'p> {
+        let until = tiles::find(card, p, &mut on.tile, &mut on.picture).await.ok().flatten();
+        Done::Kept(p, until.map(|t| (t, &on.picture)))
+    }
+
+    /// For [`Job::Arrived`]. False if it is no picture. It needs no card.
+    pub async fn develop<M: RawMutex>(&self, on: &mut Easel, line: &Line<M>) -> bool {
+        let Easel { tile, picture, .. } = on;
+        line.with_tile(async |png| tiles::develop(png, tile, picture).await).await
+    }
+
+    /// And after that. Without a card, or with a full one, the picture is
+    /// shown all the same.
+    pub async fn keep<'p, D: BlockDevice>(
+        &self,
+        on: &'p mut Easel,
+        card: Option<&mut Volume<'_, D>>,
+        a: tiles::Arrived,
+    ) -> Done<'p> {
+        if let Some(card) = card {
+            _ = tiles::keep(card, a.place, a.until, &mut on.tile, &on.picture).await;
+        }
+        Done::Developed(a.place, Some(&on.picture))
     }
 
     /// For [`Job::Names`]. It needs no easel.
@@ -512,6 +553,20 @@ impl Cache<'_> {
         self.slots.iter().position(|s| s.is_some_and(|s| s.place == p))
     }
 
+    /// A picture is ready. True if it is on the screen.
+    fn put(&mut self, p: Place, picture: &Bitmap) -> bool {
+        let i = self.find(p).unwrap_or_else(|| self.oldest());
+        let Some(pictures) = &mut self.pictures else { return false };
+        pictures.ready[i] = picture.0;
+        self.slots[i] = Some(Slot { place: p, used: self.now });
+        let n = 1i32 << p.zoom.min(MAX_ZOOM);
+        self.wanted.is_some_and(|w| {
+            w.zoom == p.zoom
+                && (w.y.0..=w.y.1).contains(&(p.y as i32))
+                && (w.x.0..=w.x.1).any(|x| x.rem_euclid(n) as u32 == p.x)
+        })
+    }
+
     /// Fills `spare` from the zoom level above or below. False if that is
     /// not there either.
     fn stand_in(&mut self, p: Place) -> bool {
@@ -606,6 +661,8 @@ pub struct Map<'m> {
     pub(crate) walks: Walks<'m>,
     wishes: Wishes,
     pub(crate) downloads: Downloads,
+    pub(crate) online: Online,
+    ms: u64,
 }
 
 impl<'m> Map<'m> {
@@ -625,7 +682,44 @@ impl<'m> Map<'m> {
             walks: Walks::new(&mut shelf.sheets),
             wishes: Wishes::default(),
             downloads: Downloads::new(),
+            online: Online::new(),
+            ms: 0,
         }
+    }
+
+    /// Pictures come from there instead of [`tiles::SOURCE`]. For tests.
+    pub fn set_online_source(&mut self, source: &'static str) {
+        self.online.source = source;
+    }
+
+    /// When [`Map::exchange`] has something to do next.
+    #[must_use]
+    pub fn due(&self) -> Option<u64> {
+        self.online.due()
+    }
+
+    /// Carries orders for pictures to the task on the network, and what it
+    /// says back. `how`: the owner wants them, and why they cannot come. True
+    /// if the screen may show something else now.
+    pub(crate) fn exchange<M: RawMutex>(
+        &mut self,
+        line: &Line<M>,
+        how: (bool, Option<&'static str>),
+        (ms, utc): (u64, u32),
+    ) -> bool {
+        self.ms = ms;
+        let Self { online, maps, cache, .. } = self;
+        let was_on = online.is_on();
+        let c = cache.get_mut();
+        let seen = c.wanted.map(|w| (w.zoom, w.x, w.y));
+        let new = online.exchange(line, how, seen, |p| maps.tile(p).is_none(), (ms, utc), &EN);
+        if was_on && !online.is_on() {
+            // Here too nothing is left of them.
+            for s in &mut c.slots {
+                _ = s.take_if(|s| maps.tile(s.place).is_none());
+            }
+        }
+        new
     }
 
     /// The map is blank until it gets them, and draws again what is seen.
@@ -658,6 +752,9 @@ impl<'m> Map<'m> {
             // The files that the painter has open may be gone.
             return None;
         }
+        if self.online.forgets() {
+            return Some(Job::Forget);
+        }
         let s = self.search.get_mut();
         if !s.done {
             let near = self.fix.map(|f| World::new(f.at)).or(self.place.map(|p| p.0)).unwrap_or_default();
@@ -676,26 +773,38 @@ impl<'m> Map<'m> {
         let all = (w.y.0 - 1..=w.y.1 + 1).flat_map(|y| (w.x.0 - 1..=w.x.1 + 1).map(move |x| (x, y)));
         let missing = all.filter(|(_, y)| (0..n).contains(y)).filter_map(|(x, y)| {
             let p = Place { zoom: w.zoom, x: x.rem_euclid(n) as u32, y: y as u32 };
-            (c.find(p).is_none() && self.maps.tile(p).is_some()).then_some((far(x, y), p))
+            c.find(p).is_none().then_some((far(x, y), p))
         });
-        missing.min_by_key(|m| m.0).map(|m| Job::Picture(m.1))
+        let first = missing.clone().filter(|m| self.maps.tile(m.1).is_some()).min_by_key(|m| m.0);
+        if let Some((_, p)) = first {
+            return Some(Job::Picture(p));
+        }
+        if !self.online.is_on() {
+            return None;
+        }
+        if let Some(a) = self.online.arrived() {
+            return Some(Job::Arrived(a));
+        }
+        let unknown = missing.filter(|m| self.maps.tile(m.1).is_none() && !self.online.lacks(m.1));
+        unknown.min_by_key(|m| m.0).map(|m| Job::Kept(m.1))
     }
 
     /// Takes a result. True if the screen may show something else now.
     pub fn deliver(&mut self, done: &Done<'_>) -> bool {
         match done {
-            Done::Picture(p, picture) => {
-                let c = self.cache.get_mut();
-                let i = c.find(*p).unwrap_or_else(|| c.oldest());
-                let Some(pictures) = &mut c.pictures else { return false };
-                pictures.ready[i] = picture.0;
-                c.slots[i] = Some(Slot { place: *p, used: c.now });
-                let n = 1i32 << p.zoom.min(MAX_ZOOM);
-                c.wanted.is_some_and(|w| {
-                    w.zoom == p.zoom
-                        && (w.y.0..=w.y.1).contains(&(p.y as i32))
-                        && (w.x.0..=w.x.1).any(|x| x.rem_euclid(n) as u32 == p.x)
-                })
+            Done::Picture(p, picture) => self.cache.get_mut().put(*p, picture),
+            Done::Kept(p, found) => {
+                self.online.found(*p, found.map(|f| f.0));
+                found.is_some_and(|f| self.cache.get_mut().put(*p, f.1))
+            }
+            Done::Developed(p, picture) => {
+                self.online.developed(*p, picture.is_some(), &EN, self.ms);
+                // What is wrong with it is there to be seen too.
+                picture.is_none_or(|b| self.cache.get_mut().put(*p, b))
+            }
+            Done::Forgotten => {
+                self.online.has_forgotten();
+                false
             }
             Done::Names(what, found) => {
                 let s = self.search.get_mut();
@@ -745,6 +854,7 @@ impl<'m> Map<'m> {
     /// There is a card now, perhaps another one; or there is none.
     pub(crate) fn set_card(&mut self, there: bool) {
         self.downloads.set_card(there);
+        self.online.set_card(there);
         self.walks.set_card(there);
         self.wishes.look = true;
     }
@@ -831,8 +941,9 @@ impl Maps for Map<'_> {
                     }
                     continue;
                 }
-                let stands_in = self.maps.tile(p).is_some();
-                if stands_in && !c.stand_in(p) {
+                let is_covered = self.maps.tile(p).is_some();
+                let stands_in = (is_covered || self.online.is_on()) && c.stand_in(p);
+                if is_covered && !stands_in {
                     continue;
                 }
                 let Some(all) = &mut c.pictures else { continue };
@@ -855,7 +966,11 @@ impl Maps for Map<'_> {
             let h = &m.header;
             (h.min.lat..=h.max.lat).contains(&here.lat) && (h.min.lon..=h.max.lon).contains(&here.lon)
         };
-        let m = self.known().find(|m| covers(m.1)).or_else(|| self.known().next());
+        let m = self.known().find(|m| covers(m.1));
+        if m.is_none() && self.online.is_on() {
+            return tiles::CREDIT.into();
+        }
+        let m = m.or_else(|| self.known().next());
         m.map_or(Str::new(), |m| m.1.credit)
     }
     fn fix(&self) -> Option<Fix> {
@@ -885,7 +1000,13 @@ impl Maps for Map<'_> {
     fn named_from(&self, id: u32) -> Option<u8> {
         self.search.borrow().found.iter().flatten().find(|f| f.id == id)?.named_from
     }
+    fn map_trouble(&self) -> &'static str {
+        self.online.trouble()
+    }
     fn map_edges(&self) -> Option<(World, World)> {
+        if self.online.is_on() {
+            return None;
+        }
         let boxes = self.known().map(|m| (World::new(m.1.header.min), World::new(m.1.header.max)));
         boxes
             .reduce(|(a, b), (c, d)| {

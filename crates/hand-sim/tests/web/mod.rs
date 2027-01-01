@@ -21,8 +21,16 @@ type Files = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
 
 pub const NEVER: usize = usize::MAX;
 
+/// Makes the file at a path as it is asked for.
+type Make = fn(&str) -> Option<Vec<u8>>;
+
 impl Server {
+    #[allow(dead_code, reason = "not every test needs it")]
     pub fn new(files: Vec<(&str, Vec<u8>)>) -> Self {
+        Self::with(files, |_| None)
+    }
+
+    pub fn with(files: Vec<(&str, Vec<u8>)>, make: Make) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let (seen, cut): (Arc<Mutex<Vec<_>>>, _) = (Arc::default(), Arc::new(AtomicUsize::new(NEVER)));
@@ -32,7 +40,7 @@ impl Server {
             for s in listener.incoming().flatten() {
                 let (log, limit, files) = (log.clone(), limit.clone(), all.clone());
                 s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-                std::thread::spawn(move || answer(s, &files, &log, &limit));
+                std::thread::spawn(move || answer(s, (&files, make), &log, &limit));
             }
         });
         Self { port, seen, files, cut }
@@ -46,6 +54,7 @@ impl Server {
         files.push((name.into(), file));
     }
 
+    #[allow(dead_code, reason = "not every test needs it")]
     pub fn requests(&self, path: &str) -> Vec<String> {
         self.seen.lock().unwrap().iter().filter(|r| r.0 == path).map(|r| r.1.clone()).collect()
     }
@@ -53,7 +62,7 @@ impl Server {
 
 fn answer(
     s: TcpStream,
-    files: &Mutex<Vec<(String, Vec<u8>)>>,
+    (files, make): (&Files, Make),
     log: &Mutex<Vec<(String, String)>>,
     cut: &AtomicUsize,
 ) -> Option<()> {
@@ -89,7 +98,8 @@ fn answer(
             write!(out, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{list}", list.len()).ok()?;
             continue;
         }
-        let Some((_, f)) = files.iter().find(|f| f.0.replace(' ', "%20") == path[1..]) else {
+        let found = files.iter().find(|f| f.0.replace(' ', "%20") == path[1..]).map(|f| f.1.clone());
+        let Some(f) = found.or_else(|| make(&path[1..])) else {
             write!(out, "HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n").ok()?;
             continue;
         };

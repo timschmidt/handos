@@ -43,13 +43,14 @@ use hand_system::keeper::{self, Keeper, Safe};
 use hand_system::kept;
 use hand_system::keyboards::{self, Stroke};
 use hand_system::listing::{SLOTS, Slot};
-use hand_system::map::{Easel, Files, Job, Map, OnCard, Painter, Pictures, ReadFailed, Shelf, Source};
+use hand_system::map::{Done, Easel, Files, Job, Map, OnCard, Painter, Pictures, ReadFailed, Shelf, Source};
 use hand_system::organiser::{Full, Organiser};
 use hand_system::put::Held;
 use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote, Wish};
 use hand_system::rune::{self, Arrival};
 use hand_system::talk::{self, Bag, Letters, Mail, Talk};
+use hand_system::tiles;
 use hand_system::updates::{self, Trust, Updates};
 use hand_system::{Joined, Work};
 use hand_ui::Str;
@@ -894,10 +895,25 @@ impl<R: Outside> Machine for Real<R> {
             return Work::Changed;
         }
         if let Some(job) = self.map.next_job() {
-            let files = &mut h.maps.with(h.card.as_mut());
             let done = match job {
-                Job::Picture(p) => block_on(h.painter.paint(&mut h.easel, files, p)),
-                Job::Names { what, near } => block_on(h.painter.look_up(files, what, near)),
+                Job::Picture(p) => block_on(h.painter.paint(&mut h.easel, &mut h.maps.with(h.card.as_mut()), p)),
+                Job::Names { what, near } => block_on(h.painter.look_up(&mut h.maps.with(h.card.as_mut()), what, near)),
+                // Without a card there is nothing to find, and nothing to forget.
+                Job::Kept(p) => match h.card.as_mut() {
+                    Some(c) => block_on(h.painter.kept(&mut h.easel, c, p)),
+                    None => Done::Kept(p, None),
+                },
+                Job::Arrived(a) => {
+                    if h.net.as_ref().is_some_and(|n| n.develop(&h.painter, &mut h.easel)) {
+                        block_on(h.painter.keep(&mut h.easel, h.card.as_mut(), a))
+                    } else {
+                        Done::Developed(a.place, None)
+                    }
+                }
+                Job::Forget => {
+                    _ = h.card.as_mut().map(|c| block_on(tiles::forget(c)));
+                    Done::Forgotten
+                }
             };
             return if self.map.deliver(&done) { Work::Changed } else { Work::More };
         }

@@ -230,7 +230,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **Host.** Protomaps discourages direct use of its download server, so files are copied to your own host or card.
 - **On the device.** Select an area, choose detail, see the size, save. The device fetches only the needed tiles, converts them to a compact form and writes a `.hmap` file. Downloads resume after a break.
 - **On the PC.** `cargo xtask maps` builds the same `.hmap` from an extract for large regions, or serves an extract on the local network.
-- **Raster sources.** Any XYZ tile address can be added for viewing. Saving offline stays disabled until you confirm that the provider allows it. `tile.openstreetmap.org` is viewing only: normal cache, identifying user agent, no bulk fetch, and this rule is fixed in code.
+- **Raster sources.** `tile.openstreetmap.org`, for viewing only and off at first: what is on the screen once it lies still, kept for a week at least in one file of 18 MB at most, with a user agent that names the project, and nothing fetched ahead. This is fixed in code. Built; other addresses can come later.
 - **Attribution.** "© OpenStreetMap contributors" is always on the map, and in every exported picture.
 - **Drawing.** Vector tiles are drawn once to 1-bit pictures of 8 KB each and kept in PSRAM. Dragging only copies ready pictures. Styles: street, trail, night, large labels.
 - **Functions.** Position and accuracy, follow, heading from movement, distance, scale, search by name and category, coordinates (degrees, UTM, MGRS), waypoints, GPX in and out, track recording with statistics, mesh contacts that share a position.

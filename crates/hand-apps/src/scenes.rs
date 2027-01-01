@@ -50,7 +50,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 249] = [
+pub static SCENES: [(&str, Scene); 251] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -231,6 +231,15 @@ pub static SCENES: [(&str, Scene); 249] = [
     ("19-no-card", |s| {
         (s.sys.card, s.sys.gps) = (false, true);
         s.open(Id::Maps, 0);
+    }),
+    ("19b-no-maps", |s| {
+        s.sys.nav.areas = [None; 4];
+        s.open(Id::Maps, 0);
+    }),
+    ("19c-map-online", |s| {
+        s.sys.nav.areas = [None; 4];
+        s.open(Id::Maps, 0);
+        s.keys(&[Key::Command('I')]);
     }),
     ("20-calendar-day", |s| {
         s.open(Id::Calendar, 0);

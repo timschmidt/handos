@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use hand_net::Error;
 use hand_net::http::{Buffers, Client, Get, USER_AGENT};
-use hand_net::tiles::Purpose::Keep;
+use hand_net::tiles::{Purpose::Keep, View, request};
 
 use crate::net::{Net, Server, header, path, run, send_file};
 
@@ -55,8 +55,16 @@ fn asks_politely_and_says_nothing_more() {
         ("bytes=8-".into(), "\"a\"".into())
     );
     assert!(USER_AGENT.starts_with("HandOS/") && USER_AGENT.len() < 16);
+    // Those who give pictures of maps away want to know whom to ask. And
+    // nothing else tells one device from another.
+    let template = server.url("/{z}/{x}/{y}.png");
+    let view = View { zoom: 3, x: (1, 1), y: (2, 2) };
+    let (url, purpose) = request(&template, &view, 1, 2).unwrap();
+    with(&net, async |c| get(c, &Get::new(url.as_str(), purpose)).await).unwrap();
+    let about = format!("{agent} (+https://timschmidt.github.io/handos/)");
+    assert_eq!(server.requests()[6], ["GET /3/1/2.png HTTP/1.1", &host, &about, "Accept-Encoding: identity"]);
     // One connection, and a new one after an answer that was not read.
-    assert_eq!(net.connects.load(Relaxed), 2);
+    assert_eq!(net.connects.load(Relaxed), 3);
 }
 
 #[test]

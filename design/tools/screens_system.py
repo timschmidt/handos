@@ -548,3 +548,21 @@ def nocard(c):
     ui.button(c, 68, 218, 104, "My position", default=True, h=30)
     c.text(120, 262, "51.00412, -0.99127", "term", align="c")
     ui.bar(c, right=("Storage…",))
+
+
+@screen("19b-no-maps", "A card without a map. Online… asks first, and then shows pictures of openstreetmap.org.")
+def nomaps(c):
+    ui.title(c, "Maps")
+    c.icon(I.png(I.CARD, 32, 2), 88, 62)
+    c.text(120, 142, "No maps", "head", align="c")
+    for i, ln in enumerate(("Copy a map file to the", "folder Maps on the card.")):
+        c.text(120, 168 + 18 * i, ln, "ui", align="c")
+    ui.button(c, 68, 218, 104, "My position", default=True, h=30)
+    ui.bar(c, "icon:layers", "Online…", right=("Storage…",))
+
+
+@screen("19c-map-online", "Before a map comes from the network: who then learns what. Enter alone says no.")
+def map_online(c):
+    nomaps(c)
+    ui.dialog(c, "Map from the Internet?", "Where no map is on the card, openstreetmap.org sends one while you look. It sees your internet address and which places you look at.",
+              [("Cancel", {"default": True}), ("Use it", {})])

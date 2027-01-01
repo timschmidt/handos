@@ -261,6 +261,7 @@ impl Device for Bare {
             ) => self.audio,
             Feature::Pref(Pref::LightTime | Pref::KeyLight) => self.lights,
             Feature::Pref(Pref::RaiseToWake) => self.lights && self.motion.works,
+            Feature::Pref(Pref::OnlineMap) => self.radios[Radio::Wifi as usize].is_some(),
             Feature::Pref(Pref::Region) => self.can_mesh(),
             Feature::Pref(Pref::KeyLayout) => self.radios[Radio::Bluetooth as usize].is_some(),
             // Those are the matter of `care`.

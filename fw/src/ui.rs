@@ -368,7 +368,8 @@ pub async fn run() {
         if code_waits || sys.updates.wants() {
             due = due.min(Instant::now() + SOON);
         }
-        due = due.min(sys.updates.due().map_or(Instant::MAX, Instant::from_millis));
+        let next = sys.updates.due().into_iter().chain(sys.map.due()).min();
+        due = due.min(next.map_or(Instant::MAX, Instant::from_millis));
         laps.end(Part::Panel);
         let news_of_net = async {
             match line {

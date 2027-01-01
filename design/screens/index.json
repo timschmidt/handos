@@ -294,6 +294,20 @@
   "grey": false
  },
  {
+  "id": "19b-no-maps",
+  "group": "System",
+  "note": "A card without a map. Online\u2026 asks first, and then shows pictures of openstreetmap.org.",
+  "black": 0.072,
+  "grey": false
+ },
+ {
+  "id": "19c-map-online",
+  "group": "System",
+  "note": "Before a map comes from the network: who then learns what. Enter alone says no.",
+  "black": 0.172,
+  "grey": false
+ },
+ {
   "id": "20-calendar-day",
   "group": "Organiser",
   "note": "Day view. Hours scroll by whole rows. Free hours collapse when a day would not fit.",

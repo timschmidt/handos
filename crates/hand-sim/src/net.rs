@@ -13,6 +13,7 @@ use hand_net::pick::Memory;
 use hand_net::tls::{Clock, Crypto, Entropy, Tls};
 use hand_system::Work;
 use hand_system::fetch::{Desk, Line, run};
+use hand_system::map::{Easel, Painter};
 use std::cell::RefCell;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
@@ -140,6 +141,11 @@ impl Fetcher {
     /// The card goes: what is open is closed.
     pub fn leave(&mut self, card: &mut Volume<'static, Card>) {
         block_on(self.desk.leave(card));
+    }
+
+    /// Makes black and white of the picture of a map that came.
+    pub fn develop(&self, painter: &Painter, easel: &mut Easel) -> bool {
+        block_on(painter.develop(easel, self.line))
     }
 
     /// The card in the slot is another one.
