@@ -85,8 +85,8 @@ impl From<&DirEntry> for Item {
 }
 
 /// File extensions the built codecs play (case-insensitive).
-pub const AUDIO_EXTENSIONS: [&str; 12] =
-    ["mp3", "mp2", "flac", "ogg", "oga", "opus", "wav", "aif", "aiff", "aifc", "au", "snd"];
+pub const AUDIO_EXTENSIONS: [&str; 11] =
+    ["mp3", "flac", "ogg", "oga", "opus", "wav", "aif", "aiff", "aifc", "au", "snd"];
 
 /// Whether a file name looks playable.
 #[must_use]

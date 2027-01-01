@@ -85,6 +85,39 @@ fn play(s: &mut Sim<Real>, script: &str) {
     script::run(s, script, 1).unwrap();
 }
 
+/// What no decoder is there for is not among the music. Opened from Files it
+/// says so, and no other song of the folder plays in its place.
+#[test]
+fn a_song_of_an_unknown_kind_says_so() {
+    let mut card = Card::sample();
+    hand_sim::card::put(&mut card, "/Music/Pier/Old Phone.m4a", b"\0\0\0\x20ftypM4A \0\0\0\0").unwrap();
+    let mut s = boot(&Disk::new());
+    s.helpers.insert(&mut s.stage.sys, Some(card)).unwrap();
+    until(&mut s, "the songs", |s| s.stage.sys.shelf(Shelf::Songs).is_some());
+    s.wait(1000);
+    for i in 0..s.stage.sys.shelf(Shelf::Songs).unwrap() {
+        until(&mut s, "a song", |s| s.stage.sys.shelf_row(Shelf::Songs, i).is_some());
+        assert_ne!(s.stage.sys.shelf_row(Shelf::Songs, i).unwrap().title.as_str(), "Old Phone");
+    }
+    play(&mut s, "open files; wait 300");
+    for name in ["Music", "Pier", "Old Phone"] {
+        let names: Vec<_> = (0..).map_while(|i| s.stage.sys.file(i)).map(|f| f.name.to_string()).collect();
+        let i = names.iter().position(|n| n.contains(name)).unwrap();
+        if name == "Old Phone" {
+            (0..i).for_each(|_| play(&mut s, "key down"));
+            play(&mut s, "key enter; wait 300");
+        } else {
+            s.stage.sys.enter_folder(i);
+            s.wait(300);
+        }
+    }
+    assert_eq!(s.stage.shell.screen(), Id::Music);
+    s.wait(1000);
+    let t = s.stage.sys.track().unwrap();
+    assert!(t.title.as_str() == "Old Phone" && t.paused, "{t:?}");
+    assert!(s.stage.says("This kind of file cannot be played"));
+}
+
 /// Files and recordings play from their own screens, by keys alone.
 #[test]
 fn files_and_recordings_play_from_their_screens() {

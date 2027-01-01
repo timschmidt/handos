@@ -208,6 +208,9 @@ impl<M: RawMutex> Reader<'_, M> {
         if !there || e.is_dir() {
             return self.complain(Complaint::Gone, place.as_ref().map_or(&path, |p| &p.1));
         }
+        // What the player does not know is tried alone, to say so: among the
+        // others another song would play in its place.
+        let alone = alone || !is_audio(e.name());
         let first = e.locator();
         let folder = match place {
             None => path.rsplit_once('/').map_or("", |(f, _)| f),
@@ -332,6 +335,11 @@ impl<M: RawMutex> Reader<'_, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_and_folders_know_the_same_files() {
+        assert_eq!(hand_index::AUDIO_EXTS, hand_player::queue::AUDIO_EXTENSIONS);
+    }
 
     #[test]
     fn paths_of_a_playlist() {

@@ -106,7 +106,9 @@ fn app_for(cx: &Cx<'_>, name: &str) -> Option<Id> {
         () if is(&["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) => Id::Pictures,
         () if is(&["rn"]) => Id::Received,
         () if is(&["conf"]) => Id::VpnOpened,
-        () if is(&["mp3", "flac", "wav", "opus", "ogg", "m4a"]) => Id::Music,
+        () if is(&["mp3", "flac", "wav", "opus", "ogg", "oga", "aif", "aiff", "aifc", "au", "snd"]) => Id::Music,
+        // There is no decoder for these, and Music says so.
+        () if is(&["m4a", "aac", "wv", "ape", "wma"]) => Id::Music,
         () => return None,
     })
     .filter(|id| cx.sys.built(Feature::App(*id)))
