@@ -128,7 +128,7 @@ impl<const S: usize, const B: usize, const T: usize, const N: usize> Memories<S,
 }
 
 /// The clock and the randomness that writing needs.
-struct Writer {
+pub(crate) struct Writer {
     now: u32,
     random: fn(&mut [u8]),
 }
@@ -980,6 +980,34 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         self.0.get_mut().restore(id);
     }
 
+    /// Events, contacts, tasks and notes that are neither private nor in the
+    /// trash: what a backup says about itself without a PIN.
+    pub(crate) fn counts(&self) -> [u16; 4] {
+        const KINDS: [Kind; 4] = [Kind::EVENT, Kind::CONTACT, Kind::TASK, Kind::NOTE];
+        let s = &mut *self.0.borrow_mut();
+        let mut all = [0u16; 4];
+        for l in (0..).map_while(|n| s.store.nth(n)).filter(|l| l.record && !l.deleted && !l.private) {
+            if let Some(n) = KINDS.iter().position(|k| *k == l.kind).and_then(|i| all.get_mut(i)) {
+                *n = n.saturating_add(1);
+            }
+        }
+        all
+    }
+
+    /// The paired computers are others now, or know of things that are not here
+    /// any more: they have to be paired again. With `sealed`, what another lock
+    /// has closed goes as well, so that the one of this device can be used.
+    pub(crate) fn clear_for_another(&mut self, sealed: bool) {
+        if sealed {
+            self.erase_locked();
+        }
+        let s = self.0.get_mut();
+        for id in [Some(store::PARTNERS_ID), sealed.then_some(store::KEY_CHECK_ID)].into_iter().flatten() {
+            let done = s.store.delete(id, &mut s.writer);
+            s.note(done);
+        }
+    }
+
     /// How much [`Organiser::erase_locked`] would delete now.
     pub(crate) fn locked_things(&self) -> Loss {
         let s = &mut *self.0.borrow_mut();
@@ -1051,6 +1079,34 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
     #[must_use]
     pub fn mesh_of(&self, id: u32) -> Option<Str<72>> {
         self.0.borrow_mut().contact(id).map(|c| c.1).filter(|m| !m.is_empty())
+    }
+
+    /// How many of a kind a file may have, and how many are private.
+    pub(crate) fn open_and_private(&self, kind: Kind) -> (u16, u16) {
+        let s = self.0.borrow();
+        let all = (0..).map_while(|n| s.store.nth(n)).filter(|l| l.record && !l.deleted && l.kind == kind);
+        all.fold((0u16, 0u16), |(open, private), l| match l.private {
+            true => (open, private.saturating_add(1)),
+            false => (open.saturating_add(1), private),
+        })
+    }
+
+    /// A computer is reading or changing the records now.
+    pub(crate) fn is_visited(&self) -> bool {
+        self.0.borrow().store.is_visited()
+    }
+
+    /// The store with what writing to it needs, and the owner's zone: for
+    /// [`crate::exchange`], which comes back soon and wants to find the records
+    /// where they were.
+    pub(crate) fn lend<T>(&mut self, f: impl FnOnce(&mut Store<'m, F>, &mut Writer, ZoneRule) -> T) -> T {
+        let s = self.0.get_mut();
+        s.settle();
+        // Whoever has it may change anything.
+        s.open = None;
+        (s.next, s.tidy, s.used) = (None, true, s.ms);
+        let Inner { store, writer, here, .. } = s;
+        store.with(|store| f(store, writer, *here))
     }
 
     /// The store itself, for sync, import and backup.

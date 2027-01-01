@@ -95,7 +95,7 @@ const FORM: u8 = 0xc0;
 /// Records of the store itself.
 const STATE_ID: u32 = 0;
 const INTENT_ID: u32 = 257;
-const KEY_CHECK_ID: u32 = 258;
+pub const KEY_CHECK_ID: u32 = 258;
 const EMPTY_ID: u32 = 259;
 /// Kept here for `hand-sync`: the computers that may sync, always private.
 /// Neither lists nor sync show it.
@@ -2857,6 +2857,11 @@ impl<'m, F: NorFlash> Store<'m, F> {
     /// How many records of a kind there are.
     pub fn count_of(&self, kind: Kind) -> usize {
         self.index.slots().iter().filter(|s| s.alive() && s.kind() == kind && s.id >= FIRST_ID).count()
+    }
+
+    /// So many places has the list that [`Store::nth`] shows.
+    pub fn places(&self) -> usize {
+        self.index.slots().len()
     }
 
     /// The change counter of the latest change.

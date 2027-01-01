@@ -60,6 +60,12 @@ impl<'b> Reader<'b> {
         }
     }
 
+    /// As [`crate::ics::Reader::with`].
+    pub fn with<'c>(self, line: &'c mut [u8], texts: &'c mut [u8]) -> Reader<'c> {
+        let Self { len, quoted, ready, cut, separator, columns, problems, .. } = self;
+        Reader { line, len, texts, quoted, ready, cut, separator, columns, problems }
+    }
+
     /// Returns how many bytes were taken. Fewer than given: an item is ready.
     pub fn push(&mut self, input: &[u8]) -> usize {
         for (i, &b) in input.iter().enumerate() {

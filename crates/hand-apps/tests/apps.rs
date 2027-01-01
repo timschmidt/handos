@@ -2442,8 +2442,8 @@ fn the_page_of_the_bits_goes_on_with_a_whole_result() {
 fn a_file_opens_with_what_the_owner_chooses() {
     let mut s = Stage::new();
     s.open(Id::Files, 0);
-    // "places.csv": Enter asks, and the first answer is the only one.
-    s.keys(&[Key::Down; 5]);
+    // "style.toml": Enter asks, and the first answer is as text.
+    s.keys(&[Key::Down; 6]);
     s.keys(&[Key::Enter]);
     assert_eq!(s.shell.screen(), Id::Files);
     s.keys(&[Key::Enter]);

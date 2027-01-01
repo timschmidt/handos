@@ -84,6 +84,8 @@ pub(crate) enum Held {
     Update,
     /// Only for formatting: the keys were pressed by a computer.
     Typed,
+    Backup,
+    Export,
 }
 
 /// See the [module's](self) description.

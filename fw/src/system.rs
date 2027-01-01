@@ -10,6 +10,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
 use hand_apps::{
+    Id,
     services::{Crash, Damage, Radio, Reference, Settings as _},
     strings::EN,
 };
@@ -17,6 +18,10 @@ use hand_meshcore::Timing;
 use hand_pim::store::Work;
 use hand_system::{
     Joined,
+    backup::{
+        self, Backups, Part,
+        restore::{self, Resumed},
+    },
     bare::Bare,
     dictaphone, folder, gallery,
     games::{self, Saves},
@@ -184,6 +189,50 @@ mod small {
     }
 }
 
+/// Everything that a backup has: all stores but the lock, which would let
+/// anybody guess the PIN.
+/// `None` under another partition table.
+pub fn parts() -> Option<[Part<Place>; PARTS]> {
+    use backup::id;
+    let small = |(at, size): (u32, u32)| flash::area(flash::SETTINGS)?.part(at, size);
+    let all = [
+        (id::RECORDS, flash::area(flash::RECORDS)?),
+        (id::MESSAGES, flash::area(flash::MESSAGES)?),
+        (id::SETTINGS, small(small::SETTINGS)?),
+        (id::HOSTS, small(small::HOSTS)?),
+        (id::NETWORKS, small(small::NETWORKS)?),
+        (id::GAMES, small(small::GAMES)?),
+        #[cfg(feature = "bluetooth")]
+        (id::KEYBOARDS, small(small::KEYBOARDS)?),
+    ];
+    Some(all.map(|(id, area)| Part { id, flash: Place::Flash(area) }))
+}
+
+const PARTS: usize = if cfg!(feature = "bluetooth") { 7 } else { 6 };
+
+/// Puts a backup in place that waits for it in the slot of the other firmware.
+/// Before anybody opens a store. `None` if that did not work: the next start
+/// tries again, and until then nothing else may go into the slot.
+fn resume() -> Option<Resumed> {
+    let mut slot = flash::Spare::new()?;
+    let (mut parts, mut lock) = (parts()?, Place::Flash(flash::area(flash::LOCK)?));
+    // This stack is large enough.
+    let mut room = backup::Memory::new();
+    let mut told = 0;
+    let tell = |n: u16| {
+        if n / 100 != told {
+            told = n / 100;
+            println!("hand_backup in place {} %", told * 10);
+        }
+    };
+    let done = block_on(restore::resume(&mut slot, &mut parts, &mut lock, &mut room.room(), tell));
+    match done {
+        Ok(Resumed::Nothing) => {}
+        ref d => println!("hand_backup resumed {d:?}"),
+    }
+    done.ok()
+}
+
 /// Opens all stores, or makes them on a new device. Most of the values pass
 /// over the stack: 3 MB, see [`memory::with_huge_stack`].
 pub fn start() -> System {
@@ -196,6 +245,9 @@ pub fn start() -> System {
     rest.lights = true;
     rest.can_light = true;
     rest.can_locate = true;
+    if !card::TAKES_RECORDS {
+        rest.lacks = &[Id::TakeIn];
+    }
     motion::remember(&mut rest);
     // Of the radios LoRa only listens. `sound` says when it works.
     rest.radios[Radio::Gps as usize] = Some(false);
@@ -214,9 +266,10 @@ pub fn start() -> System {
         }
     }
 
+    let on_flash = parts::has(parts::STORES);
+    let resumed = if on_flash { resume() } else { None };
     // Small stores in one partition. Nothing in there is worth a page: it is all
     // to be chosen again.
-    let on_flash = parts::has(parts::STORES);
     let small = |(at, size): (u32, u32)| {
         let part = flash::area(flash::SETTINGS)?.part(at, size)?;
         Some(Place::Flash(part))
@@ -346,6 +399,19 @@ pub fn start() -> System {
         }
     }
     all.load();
+    if resumed.is_some() && parts::has(parts::NET) {
+        let line = memory::place(backup::Line::default);
+        all.backups = Backups::new(Some(&line.list), damaged);
+        all.backups.line = Some(line);
+    }
+    if let Some(Resumed::Tidy(after)) = &resumed {
+        all.after_restore(after);
+        let noted = flash::Spare::new().map(|mut s| block_on(restore::tidied(&mut s)));
+        println!("hand_backup tidied {noted:?}");
+    }
+    if matches!(resumed, Some(Resumed::Tidy(_) | Resumed::Sweep)) {
+        all.backups.sweeps();
+    }
     if let Some(e) = all.mail_problem() {
         println!("hand_error store messages: {e:?}");
     }

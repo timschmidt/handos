@@ -2,12 +2,12 @@
 
 use super::Id;
 use super::calendar::{ask_delete, title_of};
-use super::categories;
 use super::parts::{choose, restore_list, save_list};
 use super::phone::{self, dial, write_text};
 use super::pick::each_year;
 use super::pin::what;
 use super::private;
+use super::{categories, exchange};
 use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Resume, Screen};
 use crate::services::{Contact, DateTime, Feature, Field, Lock, Moment, Net, Record, day_number};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI, UI_BOLD};
@@ -134,6 +134,7 @@ impl Screen for Contacts {
         m.item(s.new_contact, 'N', 0).item(s.delete_contact, 'T', 1);
         m.group().item(s.category, 'K', 2).item(s.show_category, 'L', 3);
         private::item(cx, m, Record::Contact, 4);
+        exchange::menu(cx, m, 5);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -150,6 +151,7 @@ impl Screen for Contacts {
                 categories::choose(cx, Record::Contact, 0, cx.s.all, shown);
             }
             Message::Command(4) => return private::switch_in_list(cx, Record::Contact, row.map(|p| p.id)),
+            Message::Command(5) => return exchange::hand_out(Record::Contact),
             Message::Command(_) => {
                 if let Some(p) = row {
                     let shut = private::is_shut(cx, Record::Contact, p.id);

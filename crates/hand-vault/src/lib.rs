@@ -5,6 +5,7 @@
 //! - [`lock`]: the PIN or passphrase, wrong tries, recovery code, in flash.
 //! - [`keys`]: the keys in memory, one per purpose, and sealing with them.
 //! - [`entry`]: what the vault holds, sealed so that a list needs no secrets.
+//! - [`stamp`]: how a device knows its own backups.
 //! - [`export`] and [`csv`]: files in and out. [`generate`]: new passwords.
 //!
 //! The forms in flash and in files are in `FORMAT.md` beside this crate.
@@ -23,6 +24,7 @@ pub mod lock;
 #[cfg(test)]
 mod pim_tests;
 pub mod secret;
+pub mod stamp;
 #[cfg(test)]
 mod testing;
 mod tries;

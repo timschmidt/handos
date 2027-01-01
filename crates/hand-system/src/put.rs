@@ -98,7 +98,8 @@ impl<D: BlockDevice> Cards for Held<'_, '_, D> {
 pub struct Memory {
     piece: [u8; PIECE],
     path: [u8; 1024],
-    pub(crate) entry: DirEntry,
+    /// The rest is made of numbers.
+    pub entry: DirEntry,
 }
 
 impl Memory {
@@ -281,6 +282,11 @@ impl Put {
         }
     }
 
+    /// The file becomes longer by so much than was said at the beginning.
+    pub(crate) fn grow(&mut self, by: usize) {
+        self.size += by as u64;
+    }
+
     pub(crate) async fn piece(&mut self, cards: &mut impl Cards, piece: &[u8]) -> Result<(), Failed> {
         if self.size - self.done < piece.len() as u64 {
             return Err(Failed::Sum);
@@ -358,7 +364,7 @@ pub(crate) async fn can_go<D: BlockDevice>(
     Ok(there && !e.is_dir() && eq_ignore_case(&found, path) && drawer(&found) == Drawer::Other)
 }
 
-async fn make<D: BlockDevice>(card: &mut Volume<'_, D>, folder: &str) -> Result<(), Failed> {
+pub(crate) async fn make<D: BlockDevice>(card: &mut Volume<'_, D>, folder: &str) -> Result<(), Failed> {
     match card.create_dir(folder).await {
         Ok(()) | Err(Error::AlreadyExists) => Ok(()),
         Err(e) => Err(e.into()),

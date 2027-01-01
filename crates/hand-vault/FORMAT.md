@@ -38,6 +38,8 @@ Sectors 2 and 3 are a log of 16-byte entries: sequence number (4), tries without
 
 The backup of a lock is `HVBACK1` and the 73 bytes sealed by the recovery code.
 
+The backups of the device (`hand-system`, `backup.rs`) have that in their head, and a stamp: HMAC-SHA256 over the head, with a key that HKDF-SHA256 makes from the key of the messages. [`stamp`] has the words that go into it.
+
 ## A vault entry
 
 A record of kind 5 in `hand-pim`'s store: `01 01`, length of the rest (3 bytes, 7 bits each), purpose (2 vault, 3 SSH), the sealed head (233 bytes, context `entry head`), the sealed body (context `entry body`, sealed head).
@@ -58,7 +60,7 @@ A record of kind 5 in `hand-pim`'s store: `01 01`, length of the rest (3 bytes, 
 
 Then one piece per entry: length of the sealed data (4), sealed data. The message is head and body as above, one after the other. The context is `export`, the 40 bytes of the header, the number of the piece from 0 (4), the 4 bytes of the length. In the last piece the highest bit of the length is set, and the message is the number of entries (4). Nothing follows it. The key is Argon2id from the passphrase, 64 bytes, without a device's secret.
 
-`tools/open_export.py` reads such a file on any computer.
+HandOS gives it the ending `.hve`. `tools/open_export.py` reads such a file on any computer.
 
 ## How long Argon2 takes on the device
 

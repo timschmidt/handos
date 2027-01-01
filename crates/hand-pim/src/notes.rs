@@ -38,6 +38,18 @@ impl<'b> Reader<'b> {
         Reader { buf, len: 0, given: 0, limit, first: true, over: false }
     }
 
+    /// One that gets its buffer later, by [`Reader::with`]: of twice `limit`.
+    #[must_use]
+    pub fn waiting(limit: usize) -> Reader<'static> {
+        Reader { buf: &mut [], len: 0, given: 0, limit, first: true, over: false }
+    }
+
+    /// As [`crate::ics::Reader::with`], with a buffer of the same size.
+    pub fn with(self, buf: &mut [u8]) -> Reader<'_> {
+        let Self { len, given, limit, first, over, .. } = self;
+        Reader { buf, len, given, limit, first, over }
+    }
+
     /// Returns how many bytes were taken. Fewer than given: a note is ready.
     pub fn push(&mut self, input: &[u8]) -> usize {
         self.drop_given();

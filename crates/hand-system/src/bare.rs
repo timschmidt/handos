@@ -96,7 +96,8 @@ pub struct Bare {
     /// says as long as this stands.
     pub testing: Option<Test>,
     /// Apps that cannot work here at all, though this firmware has them: the
-    /// recorder where there is no microphone.
+    /// recorder where there is no microphone. With `TakeIn` all of
+    /// `hand_apps::screens::exchange` goes.
     pub lacks: &'static [Id],
     /// The terminal reaches something without a network.
     pub local_console: bool,
@@ -346,6 +347,7 @@ impl Device for Bare {
             7 if !self.knows_time => w.not_set.into(),
             7 => self.chosen(&w.time[0], Pref::TimeFrom),
             8 => w.language[0].options.first().map_or(Str::new(), |o| (*o).into()),
+            14 if self.pref(Pref::NightBackup) != 0 => w.backup_night.name.into(),
             11 => text!("{} {}", w.home, self.version),
             _ => Str::new(),
         }

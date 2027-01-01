@@ -3,6 +3,7 @@
 
 mod about;
 mod alarm;
+mod backup;
 mod bench;
 mod books;
 pub(crate) mod boot;
@@ -14,6 +15,7 @@ mod clock;
 mod code;
 pub(crate) mod computers;
 mod contacts;
+mod exchange;
 mod files;
 mod find;
 mod games;
@@ -122,6 +124,10 @@ screens! {
     HardwareTest: bench::HardwareTest,
     /// Argument: the part's place in `Test::ALL`.
     HardwareStep: bench::HardwareStep,
+    /// Those on the card.
+    Backup: backup::Backup,
+    /// Argument: its place in the list.
+    BackupOpened: backup::BackupOpened,
     /// Argument: 1 if it asks by itself.
     Zone: zone::Zone,
     /// Those that may sync.
@@ -190,6 +196,12 @@ screens! {
     /// Sheet: the PIN of the SIM card, or its PUK.
     SimPin: phone::SimPin,
     Files: files::Files,
+    /// What a file of the card would bring.
+    TakeIn: exchange::TakeIn,
+    /// Argument: the kind of record.
+    HandOut: exchange::HandOut,
+    /// The whole vault, into one sealed file.
+    VaultOut: exchange::VaultOut,
     Calculator: calculator::Calculator,
     Games: games::Games,
     /// Argument of these: the game, as its place in `Strings::games`.

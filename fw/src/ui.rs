@@ -471,6 +471,9 @@ pub async fn run() {
                 switch_off(shell, sys, canvas, wake).await;
                 continue;
             }
+            if matches!(e.what, What::Live) {
+                _ = sys.night((ms().saturating_sub(shell.used()) / 60_000) as u32);
+            }
             handle(shell, sys, e, &mut since);
         }
         if apart(|| bluetooth::type_in(shell, sys, ms())) {
@@ -529,7 +532,7 @@ pub async fn run() {
                     shell.notify(sys, n, ms());
                 }
             }
-            if sys.code_waits() || sys.gallery.want().is_some() {
+            if sys.code_waits() || sys.gallery.want().is_some() || sys.exchange_wants() {
                 sys.make_room();
             }
             if let Some(l) = line
@@ -551,7 +554,7 @@ pub async fn run() {
         }
         // A map that is being moved wants its next piece soon.
         if (ask || shell.screen() == Id::Maps)
-            && let Some(n) = apart(|| desk.trade(sys))
+            && let Some(n) = apart(|| desk.trade(sys, shell.used()))
         {
             shell.notify(sys, n, ms());
         }

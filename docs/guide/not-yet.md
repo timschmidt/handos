@@ -35,7 +35,9 @@ These are in the firmware and work in the simulator. On the device they have not
 - the recorder: it is there, but nothing has been recorded on the device yet
 - fetching a map by Wi-Fi: a small one, 1.3 MB, came whole from a computer in the same network
 - the LoRa radio: it listens for others nearby while **LoRa mesh** is on in **Radios**. On the device it has heard one packet of MeshCore so far
-- the sync with a computer: it worked with a few entries made for the trial, see [Backup](backup.md). There is no other backup of what is in the device
+- the sync with a computer: it worked with a few entries made for the trial, see [Backup](backup.md)
+- backups onto the card, and going back to one: tried with power cuts in the simulator only
+- importing and exporting appointments, contacts, tasks, notes and the vault by files on the card
 - sleeping by itself on battery: it was tried for some minutes on a cable. Whether a key, a finger and the side key wake it at once, nobody has tried yet
 - **Battery saver**: whether it comes in time shows only when a battery runs low
 - recording a track, and your position on a map

@@ -228,7 +228,7 @@ fn reasons() -> Reasons {
         .with(Why::Sound, sound::is_playing())
         .with(Why::Microphone, mic::is_recording())
         .with(Why::Update, update::is_at_work())
-        .with(Why::Format, card::is_formatting())
+        .with(Why::Format, card::is_at_work())
         .with(Why::Game, ui::is_playing())
         .with(Why::Sync, port::is_busy())
         .with(Why::Stopped, stopped)

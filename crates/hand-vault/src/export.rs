@@ -143,6 +143,17 @@ impl Import {
         self.cost
     }
 
+    /// From the first piece on again, with the same passphrase: whoever reads a
+    /// file to its end before believing any of it reads it twice.
+    pub fn again(&mut self) {
+        (self.count, self.done) = (0, false);
+    }
+
+    /// Nothing was opened yet. [`Error::Refused`] now means the passphrase.
+    pub fn is_at_start(&self) -> bool {
+        self.count == 0
+    }
+
     pub fn derive(&mut self, passphrase: &[u8], memory: &mut [Block]) -> Result<(), Error> {
         if passphrase.len() > MAX_CODE {
             return Err(Error::Length);
@@ -314,6 +325,24 @@ mod tests {
         for order in [&[0, 1, 2, 3, 5][..], &[0, 0, 1, 2, 3, 4, 5], &[1, 0, 2, 3, 4, 5], &[5], &[0, 5]] {
             let f = order.iter().fold(file[..HEADER].to_vec(), |f, i| [&f, pieces[*i]].concat());
             assert!(read(&f, PHRASE).is_err(), "{order:?}");
+        }
+    }
+
+    #[test]
+    fn twice() {
+        let (file, starts) = write();
+        let mut i = Import::new(file.first_chunk().unwrap()).unwrap();
+        i.derive(PHRASE, &mut [Block::new(); 64]).unwrap();
+        let mut buf = vec![0; MAX_PIECE];
+        for _ in 0..2 {
+            assert!(i.is_at_start());
+            for (n, at) in starts.iter().enumerate() {
+                let piece = i.piece(*file[*at..].first_chunk().unwrap()).unwrap();
+                buf[..piece.size()].copy_from_slice(&file[at + 4..][..piece.size()]);
+                assert_eq!(i.open(piece, &mut buf).unwrap().is_none(), n == starts.len() - 1);
+                assert!(!i.is_at_start());
+            }
+            i.again();
         }
     }
 

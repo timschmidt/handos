@@ -17,6 +17,7 @@ use crate::sync::Dock;
 use crate::village::HERE;
 use crate::wifi::Wifi;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as Raw;
+use embedded_storage_async::nor_flash::ReadNorFlash as _;
 use hand_apps::fake::Fake;
 use hand_apps::fake::rune::Far;
 use hand_apps::scenes::Stage;
@@ -31,10 +32,13 @@ use hand_music::Loan;
 use hand_pim::store::{Error, Work as StoreWork};
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::fake::{FakeAdc, Signal};
+use hand_system::backup::restore::{self, Resumed};
+use hand_system::backup::{self, Backups, Book, Memory, Part, Room, id};
 use hand_system::bare::{Bare, Rest};
 use hand_system::care;
 use hand_system::dictaphone::{Dictaphone, Ended, Order, ROOM, Takes, Tape};
 use hand_system::doze::{self, Next, Reasons, Rules};
+use hand_system::exchange;
 use hand_system::folder::{Folder, Rows};
 use hand_system::gallery::{Darkroom, Gallery, Roll};
 use hand_system::games::{self, Saves};
@@ -45,7 +49,7 @@ use hand_system::keyboards::{self, Stroke};
 use hand_system::listing::{SLOTS, Slot};
 use hand_system::map::{Easel, Files, Job, Map, OnCard, Painter, Pictures, ReadFailed, Shelf, Source};
 use hand_system::organiser::{Full, Organiser};
-use hand_system::put::Held;
+use hand_system::put::{self, Cards, Held};
 use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote, Wish};
 use hand_system::rune::{self, Arrival};
@@ -72,6 +76,8 @@ pub type Unit = Real<Bare>;
 
 /// The size of the organiser's partition on the device.
 pub const STORE: usize = 5 << 20;
+/// The store here is larger than on the device, and so is this.
+pub const SLOT: usize = STORE + (2 << 20);
 
 /// The partitions of the device.
 #[derive(Clone)]
@@ -84,6 +90,9 @@ pub struct Disk {
     pub games: Flash,
     pub keyboards: Flash,
     pub networks: Flash,
+    /// The slot of the other firmware, in which a backup waits for the start.
+    /// Without room there, there are no backups.
+    pub slot: Flash,
 }
 
 impl Default for Disk {
@@ -106,12 +115,27 @@ impl Disk {
             games: Flash::new(games::SIZE),
             keyboards: small(),
             networks: small(),
+            slot: Flash::new(SLOT),
         }
     }
 
+    /// What a backup has of it.
+    fn parts(&self) -> [Part<Flash>; 7] {
+        [
+            (id::RECORDS, &self.store),
+            (id::MESSAGES, &self.messages),
+            (id::SETTINGS, &self.settings),
+            (id::HOSTS, &self.hosts),
+            (id::NETWORKS, &self.networks),
+            (id::GAMES, &self.games),
+            (id::KEYBOARDS, &self.keyboards),
+        ]
+        .map(|(id, f)| Part { id, flash: f.clone() })
+    }
+
     /// The store in this file, and the others in files beside it, with
-    /// `-messages`, `-lock`, `-settings`, `-hosts`, `-games`, `-keyboards` and
-    /// `-networks` behind its name.
+    /// `-messages`, `-lock`, `-settings`, `-hosts`, `-games`, `-keyboards`,
+    /// `-networks` and `-slot` behind its name.
     ///
     /// # Errors
     /// Those of the files.
@@ -130,6 +154,7 @@ impl Disk {
             games: beside("-games", games::SIZE)?,
             keyboards: beside("-keyboards", kept::SIZE)?,
             networks: beside("-networks", kept::SIZE)?,
+            slot: beside("-slot", SLOT)?,
         })
     }
 }
@@ -199,12 +224,31 @@ impl Source for Shown<'_> {
     }
 }
 
+/// The card, if there is one.
+struct Perhaps<'a>(Option<&'a mut Volume<'static, Card>>);
+
+impl Cards for Perhaps<'_> {
+    type Device = Card;
+    async fn with<T>(
+        &mut self,
+        f: impl AsyncFnOnce(&mut Volume<'_, Card>) -> Result<T, put::Failed>,
+    ) -> Result<T, put::Failed> {
+        f(self.0.as_deref_mut().ok_or(put::Failed::NoCard)?).await
+    }
+}
+
 /// What works beside the screens of [`Real`].
 pub struct Helpers {
     painter: Box<Painter>,
     easel: Box<Easel>,
     maps: Maps,
     card: Option<Volume<'static, Card>>,
+    /// For the backups.
+    disk: Disk,
+    book: &'static Book,
+    /// A backup waits for the next start, which has to come now: the services
+    /// have to be made anew, from the same disk and card.
+    pub restarts: bool,
     /// The flash for updates, if they are wanted.
     chip: Option<Chip>,
     /// What there is to say about them.
@@ -214,6 +258,8 @@ pub struct Helpers {
     /// In the slot, but there is no file system on it.
     unreadable: Option<Card>,
     darkroom: &'static mut Darkroom,
+    /// Of the import and export. On the device it is borrowed while they run.
+    records: &'static mut exchange::Memory,
     tape: Tape<'static>,
     /// On the device the recorder works in memory of the player's. Here it only takes its turn.
     loan: Option<Loan<'static, Raw>>,
@@ -294,6 +340,15 @@ impl Helpers {
             }
         }
         None
+    }
+
+    fn back_up(&mut self, sys: &mut Real<impl Outside>, errand: backup::Errand) -> backup::Outcome {
+        let (mut parts, mut slot) = (self.disk.parts(), self.disk.slot.clone());
+        let (mut pieces, mut entry) = (Box::new([[0; backup::SECTOR]; 2]), DirEntry::new());
+        let mut room = Room { pieces: &mut pieces, entry: &mut entry, list: self.book };
+        let tell = |n| _ = sys.backups.goes_on(n);
+        let mut cards = Perhaps(self.card.as_mut());
+        block_on(backup::serve(errand, &mut cards, &mut parts, Some(&mut slot), &mut room, tell, || false))
     }
 
     /// Puts another card into the slot, or takes it out.
@@ -700,6 +755,8 @@ pub trait Machine: System + Sized {
     }
     /// The owner sees this screen.
     fn look_at(&mut self, _: Id) {}
+    /// Once a minute: nobody has touched it for so many.
+    fn night(&mut self, _still: u32) {}
     /// The device is switched off, in good order.
     ///
     /// # Errors
@@ -852,6 +909,9 @@ impl<R: Outside> Machine for Real<R> {
     fn look_at(&mut self, screen: Id) {
         Joined::look_at(self, screen);
     }
+    fn night(&mut self, still: u32) {
+        Joined::night(self, still);
+    }
     fn work(&mut self, h: &mut Helpers) -> Work {
         if let Some(f) = &mut h.invented {
             f.step();
@@ -902,6 +962,16 @@ impl<R: Outside> Machine for Real<R> {
             h.told = h.update(self, e);
             return Work::Changed;
         }
+        if self.backups.wants() && !core::mem::replace(&mut h.moment, true) {
+            return Work::Changed;
+        }
+        if let Some(e) = self.backups.take_errand() {
+            h.moment = false;
+            let done = h.back_up(self, e);
+            let (told, restarts) = self.backup_went(done);
+            (h.told, h.restarts) = (Some(told), restarts);
+            return Work::Changed;
+        }
         if let Some(d) = &h.dock {
             self.care.takes_a_file = d.takes_a_file();
         }
@@ -923,6 +993,15 @@ impl<R: Outside> Machine for Real<R> {
                     Work::Changed => return Work::Changed,
                     Work::Idle if i == 0 => break,
                     Work::Idle => return Work::More,
+                }
+            }
+            if self.exchange_wants() {
+                let done = block_on(self.exchange_step(c, h.records));
+                if !self.exchange_wants() {
+                    h.records.wipe();
+                }
+                if done != Work::Idle {
+                    return done;
                 }
             }
             if let Some(job) = self.gallery.want() {
@@ -1046,6 +1125,11 @@ fn build<R: Outside>(
     mut rest: R,
 ) -> Result<(Real<R>, Helpers), String> {
     let bad = |e: Error| format!("the store cannot be used: {e:?}");
+    let mut kept_disk = disk.clone();
+    let mut room = Box::new(Memory::new());
+    let (mut parts, mut lock) = (disk.parts(), disk.lock.clone());
+    let resumed = block_on(restore::resume(&mut kept_disk.slot, &mut parts, &mut lock, &mut room.room(), |_| ()));
+    let resumed = resumed.map_err(|e| format!("the backup cannot be put in place: {e:?}"))?;
     let memory = keep(Full::new)?;
     let words = &hand_apps::strings::EN;
     let mut work = StoreWork::NEW;
@@ -1087,11 +1171,15 @@ fn build<R: Outside>(
         easel: Box::new(Easel::NEW),
         maps: Maps { own: maps, files: Files::new() },
         card: None,
+        disk: kept_disk,
+        book: keep(Book::default)?,
+        restarts: false,
         chip: None,
         told: None,
         ejected: None,
         unreadable: None,
         darkroom: keep(Darkroom::new)?,
+        records: keep(exchange::Memory::new)?,
         tape: Tape::new(vec![0; ROOM].leak()).ok_or("no room for the recorder")?,
         loan: None,
         microphone: FakeAdc::new(16_000, 1, TALK, 1),
@@ -1124,6 +1212,14 @@ fn build<R: Outside>(
     all.load();
     if bluetooth {
         all.open_keyboards(disk.keyboards).map_err(|e| format!("the keyboards cannot be used: {e:?}"))?;
+    }
+    all.backups = Backups::new((disk.slot.capacity() > 0).then_some(helpers.book), false);
+    if let Resumed::Tidy(after) = &resumed {
+        all.after_restore(after);
+        block_on(restore::tidied(&mut helpers.disk.slot)).map_err(|e| format!("not noted: {e:?}"))?;
+    }
+    if resumed != Resumed::Nothing {
+        all.backups.sweeps();
     }
     helpers.insert(&mut all, Some(card)).map_err(|e| format!("no card: {e:?}"))?;
     Ok((all, helpers))
@@ -1309,6 +1405,7 @@ impl<S: Machine> Sim<S> {
         if utc / 60 != self.minute {
             self.minute = utc / 60;
             s.shell.notify(&mut s.sys, Notice::Minute, s.now);
+            s.sys.night((s.now.saturating_sub(s.shell.used()) / 60_000) as u32);
         }
         self.boards.run(s.now);
         while let Ok(k) = self.boards.line.keys.try_receive() {

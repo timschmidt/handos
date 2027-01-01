@@ -112,6 +112,12 @@ impl<'b> Collector<'b> {
         }
     }
 
+    /// The same in another buffer, in which lies what was in the last one.
+    pub fn with(self, buf: &mut [u8]) -> Collector<'_> {
+        let Self { len, line, ended, skip, named, inside, wanted, ready, cut, .. } = self;
+        Collector { buf, len, line, ended, skip, named, inside, wanted, ready, cut }
+    }
+
     /// Take bytes until a component is complete; returns how many were taken.
     pub fn push(&mut self, input: &[u8]) -> usize {
         if self.ready {

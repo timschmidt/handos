@@ -875,3 +875,97 @@ fn an_old_day_follows_its_event() {
         }
     }
 }
+
+const MARK: u64 = 0x1234;
+
+/// A file of any device, read with pauses: after each few bytes the readers and
+/// the importer are without their memory.
+fn import_any(s: &mut S, file: &str, dry: bool) -> Counts {
+    let (mut table, mut a, mut b) = (vec![(0, 0); 500], vec![0; 9000], vec![0; 9000]);
+    let (mut scratch, mut env) = (Box::new(Scratch::NEW), TestEnv::new());
+    env.0 = 1_798_000_000;
+    let mut to = Importer::begin(&mut table, here(), Doubt::default(), MARK);
+    let mut seq = 0;
+    while run(to.scan(s, &mut seq)).unwrap() {}
+    to.dry = dry;
+    let mut to = to.with(&mut []);
+    let mut r = Reader::new(&mut [], &mut [], here());
+    for piece in file.as_bytes().chunks(37).map(Some).chain([None]) {
+        let mut rest = piece.unwrap_or(&[]);
+        loop {
+            let mut reader = r.with(&mut a, &mut b);
+            rest = &rest[reader.push(rest)..];
+            if piece.is_none() {
+                reader.end();
+            }
+            let mut store = to.with(&mut table);
+            if let Some(Item::Event(e)) = reader.item() {
+                let c = if dry {
+                    run(known_category(s, Kind::EVENT, e.category)).unwrap().unwrap_or(u8::MAX)
+                } else {
+                    run(category_for_kind(s, Kind::EVENT, e.category, &mut env)).unwrap()
+                };
+                run(store.event(s, &e, c, &mut scratch, &mut env)).unwrap();
+            }
+            (to, r) = (store.with(&mut []), reader.with(&mut [], &mut []));
+            if rest.is_empty() {
+                break;
+            }
+        }
+    }
+    to.counts
+}
+
+/// Also the entry without a name, and looking changes nothing.
+#[test]
+fn a_file_from_anywhere_comes_once() {
+    let (mut flash, mut arena) = (formatted(64), small());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    let file = include_str!("../tests/data/other.ics");
+    let want = Counts { added: 5, skipped: 1, ..NONE };
+    for _ in 0..2 {
+        assert_eq!(Counts { early: 0, ..import_any(&mut s, file, true) }, want);
+        assert_eq!(events(&mut s), []);
+    }
+    assert_eq!(import_any(&mut s, file, false), want);
+    let first = events(&mut s);
+    for dry in [true, false] {
+        assert_eq!(import_any(&mut s, file, dry), Counts { same: 5, skipped: 1, ..NONE });
+        assert_eq!(events(&mut s), first);
+    }
+}
+
+/// What another device calls its entry number 1000001 is not ours of that
+/// number, and what we have written ourselves is.
+#[test]
+fn names_of_another_device_hit_nothing_here() {
+    let (mut flash, mut arena, mut env) = (formatted(64), small(), TestEnv::new());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    let mut b = vec![0; MAX_CONTENT];
+    let start = Local { day: 20_800, secs: 3600 };
+    let content = Event { title: "Dentist", start, length: 3600, ..Event::default() }.encode(&mut b).unwrap().to_vec();
+    env.0 = 1_700_000_000;
+    let id = run(s.add(Class::new(Kind::EVENT), &content, &mut env)).unwrap();
+    let file = |uid: &str| {
+        format!(
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:{uid}\nLAST-MODIFIED:20260101T000000Z\nSUMMARY:Party\n\
+             DTSTART:20261218T160000\nEND:VEVENT\nBEGIN:VEVENT\nUID:{uid}\nSUMMARY:Party, later\n\
+             RECURRENCE-ID:20261214T010000\nDTSTART:20261219T160000\nSTATUS:CANCELLED\nEND:VEVENT\nEND:VCALENDAR\n"
+        )
+    };
+    let names = [format!("{id:08x}@handos"), name_with_mark(id, MARK + 1).to_string(), format!("{id:08x}.1234@handos")];
+    for (n, uid) in names.iter().enumerate() {
+        import_any(&mut s, &file(uid), false);
+        let all = events(&mut s);
+        assert_eq!((all.len(), &*all[0].1), (n + 2, "Dentist"), "{uid}");
+        assert_eq!(run(s.read(id, &mut b)).unwrap().1, content, "{uid}");
+    }
+    // The dry run says so before.
+    let own = file(&name_with_mark(id, MARK));
+    let own = own.split_once("END:VEVENT").unwrap().0.to_owned() + "END:VEVENT\nEND:VCALENDAR\n";
+    assert_eq!(import_any(&mut s, &own, true).updated, 1);
+    assert_eq!(events(&mut s)[0].1, "Dentist");
+    assert_eq!(import_any(&mut s, &own, false).updated, 1);
+    let all = events(&mut s);
+    assert_eq!((all.len(), &*all[0].1), (names.len() + 1, "Party"));
+}

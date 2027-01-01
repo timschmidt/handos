@@ -201,6 +201,104 @@ def set_format(c):
     ui.dialog(c, "Erase everything?", "11 GB are on this card. They cannot be brought back, not from the trash either.", [("Cancel", {"default": True}), ("Erase", {})], "alert")
 
 
+SEALED = "Vault, private notes, messages and passwords stay sealed in it. Whoever has the card can read the rest."
+NO_CODE = "You have no recovery code: if this device is lost, nobody can open what is sealed. Security has one."
+
+
+def backups(c, busy=False):
+    """The head of the page, and what is said below its list."""
+    ui.title(c, "Backup", back=True)
+    ui.row(c, TOP, "Every night", "On a charger, or with 30 % left", toggle=True)
+    y = TOP + 5 * ROW
+    c.rect(0, y, W, 1)
+    y = c.para(8, y + 7, SEALED, 224, "small", 13)
+    c.para(8, y + 4, NO_CODE, 224, "small", 13)
+    ui.bar(c, ("Back up now", {"disabled": busy}))
+
+
+@screen("88f-backup", "Backup. One each night, and by hand at any time. It says what anybody with the card could read, and what nobody can.", SET)
+def set_backup(c):
+    backups(c)
+    rows = [("Thu 24 Dec, 03:04", "At night", None), ("Wed 23 Dec, 21:15", "By hand", None), ("Wed 23 Dec, 03:01", "At night", None),
+            ("Sun 20 Dec, 03:16", "At night", "Another lock")]
+    for i, (a, b, corner) in enumerate(rows):
+        ui.row(c, TOP + (i + 1) * ROW, a, b, corner=corner, sel=i == 0, bold=True, chev=True)
+
+
+@screen("88g-backup-making", "A backup is being made. The file gets its name only when it is whole, so the ones before are safe until then.", SET)
+def backup_making(c):
+    backups(c, True)
+    y = TOP + ROW + 12
+    ui.progress(c, 8, y + 1, 180, .42, 11)
+    c.text(232, y, "42 %", "ui", align="r")
+    c.para(8, y + 22, "Everything inside is being copied to the card. Leave it in.", 224, "ui", 16)
+
+
+def vault_file(c, title, head, small=None):
+    ui.title(c, title, back=True)
+    c.text(8, 32, head, "head")
+    if small:
+        c.text(8, 54, small, "small")
+    c.rect(0, 84, W, 1)
+
+
+@screen("63d-vault-export", "The whole vault in one file, under a password of its own. It is seen while it is typed, as it has to be written down; Suggest makes one of six words.", TOOL)
+def vault_out(c):
+    vault_file(c, "Export", "Vault", "12 entries")
+    y = c.para(8, 94, "One sealed .hve file in the folder HandOS/Export of the card. Only this password opens it.", 224, "ui", 16)
+    c.text(8, y + 8, "Password", "small")
+    ui.field(c, 8, y + 22, 224, "lamp orbit fern quiet sail tuba", True, 26)
+    c.para(8, y + 56, "Write it down: nobody can find it out again. You need it on another device too.", 224, "ui", 16)
+    ui.bar(c, ("Export", {"default": True}), right=("Suggest",))
+
+
+@screen("63e-vault-import", "Such a file, opened in Files. With its password the whole of it is read before anything is stored, and then the page says what is new.", TOOL)
+def vault_in(c):
+    vault_file(c, "Import", "Vault 2026-12-24.hve")
+    y = c.para(8, 94, "A vault, sealed with a password of its own.", 224, "ui", 16)
+    c.text(8, y + 10, "Password", "small")
+    ui.field(c, 8, y + 24, 224, "", True, 26)
+    ui.bar(c, ("Open", {"default": True, "disabled": True}))
+
+
+def backup_opened(c, day, about, words=None):
+    ui.title(c, "Backup", back=True)
+    c.text(8, 32, day, "head")
+    c.text(8, 52, about + " · HandOS 0.1.0", "small")
+    c.text(8, 68, "212 events, 86 contacts, 14 tasks, 31 notes", "small")
+    c.text(8, 81, "What is private is in it, but not counted.", "small")
+    c.rect(0, 112, W, 1)
+    if words:
+        c.para(8, 122, words, 224, "ui", 16)
+
+
+@screen("88h-backup-opened", "One backup, made on this device. What it says depends on whose lock it was made under.", SET)
+def backup_own(c):
+    backup_opened(c, "Thu 24 Dec, 03:04", "At night", "It was made under the lock of this device. Everything in it opens as before, with the PIN that you have now.")
+    ui.bar(c, ("Restore…", {"default": True}))
+
+
+@screen("88i-backup-other", "One backup from another device, or from before this one was erased. What is sealed needs the recovery code of that one.", SET)
+def backup_other(c):
+    words = "It was made under another lock. With the recovery code of that one everything opens here. Without it the vault, private notes, messages and passwords stay out."
+    backup_opened(c, "Sun 20 Dec, 03:16", "At night", words)
+    ui.bar(c, ("Restore…", {"default": True}), right=("Recovery code…",))
+
+
+@screen("88j-backup-ask", "The question comes after the whole file was read and found good. What is there now is saved first.", SET)
+def backup_ask(c):
+    backup_own(c)
+    body = "Everything inside becomes as it was on Thu 24 Dec, 03:04. What is there now goes to the card first. Then the device starts again."
+    ui.dialog(c, "Go back to this backup?", body, [("Cancel", {"default": True}), ("Restore", {})], "alert")
+
+
+@screen("88k-backup-restarting", "From here on nothing can go wrong by a missing card or an empty battery: all of it is inside already. This picture stays until the system is there again.", SET)
+def backup_restarting(c):
+    words = "The device starts again now and puts everything in place. This can take two minutes. If the power goes, it goes on by itself at the next start."
+    backup_opened(c, "Thu 24 Dec, 03:04", "At night", words)
+    ui.bar(c)
+
+
 @screen("89-time", "Date and time. The device asks the network first, then GPS; by hand works too.", SET)
 def set_time(c):
     page(c, "Date & time", [("Set by", "from GPS, 2 h ago", "Automatic"), ("Date", None, "Thu 24 Dec 2026"), ("Time", None, "10:41"), ("Time zone", "Summer time by itself", "London>"),
@@ -794,7 +892,7 @@ def logins(c):
     ui.bar(c, "Copy", "New", right=("icon:lock|Lock",))
 
 
-@screen("63c-keys", "Keys for SSH and signing. The private half never leaves the device.", TOOL)
+@screen("63c-keys", "Keys for SSH and signing. The private half leaves the device only sealed, in a backup or an export of the vault.", TOOL)
 def keys(c):
     ui.title(c, "Vault")
     ui.tabs(c, TOP, ("Codes", "Logins", "Keys"), 2)

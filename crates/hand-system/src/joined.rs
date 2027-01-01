@@ -2,6 +2,7 @@
 //! system that has the rest.
 
 use crate::Work;
+use crate::backup;
 use crate::bare::Rest;
 use crate::care::{Care, Goal, Held, NotFormatted};
 use crate::clocks::Clocks as Bells;
@@ -73,6 +74,9 @@ pub struct Joined<'m, F: NorFlash, R> {
     /// It installs nothing before whoever has the flash replaces it: only they
     /// know whether there is a key.
     pub updates: Updates,
+    /// It makes none before whoever has the flash replaces it, too.
+    pub backups: backup::Backups,
+    pub(crate) exchange: crate::exchange::Exchange,
     pub rune: &'static mut Desk,
     /// The telephone, as far as the modem has told of it.
     #[cfg(feature = "cellular")]
@@ -194,6 +198,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             music,
             care: Care::default(),
             updates: Updates::new(false),
+            backups: backup::Backups::new(None, false),
+            exchange: crate::exchange::Exchange::default(),
             rune,
             #[cfg(feature = "cellular")]
             cell: crate::cell::Handset::default(),
@@ -246,6 +252,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.next_list.clear();
         self.care.set_card(there);
         self.updates.set_card();
+        self.backups.set_card(there);
+        self.exchange.set_card(self.words);
         self.rune.set_card(self.words);
         self.contact_out = None;
         self.vpn.set_card(there, self.words);
@@ -313,15 +321,19 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     }
 
     /// What the owner would lose if the card went now.
-    fn card_held(&self) -> Option<Held> {
+    pub(crate) fn card_held(&self) -> Option<Held> {
         if self.updates.is_at_work() {
             Some(Held::Update)
+        } else if self.backups.is_at_work() {
+            Some(Held::Backup)
         } else if self.dictaphone.is_busy() {
             Some(Held::Recording)
         } else if self.map.trip().is_some() {
             Some(Held::Track)
         } else if self.folder.is_copying() {
             Some(Held::Copy)
+        } else if self.exchange.is_writing() {
+            Some(Held::Export)
         } else {
             self.care.takes_a_file.then_some(Held::Computer)
         }
@@ -343,7 +355,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// The owner has agreed to this build. The device restarts for it, and has
     /// no time for the card meanwhile, so what they would lose comes first.
     fn install_update(&mut self, build: u32) {
-        match self.card_held() {
+        // It goes to the same place as what a restore needs, or has left.
+        let held = self.card_held().or(self.backups.holds_slot().then_some(Held::Backup));
+        match held {
             Some(why) => self.care.refuse(self.words.eject_held[why as usize]),
             None => {
                 self.music.pause();
@@ -471,6 +485,11 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if !decides && !matches!(screen, Id::Lock | Id::Pin | Id::Alarm | Id::InCall) {
             self.drop_visitors();
         }
+    }
+
+    /// The screen that the owner sees has work on the card.
+    pub(crate) fn shows_card(&self) -> bool {
+        self.turns.front.is_some()
     }
 
     /// Once after something could not be written to the card: true if it is
@@ -686,6 +705,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             self.erase_locked();
         }
         self.open_mail();
+        self.backup_opened();
     }
 
     /// Overwrites what secrets may have left on the stack, once after they

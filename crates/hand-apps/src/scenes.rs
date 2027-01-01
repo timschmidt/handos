@@ -5,13 +5,14 @@
 //! tests, by `hand-sim --screen`, and to show screens on the panel. A
 //! [`Stage`] drives real services in the same way.
 
-use crate::fake::Fake;
+use crate::fake::{Fake, exchange::FILE as IMPORT};
 use crate::screen::Notice;
 use crate::services::{
-    Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Cycle, Delivery, Drawer,
-    Errand, Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing,
-    Post, Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System,
-    Tape, Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
+    Age, Agenda, AreaPlan, BackupState, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Cycle,
+    Delivery, Drawer, Errand, ExchangeState, Field, Finding, Incoming, Intake, KeyboardStep, KeyboardTrouble, Maps,
+    Modem, Moment, Offer, Outgoing, Pairing, Post, Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime,
+    Settings, Shows, Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict,
+    VpnFile, VpnWay, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -46,7 +47,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 250] = [
+pub static SCENES: [(&str, Scene); 262] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -613,9 +614,32 @@ pub static SCENES: [(&str, Scene); 250] = [
         s.shell.notify(&mut s.sys, Notice::CardNotWritten { full: true }, s.now);
         s.settle();
     }),
+    ("62h-import", |s| {
+        s.sys.exchange = ExchangeState::Found(Intake { name: "Work calendar.ics".into(), ..IMPORT });
+        s.open(Id::TakeIn, 0);
+    }),
+    ("62i-imported", |s| {
+        s.sys.exchange = ExchangeState::Stored(Intake { name: "Work calendar.ics".into(), ..IMPORT });
+        s.open(Id::TakeIn, 0);
+    }),
+    ("62j-export", |s| s.open(Id::HandOut, 0)),
+    ("62k-exported", |s| {
+        s.open(Id::HandOut, 0);
+        s.keys(&[Key::Enter]);
+    }),
     ("63-vault", |s| s.vault(0)),
     ("63b-logins", |s| s.vault(1)),
     ("63c-keys", |s| s.vault(2)),
+    ("63d-vault-export", |s| {
+        s.vault(0);
+        s.open(Id::VaultOut, 0);
+        s.type_text("lamp orbit fern quiet sail tuba");
+    }),
+    ("63e-vault-import", |s| {
+        s.vault(0);
+        s.sys.exchange = ExchangeState::Sealed("Vault 2026-12-24.hve".into(), false);
+        s.open(Id::TakeIn, 0);
+    }),
     ("64-sync", |s| s.computer_asks(false, Some(&[(3, 1, 0), (0, 2, 0), (4, 0, 1), (1, 1, 0)]))),
     ("64b-computers", |s| {
         s.sys.vault.open = [true; 3];
@@ -805,6 +829,23 @@ pub static SCENES: [(&str, Scene); 250] = [
         s.tap(100, 303);
         // Enter alone says no.
         s.keys(&[Key::Right, Key::Enter]);
+    }),
+    ("88f-backup", |s| s.open(Id::Backup, 0)),
+    ("88g-backup-making", |s| {
+        s.sys.copies.state = BackupState::Making(420);
+        s.open(Id::Backup, 0);
+    }),
+    ("88h-backup-opened", |s| s.open(Id::BackupOpened, 0)),
+    ("88i-backup-other", |s| s.open(Id::BackupOpened, 3)),
+    ("88j-backup-ask", |s| {
+        s.open(Id::BackupOpened, 0);
+        s.keys(&[Key::Enter]);
+        s.sys.copies.state = BackupState::Checked;
+        s.keys(&[Key::Enter]);
+    }),
+    ("88k-backup-restarting", |s| {
+        s.sys.copies.state = BackupState::Restarting;
+        s.open(Id::BackupOpened, 0);
     }),
     ("89-time", |s| s.settings(7)),
     ("89b-zone", |s| {

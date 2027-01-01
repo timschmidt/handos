@@ -34,7 +34,8 @@ pub const PARTITION: u32 = 4 * SECTOR;
 const TRIES: u32 = 2 * SECTOR;
 
 const MAGIC: &[u8; 4] = b"HVK1";
-const SHEET: usize = 256;
+/// Bytes of a sheet, see [`Lock::adopt`].
+pub const SHEET: usize = 256;
 const WRAPPED: usize = 32 + OVERHEAD;
 /// What the wrapping of the master key is bound to: style, cost, device, salt.
 const TERMS: usize = 32;
@@ -627,14 +628,66 @@ impl<F: NorFlash> Lock<F> {
         now: u64,
         keys: &mut Keys,
     ) -> Result<Self, Error> {
-        let (magic, wrapped) = backup.split_first_chunk::<7>().ok_or(Error::Malformed)?;
-        let wrapped: &[u8; WRAPPED] = wrapped.first_chunk().ok_or(Error::Malformed)?;
-        if magic != BACKUP_MAGIC {
-            return Err(Error::Malformed);
-        }
+        let wrapped = Self::wrapped(backup)?;
         let mut master = Secret::new();
         Self::open_recovery(wrapped, code, &mut master)?;
         Self::create_with(flash, new, &master, Some(*wrapped), random, now, keys).await
+    }
+
+    fn wrapped(backup: &[u8; BACKUP]) -> Result<&[u8; WRAPPED], Error> {
+        let (magic, wrapped) = backup.split_first_chunk::<7>().ok_or(Error::Malformed)?;
+        let wrapped = wrapped.first_chunk().ok_or(Error::Malformed)?;
+        if magic == BACKUP_MAGIC { Ok(wrapped) } else { Err(Error::Malformed) }
+    }
+
+    /// The sheet with which this device would open the sealed data of another
+    /// lock, by its [`Lock::backup`] and recovery code. `attempt` proves the
+    /// present code of this one, and `new` is what opens it afterwards.
+    ///
+    /// Nothing is written: the sheet is for [`Lock::place`], once the data is in
+    /// place. Like the partition it holds the master key only wrapped. `keys`
+    /// gets the keys of the other lock; forget them when they have shown
+    /// whether the data is theirs.
+    pub async fn adopt(
+        &mut self,
+        attempt: &mut Attempt,
+        (backup, code): (&[u8; BACKUP], &RecoveryCode),
+        new: &mut NewCode,
+        random: &mut impl Random,
+        now: u64,
+        keys: &mut Keys,
+    ) -> Result<[u8; SHEET], Error> {
+        let wrapped = Self::wrapped(backup)?;
+        let mut master = Secret::new();
+        self.check(attempt, now, &mut master).await?;
+        Self::open_recovery(wrapped, code, &mut master)?;
+        keys.fill(&master, now)?;
+        Ok(Self::new_sheet(self.sheet.generation, new, &master, Some(*wrapped), random)?.encode())
+    }
+
+    /// Makes this the sheet of the partition, whatever is there. If it is cut,
+    /// do it again before anybody calls [`Lock::mount`]; done twice, it leaves
+    /// the same. What the old lock has sealed is unreadable from then on.
+    pub async fn place(flash: &mut F, sheet: &[u8; SHEET]) -> Result<(), Error> {
+        if flash.capacity() < PARTITION as usize {
+            return Err(Error::NoSpace);
+        }
+        if Sheet::decode(sheet).is_none() {
+            return Err(Error::Malformed);
+        }
+        for at in [0, SECTOR] {
+            let mut back = [0; SHEET];
+            flash.read(at, &mut back).await.map_err(flash_error)?;
+            if back != *sheet {
+                flash.erase(at, at + SECTOR).await.map_err(flash_error)?;
+                flash.write(at, sheet).await.map_err(flash_error)?;
+                flash.read(at, &mut back).await.map_err(flash_error)?;
+            }
+            if back != *sheet {
+                return Err(Error::Flash(NorFlashErrorKind::Other));
+            }
+        }
+        Tries::create(flash, TRIES, 0).await.map(|_| ())
     }
 
     /// Erase the master key. Everything sealed is unreadable from then on,

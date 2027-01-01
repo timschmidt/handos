@@ -128,7 +128,12 @@ pub async fn waiting(room: &mut Room) -> Option<Str<48>> {
 
 static AT_WORK: AtomicBool = AtomicBool::new(false);
 
-/// The flash is being erased and written, so nobody sleeps.
+/// The same for a backup, which is never made at the same time.
+pub fn is_working(on: bool) {
+    AT_WORK.store(on, Ordering::Relaxed);
+}
+
+/// The flash or the card is being written, so nobody sleeps.
 #[cfg(feature = "doze")]
 pub fn is_at_work() -> bool {
     AT_WORK.load(Ordering::Relaxed)

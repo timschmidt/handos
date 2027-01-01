@@ -906,7 +906,7 @@
   "id": "62f-files-open-with",
   "group": "Tools",
   "note": "Open with. The app that the name stands for, if there is one, and any file as text. An unknown file asks this by itself.",
-  "black": 0.153,
+  "black": 0.157,
   "grey": false
  },
  {
@@ -914,6 +914,34 @@
   "group": "Tools",
   "note": "What failed, with which file, and why. In another app the same comes as a line above the bar.",
   "black": 0.157,
+  "grey": false
+ },
+ {
+  "id": "62h-import",
+  "group": "Tools",
+  "note": "A calendar, contacts or tasks from the card. The whole file is read first, and compared with what is there; until the owner agrees nothing is stored.",
+  "black": 0.08,
+  "grey": false
+ },
+ {
+  "id": "62i-imported",
+  "group": "Tools",
+  "note": "What became of it. The same file once more would bring nothing.",
+  "black": 0.077,
+  "grey": false
+ },
+ {
+  "id": "62j-export",
+  "group": "Tools",
+  "note": "From the menus of calendar, contacts, tasks and notes. Private ones never go into a file that anybody can read.",
+  "black": 0.077,
+  "grey": false
+ },
+ {
+  "id": "62k-exported",
+  "group": "Tools",
+  "note": "Where it is. Nothing that lay there is replaced: a second one of a day gets a number.",
+  "black": 0.056,
   "grey": false
  },
  {
@@ -933,8 +961,22 @@
  {
   "id": "63c-keys",
   "group": "Tools",
-  "note": "Keys for SSH and signing. The private half never leaves the device.",
+  "note": "Keys for SSH and signing. The private half leaves the device only sealed, in a backup or an export of the vault.",
   "black": 0.173,
+  "grey": false
+ },
+ {
+  "id": "63d-vault-export",
+  "group": "Tools",
+  "note": "The whole vault in one file, under a password of its own. It is seen while it is typed, as it has to be written down; Suggest makes one of six words.",
+  "black": 0.1,
+  "grey": false
+ },
+ {
+  "id": "63e-vault-import",
+  "group": "Tools",
+  "note": "Such a file, opened in Files. With its password the whole of it is read before anything is stored, and then the page says what is new.",
+  "black": 0.073,
   "grey": false
  },
  {
@@ -1330,6 +1372,48 @@
   "grey": false
  },
  {
+  "id": "88f-backup",
+  "group": "Settings pages",
+  "note": "Backup. One each night, and by hand at any time. It says what anybody with the card could read, and what nobody can.",
+  "black": 0.2,
+  "grey": false
+ },
+ {
+  "id": "88g-backup-making",
+  "group": "Settings pages",
+  "note": "A backup is being made. The file gets its name only when it is whole, so the ones before are safe until then.",
+  "black": 0.1,
+  "grey": false
+ },
+ {
+  "id": "88h-backup-opened",
+  "group": "Settings pages",
+  "note": "One backup, made on this device. What it says depends on whose lock it was made under.",
+  "black": 0.086,
+  "grey": false
+ },
+ {
+  "id": "88i-backup-other",
+  "group": "Settings pages",
+  "note": "One backup from another device, or from before this one was erased. What is sealed needs the recovery code of that one.",
+  "black": 0.104,
+  "grey": false
+ },
+ {
+  "id": "88j-backup-ask",
+  "group": "Settings pages",
+  "note": "The question comes after the whole file was read and found good. What is there now is saved first.",
+  "black": 0.176,
+  "grey": false
+ },
+ {
+  "id": "88k-backup-restarting",
+  "group": "Settings pages",
+  "note": "From here on nothing can go wrong by a missing card or an empty battery: all of it is inside already. This picture stays until the system is there again.",
+  "black": 0.085,
+  "grey": false
+ },
+ {
   "id": "89-time",
   "group": "Settings pages",
   "note": "Date and time. The device asks the network first, then GPS; by hand works too.",
@@ -1473,7 +1557,7 @@
   "id": "l01-settings",
   "group": "Large text",
   "note": "Large text: six rows a page. The second line has the size of a normal first one.",
-  "black": 0.213,
+  "black": 0.212,
   "grey": false
  },
  {

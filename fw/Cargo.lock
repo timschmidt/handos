@@ -2208,6 +2208,7 @@ dependencies = [
  "hand-wg",
  "heapless",
  "log",
+ "sha2",
  "zeroize",
 ]
 

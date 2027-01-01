@@ -1,11 +1,11 @@
 //! `26-notes` and `27-note-edit`.
 
 use super::Id;
-use super::categories;
 use super::launcher::LookUp;
 use super::parts::{Finder, FinderEvent, find_after};
 use super::pin::what;
 use super::private;
+use super::{categories, exchange};
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
 use crate::services::Record;
 use hand_ui::font::{UI, UI_BOLD};
@@ -25,6 +25,7 @@ mod command {
     pub const CATEGORY: u16 = 6;
     pub const PRIVATE: u16 = 7;
     pub const SHOW: u16 = 8;
+    pub const EXPORT: u16 = 9;
 }
 
 /// Answers of the two lists of categories start here.
@@ -48,12 +49,16 @@ fn menu(cx: &Cx<'_>, m: &mut Menu, open: bool) {
         m.item(s.show_category, 'L', command::SHOW);
     }
     m.item(s.private, 'P', command::PRIVATE);
+    if !open {
+        exchange::menu(cx, m, command::EXPORT);
+    }
 }
 
 /// Does what the commands say to the note `id`.
 fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
     let s = cx.s;
     match (m, id) {
+        (Message::Command(command::EXPORT), _) => return exchange::hand_out(Record::Note),
         (Message::Command(command::NEW), _) => return Nav::Go(Id::NoteEdit, cx.sys.add_note()),
         // Neither can read it before.
         (Message::Command(command::DUPLICATE | command::COPY), Some(id)) if private::is_shut(cx, Record::Note, id) => {

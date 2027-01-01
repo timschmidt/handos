@@ -15,6 +15,9 @@ pub mod what {
     pub const NOTES: u32 = 2;
     /// Ask before the security page opens.
     pub const SECURITY: u32 = 4;
+    /// The code of a backup, and with it the place of that one in the list: for
+    /// [`Id::Recover`](super::Id::Recover) alone.
+    pub const BACKUP: u32 = 0x100;
 }
 
 const LONGEST: usize = 10;
@@ -709,6 +712,14 @@ pub struct Recover {
 }
 
 impl Recover {
+    /// Both codes are there: the one of the backup, and the present one.
+    fn open_backup(&mut self, cx: &mut Cx<'_>, i: u32) -> Nav {
+        self.step = Step::Work;
+        cx.sys.open_backup(i as usize, &self.new.text, &self.written.text);
+        self.new.clear();
+        self.answer(cx)
+    }
+
     fn answer(&mut self, cx: &mut Cx<'_>) -> Nav {
         let check = cx.sys.check();
         if self.step != Step::Work || check == Check::Busy {
@@ -716,6 +727,9 @@ impl Recover {
         }
         cx.sys.end_check();
         if check == Check::Right {
+            if self.what >= what::BACKUP {
+                return Nav::Back;
+            }
             cx.toast(cx.s.lock_stored);
             // The page that asked for the PIN is not needed any more.
             return if self.what == what::DEVICE { Nav::Home } else { Nav::Back };
@@ -723,6 +737,8 @@ impl Recover {
         cx.toast(match check {
             Check::Failed => cx.s.store_bad,
             Check::NoRoom => cx.s.no_room_for_code,
+            // Two codes were typed, and only a wrong PIN is counted.
+            _ if self.what >= what::BACKUP && cx.sys.tries().wrong > 0 => cx.s.wrong_old,
             _ => cx.s.wrong_recovery,
         });
         self.step = Step::Choose;
@@ -744,7 +760,17 @@ impl Screen for Recover {
             ui.refocus();
         }
         let head = if phrase { s.new_phrase } else { s.new_pin };
+        let of_backup = self.what.checked_sub(what::BACKUP);
         match self.step {
+            Step::Old => {
+                let head = if phrase { s.present_phrase } else { s.present_pin };
+                let around = Around { head, line: "", word: s.next, off: None, recover: false };
+                match ask(ui, cx, style, &mut self.new, &around) {
+                    Act::Accept => return self.open_backup(cx, of_backup.unwrap_or(0)),
+                    Act::Leave => self.step = Step::Choose,
+                    _ => {}
+                }
+            }
             Step::New => {
                 let line = if phrase { s.phrase_own.into() } else { worth(cx, self.new.text.len()) };
                 let around = Around { head, line: &line, word: s.next, off: None, recover: false };
@@ -784,7 +810,8 @@ impl Screen for Recover {
             _ => {
                 ui.c.image(112, 16, &icons::LOCK, Ink::Black);
                 ui.c.text_centre(120, 42, s.recovery_word, &HEAD, Ink::Black);
-                let y = ui.c.paragraph(8, 66, 224, 16, s.recovery_type, &UI, Ink::Black);
+                let words = if of_backup.is_some() { s.backup_type_code } else { s.recovery_type };
+                let y = ui.c.paragraph(8, 66, 224, 16, words, &UI, Ink::Black);
                 ui.autofocus().secret_field(
                     Rect::new(8, y + 6, 224, 26),
                     &mut self.written.edit,
@@ -807,7 +834,12 @@ impl Screen for Recover {
                     next = next.disabled(s.recovery_long);
                 }
                 if ui.button(Rect::new(126, 170, 106, 26), next) {
-                    self.step = Step::New;
+                    match of_backup {
+                        None => self.step = Step::New,
+                        // Nothing is asked where nothing is locked.
+                        Some(i) if style == LockStyle::Off => return self.open_backup(cx, i),
+                        Some(_) => self.step = Step::Old,
+                    }
                 } else if leave || ui.key(Key::Backspace) {
                     return Nav::Back;
                 }

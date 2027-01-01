@@ -10,7 +10,11 @@
 //! No pin tells whether there is a card: the socket's contact goes to the modem only (schematic of V1.1, page 6). So
 //! [`run`] asks, as long as somebody uses the device. Each start of a card has a number, and whoever wants sectors says
 //! which start it means: what was read from one card cannot get onto the next.
-use crate::{dice, input, memory, mic, music, nap, net, panel, put as sent, spi, system::System, trial, ui, update};
+use crate::{
+    dice, flash, input, memory, mic, music, nap, net, panel, put as sent, spi,
+    system::{self, System},
+    trial, ui, update,
+};
 use core::{
     cell::{Cell, RefCell},
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
@@ -27,11 +31,11 @@ use embassy_sync::{
 };
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::gpio::Output;
-use hand_apps::{Notice, Slot};
+use hand_apps::{Notice, Slot, services::Action};
 use hand_board::card::{Away, Card, Error, Info, READ_KHZ, SECTOR, START_KHZ, STORE_MS, WAKE_MS, Waits};
 use hand_fs::{BlockDevice, CacheSlot, DirEntry, File, MountOptions, OpenMode, Sector, Volume};
 use hand_system::{
-    Work,
+    Work, backup,
     care::{self, NotFormatted},
     fetch, gallery, map,
     put::{self, Cards},
@@ -852,6 +856,8 @@ enum Errand {
     /// The same, but it is made empty, and used again.
     Format,
     Update(updates::Errand),
+    /// It lies in there.
+    Backup(&'static backup::Line),
 }
 /// What became of it.
 enum Outcome {
@@ -867,6 +873,8 @@ enum Outcome {
     Waits(Option<Str<48>>),
     Found(Result<updates::Found, updates::Failed>),
     Installed(Result<Done, updates::Broken>),
+    /// What became of it is in the [`backup::Line`].
+    Backup,
     /// There was no card for the map.
     NoMap,
     Maps(&'static map::Catalog),
@@ -886,12 +894,18 @@ pub static PAINTER: Signal<Cs, &'static mut map::Painter> = Signal::new();
 /// Write a file, compare it, remove it and tell the times.
 pub static TRY: Signal<Cs, ()> = Signal::new();
 
-static IS_FORMATTING: AtomicBool = AtomicBool::new(false);
+/// Whether records come from files of the card and go there. That takes 100 KB of
+/// flash, for which the slot has no room beside Bluetooth or the modem.
+pub const TAKES_RECORDS: bool = !cfg!(any(feature = "bluetooth", feature = "cellular"));
 
-/// The card is being formatted, so nobody sleeps.
+/// Never both at once: for the one the services have let go of the card.
+static IS_AT_WORK: AtomicBool = AtomicBool::new(false);
+
+/// The card is being formatted, or records come from it or go there, so
+/// nobody sleeps.
 #[cfg(feature = "doze")]
-pub fn is_formatting() -> bool {
-    IS_FORMATTING.load(Ordering::Relaxed)
+pub fn is_at_work() -> bool {
+    IS_AT_WORK.load(Ordering::Relaxed)
 }
 
 /// How far an update has come.
@@ -962,6 +976,8 @@ async fn desk() {
     let room = memory::place(|| updates::Room::NEW);
     // The one in the slot, though there may be no file system on it.
     let mut last = None;
+    // The other firmware is the next one to start.
+    let mut is_installed = false;
     loop {
         match select4(FOUND.wait(), ERRAND.wait(), UPDATE.wait(), TRY.wait()).await {
             Either4::Third((path, agreed)) => {
@@ -973,6 +989,7 @@ async fn desk() {
                     }
                     None => Err((updates::Failed::Card, false)),
                 };
+                is_installed |= done.is_ok();
                 println!("hand_update done {done:?}");
             }
             Either4::Fourth(()) => match &mut *FILES.lock().await {
@@ -1060,7 +1077,7 @@ async fn desk() {
                     }
                     *maps = map::Files::new();
                     let start = Instant::now();
-                    IS_FORMATTING.store(true, Ordering::Relaxed);
+                    IS_AT_WORK.store(true, Ordering::Relaxed);
                     let done = match last.take() {
                         None => Err(NotFormatted::Card),
                         Some((_, _, false)) => Err(NotFormatted::Locked),
@@ -1070,7 +1087,7 @@ async fn desk() {
                             care::format(&mut Far { sectors, card }, u32::from_le_bytes(serial), room.sectors()).await
                         }
                     };
-                    IS_FORMATTING.store(false, Ordering::Relaxed);
+                    IS_AT_WORK.store(false, Ordering::Relaxed);
                     println!("hand_card formatted {done:?} ms={}", start.elapsed().as_millis());
                     let count = MOUNTED.fetch_add(1, Ordering::Relaxed) + 1;
                     LOOK.signal(Want::Look(0));
@@ -1103,7 +1120,27 @@ async fn desk() {
                     None => Err((updates::Failed::Card, false)),
                 };
                 println!("hand_update done {done:?}");
+                is_installed |= done.is_ok();
                 tell(Outcome::Installed(done)).await;
+            }
+            // Others have the card in between.
+            Either4::Second(Errand::Backup(line)) => {
+                if let Some((e, mut parts)) = line.take().zip(system::parts()) {
+                    let start = Instant::now();
+                    let mut spare = flash::Spare::new().filter(|_| !is_installed && !trial::is_on());
+                    let tell = |n| {
+                        if line.tell(n) {
+                            input::offer(input::What::Services);
+                        }
+                    };
+                    let stop = || line.is_stopped();
+                    let mut card = Lent::default();
+                    let mut room = backup::Room { pieces: room.pieces(), entry: &mut *entry, list: &line.list };
+                    let done = backup::serve(e, &mut card, &mut parts, spare.as_mut(), &mut room, tell, stop).await;
+                    println!("hand_backup done {:?} ms={}", done.failed(), start.elapsed().as_millis());
+                    line.answer(done);
+                }
+                tell(Outcome::Backup).await;
             }
             Either4::Second(Errand::Look(delete)) => {
                 let painter = match &mut painter {
@@ -1177,12 +1214,15 @@ pub struct Desk {
     asked: bool,
     /// [`darkroom`] makes this picture for us.
     develops: Option<gallery::Job>,
+    /// While an import or export runs.
+    records: Option<memory::LentRecords>,
 }
 
 impl Desk {
     /// Gives out the next piece of work for a map, and takes the last one. As
-    /// often as something happened. What there is to say about it.
-    pub fn trade(&mut self, sys: &mut System) -> Option<Notice> {
+    /// often as something happened. What there is to say about it. `used`: when
+    /// the device was touched last, in milliseconds.
+    pub fn trade(&mut self, sys: &mut System, used: u64) -> Option<Notice> {
         let mut news = mic::trade(sys).then_some(Notice::Changed);
         if let Some(r) = RESULT.try_take() {
             match r {
@@ -1224,6 +1264,16 @@ impl Desk {
                     sys.updates.ended(done, sys.words);
                     news = Some(Notice::Changed);
                 }
+                Outcome::Backup => {
+                    update::is_working(false);
+                    if let Some(done) = sys.backups.line.and_then(backup::Line::answered) {
+                        let (told, restarts) = sys.backup_went(done);
+                        if restarts {
+                            sys.rest.action = Some(Action::Restart);
+                        }
+                        news = Some(told);
+                    }
+                }
                 Outcome::Maps(m) => {
                     sys.map.set_catalog(*m);
                     news = Some(Notice::Changed);
@@ -1255,6 +1305,20 @@ impl Desk {
         {
             self.busy = true;
             ERRAND.signal(Errand::Update(e));
+        }
+        if let Some(line) = sys.backups.line {
+            line.stop(sys.backup_stops(used));
+            if sys.backups.goes_on(line.far()) {
+                news = news.or(Some(Notice::Changed));
+            }
+            if !self.busy
+                && let Some(e) = sys.backups.take_errand()
+            {
+                self.busy = true;
+                line.give(e);
+                update::is_working(true);
+                ERRAND.signal(Errand::Backup(line));
+            }
         }
         // The room where maps are drawn is wanted for comparing a code.
         if !self.busy && !sys.code_waits() && net::LINE.try_get().is_some() {
@@ -1313,6 +1377,10 @@ impl Desk {
     /// One short step of the services on the card. `None` while the file
     /// system is in use: come again soon.
     pub fn work(&mut self, sys: &mut System) -> Option<Work> {
+        // Also without a card, and before somebody compares a code.
+        if !sys.exchange_wants() && self.records.take().is_some() {
+            IS_AT_WORK.store(false, Ordering::Relaxed);
+        }
         let files = FILES.try_lock();
         ASKS.store(files.is_err(), Ordering::Relaxed);
         let mut files = files.ok()?;
@@ -1337,6 +1405,20 @@ impl Desk {
                 return Some(Work::Changed);
             }
             return Some(Work::Idle);
+        }
+        if TAKES_RECORDS && sys.exchange_wants() {
+            if memory::is_room_lost() {
+                sys.exchange_has_no_memory();
+                return Some(Work::Changed);
+            }
+            if self.records.is_none() {
+                self.records = memory::lend().map(memory::Lent::records);
+                IS_AT_WORK.store(self.records.is_some(), Ordering::Relaxed);
+            }
+            // Somebody else who has the memory gives it back soon.
+            if let Some(m) = &mut self.records {
+                return Some(in_time(|| block_on(sys.exchange_step(card, m))));
+            }
         }
         let Some(line) = net::LINE.try_get() else { return Some(Work::Idle) };
         Some(in_time(|| block_on(sys.serve_net(line, &mut self.downloads, card))))

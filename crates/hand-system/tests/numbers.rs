@@ -49,7 +49,7 @@ fn memory_is_as_stated() {
         ("tracks and places", size_of::<Shelf>(), 66),
         ("map easel", size_of::<Easel>(), 64),
         ("terminal", size_of::<Paper>(), 150),
-        ("messages", size_of::<Letters>(), if hand_system::talk::NUMBERS > 0 { 204 } else { 169 }),
+        ("messages", size_of::<Letters>(), if hand_system::talk::NUMBERS > 0 { 193 } else { 169 }),
         ("their store", size_of::<Bag>(), 156),
         ("vault", size_of::<Safe>(), 211),
         ("SSH", size_of::<Buffers>(), 30),

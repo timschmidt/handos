@@ -8,6 +8,7 @@ use hand_apps::services::{Action, Battery, Device as _, Flag, Pref, Radio, Setti
 use hand_apps::{Id, Narrator, Notice, strings::EN, zones};
 use hand_fs::{DirEntry, Sector, host::block_on};
 use hand_sim::card::{Card, Watched, samples};
+use hand_sim::flash::Flash;
 use hand_sim::jukebox::Sound;
 use hand_sim::machine::{Disk, Machine as _, Sim, Unit, start_unit_with};
 use hand_sim::rune::{self, Engine, Frame};
@@ -83,7 +84,7 @@ impl Saved {
     }
 }
 
-fn partitions(d: &Disk) -> [&hand_sim::flash::Flash; PARTITIONS] {
+fn partitions(d: &Disk) -> [&Flash; PARTITIONS] {
     [&d.store, &d.messages, &d.lock, &d.settings, &d.hosts, &d.games, &d.keyboards]
 }
 
@@ -321,7 +322,9 @@ impl Device {
     /// A sentence about what is wrong with what was kept.
     pub fn start(saved: Saved, ms: u64, unix: i64, zone: &str) -> Result<Self, String> {
         let map = village::build_as("Ferrow and the lake\nA made-up place");
-        let Saved { disk, card, any } = saved;
+        let Saved { mut disk, card, any } = saved;
+        // Nobody takes this card home, and it takes memory.
+        disk.slot = Flash::new(0);
         let card = Watched::new(card);
         if !any {
             partitions(&disk).iter().for_each(|p| p.watch());

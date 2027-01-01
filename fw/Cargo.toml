@@ -172,9 +172,6 @@ overflow-checks = true
 [profile.release.package.hand-net]
 overflow-checks = true
 
-[profile.release.package.hand-pim]
-overflow-checks = true
-
 [profile.release.package.hand-player]
 overflow-checks = true
 
@@ -252,6 +249,10 @@ opt-level = "z"
 overflow-checks = true
 
 [profile.release.package.hand-otp]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-pim]
 opt-level = "z"
 overflow-checks = true
 
