@@ -1,7 +1,7 @@
 //! The workspace's tests. Cargo builds them and says where they are; they run here, several files at a time, which
 //! cargo itself does not do.
 use super::outside::find;
-use super::{End, Gate, Log};
+use super::{End, Gate, Log, root};
 use anyhow::{Context, ensure};
 use serde_json::Value;
 use std::fs;
@@ -263,6 +263,8 @@ fn one(gate: &Gate, file: &File, threads: usize, ssh: Option<&PathBuf>) -> anyho
     let mut c = gate.program(&file.program.to_string_lossy(), "");
     // As cargo has it.
     c.current_dir(&file.folder).env("CARGO_MANIFEST_DIR", &file.folder).env_remove("MAKEFLAGS");
+    // The step `rune` builds it there, wherever the tests are. Without this an old one could be found.
+    c.env("HAND_RUNE", root().join("target/rune/hand-rune"));
     c.args(["--show-output", "--test-threads", &threads.to_string()]);
     if !file.only.is_empty() {
         c.arg("--exact").args(&file.only);

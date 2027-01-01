@@ -385,6 +385,10 @@ impl<'a> Ui<'a> {
         }
         self.st.bar.settle();
         self.st.mode = self.mode;
+        if self.st.enter != self.enter && self.drawing {
+            // The default button was drawn as it was before.
+            self.wake_at(self.now);
+        }
         self.st.enter = self.enter;
         self.done.unused = self.input;
         self.done
@@ -820,6 +824,21 @@ mod tests {
 
     fn step(st: &mut UiState, k: Key) -> Done {
         grid(Ui::event(st, &Status::default(), k.into(), 0))
+    }
+
+    #[test]
+    fn a_change_of_who_has_enter_is_drawn() {
+        let mut st = UiState::default();
+        let mut surface = [0; crate::WORDS];
+        let wakes = [true, true, false, false].map(|claims| {
+            let (status, mut panel) = (Status::default(), crate::Panel(&mut surface));
+            let mut ui = Ui::draw(&mut st, &status, &mut panel, 7);
+            if claims {
+                ui.claim_enter();
+            }
+            ui.finish().wake
+        });
+        assert_eq!(wakes, [Some(7), None, Some(7), None]);
     }
 
     #[test]

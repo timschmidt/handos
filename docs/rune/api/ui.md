@@ -128,6 +128,8 @@ pub fn view(s) {
 Calls your function for keys that nothing else takes. The key comes as text: a letter or sign as it is, else `"space"`, `"enter"`, `"backspace"`, `"up"`, `"down"`, `"left"`, `"right"`, `"page-up"` or `"page-down"`.
 
 The device has no arrow keys. They come from E, S, D and F for up, left, down and right, but only while `alt` is locked by pressing it twice. In a game take the letters too: `"up" | "e" => up(s)`.
+
+`⌫` comes to your function as well, and then does not leave the app; only `sym`, then `⌫`, still does. On a page that lies on another one, `"backspace" => nav::back()` gives it back.
 Words: arrow, arrows, keyboard, game
 
 ```rune

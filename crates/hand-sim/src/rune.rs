@@ -212,9 +212,12 @@ impl Drop for Engine {
 }
 
 /// Where `cargo build --profile rune` in `crates/hand-rune` puts the engine,
-/// seen from this program.
+/// seen from this program. `HAND_RUNE` names another place.
 #[must_use]
 pub fn built() -> Option<PathBuf> {
+    if let Some(named) = std::env::var_os("HAND_RUNE") {
+        return Some(named.into());
+    }
     let me = std::env::current_exe().ok()?;
     me.ancestors().map(|p| p.join("rune/hand-rune")).find(|p| p.is_file())
 }
