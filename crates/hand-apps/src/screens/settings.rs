@@ -401,14 +401,20 @@ impl SettingsPage {
                     }
                 }
                 What::Choice(p) => {
-                    let on = if p == Pref::Movement { movement(cx.sys) as usize } else { cx.sys.pref(p) as usize };
+                    let on = match p {
+                        Pref::Movement => movement(cx.sys) as usize,
+                        // Not chosen yet.
+                        Pref::Region => super::mesh_send::region(cx).unwrap_or(usize::MAX),
+                        _ => cx.sys.pref(p) as usize,
+                    };
                     let info = cx.sys.info(Info::ClockSet);
                     let base = match p {
                         Pref::TimeFrom => base.second(&info),
                         Pref::Recordings => base.second(cx.s.record_sizes.get(on).copied().unwrap_or("")),
                         _ => base,
                     };
-                    if ui.row(r, &base.value(item.options.get(on).copied().unwrap_or(""))).clicked {
+                    let unknown = if p == Pref::Region { cx.s.not_set } else { "" };
+                    if ui.row(r, &base.value(item.options.get(on).copied().unwrap_or(unknown))).clicked {
                         self.row = i;
                         choose(cx, 0, item.options, Some(on));
                     }
@@ -713,7 +719,7 @@ impl Screen for SettingsPage {
             Message::Confirmed(EJECT) => cx.sys.request(Request::EjectCard),
             Message::Confirmed(super::update::BACK) => cx.sys.request(Request::GoBack),
             Message::Confirmed(super::update::INSTALL) => cx.sys.request(Request::InstallUpdate(self.build)),
-            Message::Confirmed(id) => cx.sys.set_pref(Pref::Region, id.saturating_sub(REGION) as i32),
+            Message::Confirmed(id) => super::radios::set_region(cx, id.saturating_sub(REGION) as i32),
             Message::Reply(r) => {
                 let now = cx.sys.now().moment();
                 let new = match r {

@@ -69,7 +69,7 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         ContactCard | ContactEdit | ContactShare => Contacts,
         TaskEdit | TaskRepeat => Tasks,
         NoteEdit => Notes,
-        Conversation | Letter | Nodes | Channel | Post | WriteTo => Messages,
+        Conversation | Letter | Nodes | Channel | ChannelAdd | MeshLink | MeshNode | Post | WriteTo => Messages,
         InCall | SimPin => Phone,
         Picture => Pictures,
         Library | Shelf | Queue | ToPlaylist | Lyrics => Music,
@@ -79,8 +79,8 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         Terminal | HostEdit | HostFiles => Hosts,
         Secret | SecretEdit => Vault,
         Game | GameRules | GameScores | GameHelp => Games,
-        SettingsPage | Licences | Licence | HardwareTest | HardwareStep | Radios | Wifi | Vpn | VpnEdit | VpnFiles
-        | VpnOpened | Power | PowerUse | PowerLoads | PowerPast | LockSetup | Recovery => Settings,
+        SettingsPage | Licences | Licence | HardwareTest | HardwareStep | Radios | MeshRadio | Wifi | Vpn | VpnEdit
+        | VpnFiles | VpnOpened | Power | PowerUse | PowerLoads | PowerPast | LockSetup | Recovery => Settings,
         id => id,
     };
     APPS.iter().position(|a| a.screen == Some(first))

@@ -12,6 +12,8 @@
 mod friends;
 mod mail;
 mod numbers;
+#[cfg(feature = "mesh-sends")]
+mod way;
 
 pub use friends::parse_address;
 pub use mail::{Bag, Mail, SIZE};
@@ -230,6 +232,8 @@ pub struct Letters {
     own: Own,
     numbers: [Option<Number>; NUMBERS],
     calls: Calls,
+    #[cfg(feature = "mesh-sends")]
+    inquiry: way::Inquiry,
 }
 
 impl Default for Letters {
@@ -249,6 +253,8 @@ impl Letters {
             own: Own::NEW,
             numbers: [None; NUMBERS],
             calls: Calls::NEW,
+            #[cfg(feature = "mesh-sends")]
+            inquiry: way::Inquiry::NEW,
         }
     }
 }
@@ -409,6 +415,8 @@ impl<'m> Talk<'m> {
         self.kept.friends = [None; FRIENDS];
         (self.kept.numbers, self.kept.calls) = ([None; NUMBERS], Calls::NEW);
         self.unknown = !0;
+        #[cfg(feature = "mesh-sends")]
+        self.kept.inquiry.wipe();
     }
 
     /// Who we are, for others to add.
@@ -432,7 +440,23 @@ impl<'m> Talk<'m> {
     /// off.
     pub fn set_silent(&mut self, silent: bool) {
         if self.node.config().silent != silent {
+            if silent {
+                // What has not left yet waits for the next time. Of the rest nobody can say whether it arrives.
+                for k in self.kept.lines.iter_mut().flatten().filter(|k| k.delivery == Some(Delivery::Waiting)) {
+                    k.id = None;
+                }
+            }
             self.node.set_config(Config { silent, ..*self.node.config() });
+        }
+    }
+
+    /// How long packets take on the air, the radio's spreading factor, and how repeaters are named on a way.
+    #[cfg(feature = "mesh-sends")]
+    pub fn set_link(&mut self, timing: Timing, spreading: u8, path_hash_size: u8) {
+        self.spreading = spreading;
+        let c = *self.node.config();
+        if (c.timing.full_us, c.path_hash_size) != (timing.full_us, path_hash_size) {
+            self.node.set_config(Config { timing, path_hash_size, ..c });
         }
     }
 
@@ -504,6 +528,10 @@ impl<'m> Talk<'m> {
         if self.open && self.now.unix != 0 && !self.node.config().silent {
             self.go_on();
         }
+        #[cfg(feature = "mesh-sends")]
+        if self.trace_is_late() {
+            return Some(Notice::Changed);
+        }
         while let Some(news) = self.node.tick(self.now) {
             if let Some(seen) = Seen::of(news) {
                 return Some(self.note(seen));
@@ -518,15 +546,25 @@ impl<'m> Talk<'m> {
         if self.open { self.node.outgoing(self.now, out) } else { None }
     }
 
-    /// Sends what still waited when the device was switched off.
+    /// One of the mesh that was not given to the node yet.
+    fn stands_by(k: &Kept) -> bool {
+        k.delivery == Some(Delivery::Waiting) && k.id.is_none() && usize::from(k.chat) < POST
+    }
+
+    /// Sends what was written while the radio was off, what still waited when the device was switched off, and what the
+    /// owner sends again.
     fn go_on(&mut self) {
-        let waits = |k: &Kept| k.delivery == Some(Delivery::Waiting) && k.id.is_none() && usize::from(k.chat) < POST;
-        while let Some(i) = self.oldest(waits) {
+        while let Some(i) = self.oldest(Self::stands_by) {
             let Some(k) = self.kept.lines[i] else { return };
             let sent = if self.now.unix.saturating_sub(k.at) > TOO_OLD {
                 None
             } else {
-                self.hand_over(k.chat.into(), &k.text)
+                // Nobody knows whether it was out before.
+                match self.hand_over(k.chat.into(), &k.text, k.sent, true) {
+                    // They go one after the other.
+                    Err(SendError::Full | SendError::Silent) => return,
+                    sent => sent.ok(),
+                }
             };
             self.change(i, |k| {
                 k.id = sent;
@@ -537,20 +575,10 @@ impl<'m> Talk<'m> {
         }
     }
 
-    /// The packet `raw` is out. True if a message shows it.
-    pub fn sent(&mut self, raw: &[u8], airtime_us: u32) -> bool {
-        self.node.sent(self.now, airtime_us);
-        // The node does not say whose packet it was. Its first byte tells
-        // messages to a person (2) and to a channel (5) from the rest, and
-        // the oldest one goes first.
-        let channel = match raw.first().map(|b| b >> 2 & 15) {
-            Some(2) => false,
-            Some(5) => true,
-            _ => return false,
-        };
-        let range = if channel { PEERS..POST } else { 0..PEERS };
-        let waits = |k: &Kept| k.delivery == Some(Delivery::Waiting) && range.contains(&k.chat.into());
-        let at = self.oldest(waits);
+    /// The packet is out. True if a message shows it.
+    pub fn sent(&mut self, airtime_us: u32) -> bool {
+        let Some(id) = self.node.sent(self.now, airtime_us) else { return false };
+        let at = self.oldest(|k| k.delivery == Some(Delivery::Waiting) && k.id == Some(id));
         if let Some(i) = at {
             self.change(i, |k| k.delivery = Some(Delivery::Sent));
         }
@@ -560,6 +588,11 @@ impl<'m> Talk<'m> {
     /// Somebody else is sending; the packet comes again later.
     pub fn busy(&mut self) {
         self.node.channel_busy(self.now);
+    }
+
+    /// The law leaves no time for it now. It comes again after so many ms.
+    pub fn hold(&mut self, ms: u64) {
+        self.node.hold(self.now, ms);
     }
 
     /// The radio will not send the packet.
@@ -572,7 +605,12 @@ impl<'m> Talk<'m> {
     #[must_use]
     pub fn wake_at(&self) -> Option<u64> {
         let leaving = self.leaving.map(|l| l.until);
-        [self.node.wake_at(), leaving].into_iter().flatten().min().filter(|_| self.open)
+        // The node was full, or has just been allowed to send.
+        let ready = self.now.unix != 0 && !self.node.config().silent;
+        let next = (ready && self.oldest(Self::stands_by).is_some()).then_some(self.now.ms + 500);
+        #[cfg(feature = "mesh-sends")]
+        let leaving = [leaving, self.kept.inquiry.wake_at()].into_iter().flatten().min();
+        [self.node.wake_at(), leaving, next].into_iter().flatten().min().filter(|_| self.open)
     }
 
     // ---- What is kept ----
@@ -689,6 +727,8 @@ impl<'m> Talk<'m> {
 
     /// An empty conversation for whoever has this place now.
     fn forget(&mut self, chat: usize) {
+        #[cfg(feature = "mesh-sends")]
+        self.kept.inquiry.forget(chat);
         if self.is_hidden(chat) {
             self.leaving = None;
         }
@@ -927,7 +967,11 @@ impl<'m> Talk<'m> {
                 self.settle(id.0.into());
             }
             Seen::Advert { new: None } => {}
-            Seen::Text { chat, author, text, sent, fresh, hops, dbm } => {
+            #[cfg(feature = "mesh-sends")]
+            Seen::Found(found) => return self.found(found),
+            Seen::Text { chat, author, text, sent, fresh, hops, dbm, key } => {
+                #[cfg(feature = "mesh-sends")]
+                let author = key.map_or(author, |k| self.writer(k));
                 let channel = chat & 0x100 != 0;
                 let chat = if channel { PEERS + usize::from(chat & 0xff) } else { usize::from(chat) };
                 if self.is_hidden(chat) {
@@ -941,7 +985,10 @@ impl<'m> Talk<'m> {
                 }
                 // Whoever records a packet can send it again. In a channel
                 // nothing else keeps the same words from coming twice.
-                let same = |k: &Kept| k.delivery.is_none() && k.sent == sent && k.author == author && k.text == text;
+                // In a room the writer may have got a name since then.
+                let same = |k: &Kept| {
+                    k.delivery.is_none() && k.sent == sent && k.text == text && (key.is_some() || k.author == author)
+                };
                 if self.lines(chat).any(same) {
                     return Notice::Changed;
                 }
@@ -983,7 +1030,11 @@ impl<'m> Talk<'m> {
                 };
                 if let Some(i) = self.oldest(|k| k.id == Some(id)) {
                     self.change(i, |k| {
-                        k.delivery = Some(by);
+                        // In a channel nobody confirms anything. Once it is out, it has not failed.
+                        let out = is_channel(k.chat.into()) && k.delivery != Some(Delivery::Waiting);
+                        if !(out && by == Delivery::Failed) {
+                            k.delivery = Some(by);
+                        }
                         if !matches!(by, Delivery::Relayed(_)) {
                             // The number is used again some day.
                             k.id = None;
@@ -995,17 +1046,18 @@ impl<'m> Talk<'m> {
         Notice::Changed
     }
 
-    /// Gives a text to the network.
-    fn hand_over(&mut self, chat: usize, text: &str) -> Option<MessageId> {
+    /// Gives a text to the network, with the time at which it was written.
+    fn hand_over(&mut self, chat: usize, text: &str, sent: u32, again: bool) -> Result<MessageId, SendError> {
+        let time = Some(sent).filter(|t| *t != 0);
         let sent = match chat.checked_sub(PEERS) {
-            None => self.node.send_text(self.now, ContactId(chat as u16), text),
-            Some(i) => self.node.send_to_channel(self.now, ChannelId(i as u8), text),
+            None => self.node.send_text_of(self.now, ContactId(chat as u16), text, time, again),
+            Some(i) => self.node.send_to_channel_of(self.now, ChannelId(i as u8), text, time),
         };
         if let Ok(id) = sent {
             // Whatever had this number before is long over.
             self.kept.lines.iter_mut().flatten().filter(|k| k.id == Some(id)).for_each(|k| k.id = None);
         }
-        sent.ok()
+        sent
     }
 
     fn say(&mut self, chat: usize, text: &str) -> bool {
@@ -1018,9 +1070,16 @@ impl<'m> Talk<'m> {
         if self.is_hidden(chat) {
             self.let_go();
         }
-        let id = self.hand_over(chat, text);
-        let delivery = Some(if id.is_some() { Delivery::Waiting } else { Delivery::Failed });
         let at = self.now.unix;
+        // Not before one that was written earlier.
+        let first = !self.lines(chat).any(Self::stands_by);
+        let sent = if first { self.hand_over(chat, text, at, false) } else { Err(SendError::Full) };
+        let (id, delivery) = match sent {
+            Ok(id) => (Some(id), Some(Delivery::Waiting)),
+            // Until the radio is on, or has sent the others.
+            Err(SendError::Silent | SendError::Full) => (None, Some(Delivery::Waiting)),
+            Err(_) => (None, Some(Delivery::Failed)),
+        };
         self.keep(Kept { chat: chat as u8, text: text.into(), at, sent: at, delivery, id, ..Kept::NEW });
         self.touch(chat, SOON_MS);
         true
@@ -1094,8 +1153,12 @@ enum Seen {
         fresh: Freshness,
         hops: Option<u8>,
         dbm: i16,
+        /// In a room: the beginning of the writer's key.
+        key: Option<[u8; 4]>,
     },
     Moved(MessageId, Move),
+    #[cfg(feature = "mesh-sends")]
+    Found(way::Found),
 }
 
 enum Move {
@@ -1117,6 +1180,7 @@ impl Seen {
                 // Along a known way the packet does not count: see `note`.
                 hops: (!direct).then_some(hops),
                 dbm: signal.rssi_dbm,
+                key: None,
             },
             News::Post { room, author, text, sent_at, freshness, signal } => Self::Text {
                 chat: room.0,
@@ -1126,6 +1190,7 @@ impl Seen {
                 fresh: freshness,
                 hops: None,
                 dbm: signal.rssi_dbm,
+                key: Some(author),
             },
             News::ChannelText { channel, sender, text, sent_at, hops, signal } => Self::Text {
                 chat: 0x100 | u16::from(channel.0),
@@ -1136,6 +1201,7 @@ impl Seen {
                 fresh: Freshness::New,
                 hops: Some(hops),
                 dbm: signal.rssi_dbm,
+                key: None,
             },
             News::Relayed { message, by } => {
                 let mut hash = [0; 3];
@@ -1145,6 +1211,9 @@ impl Seen {
             }
             News::Delivered { message } => Self::Moved(message, Move::Delivered),
             News::Failed { message } => Self::Moved(message, Move::Failed),
+            #[cfg(feature = "mesh-sends")]
+            other => Self::Found(way::Found::of(&other)?),
+            #[cfg(not(feature = "mesh-sends"))]
             _ => return None,
         })
     }
@@ -1398,12 +1467,57 @@ impl MeshNet for Talk<'_> {
     fn trace(&mut self, i: usize) -> Traced {
         let (order, n) = self.nearest_in_time();
         let Some(id) = order[..n].get(i).filter(|c| usize::from(**c) < PEERS) else { return Traced::No };
-        // The answer is not shown yet.
-        match self.node.trace(self.now, ContactId((*id).into())) {
-            Ok(_) => Traced::Sent,
-            Err(SendError::TooLong) => Traced::TooFar,
-            Err(_) => Traced::No,
+        #[cfg(feature = "mesh-sends")]
+        return self.trace_to(self.id_of((*id).into()));
+        #[cfg(not(feature = "mesh-sends"))]
+        {
+            _ = id;
+            Traced::No
         }
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn introduce(&mut self) -> bool {
+        Talk::introduce(self, false)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn my_link(&self) -> Str<224> {
+        self.own_link()
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn make_channel(&mut self, name: &str) -> Option<u32> {
+        self.new_channel(name)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn add_by_text(&mut self, text: &str, name: &str) -> Added {
+        self.add_from(text, name)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn invitation(&self, channel: u32) -> Str<224> {
+        self.link_of(channel)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn way(&self, node: u32) -> Option<Way> {
+        self.way_to(node)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn trace_step(&self, node: u32, i: usize) -> Option<(Str<32>, i8)> {
+        self.step_of_trace(node, i)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn log_in(&mut self, node: u32, password: &str) -> bool {
+        self.log_in_to(node, password)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn ask_status(&mut self, node: u32) -> bool {
+        self.ask_status_of(node)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn find_way(&mut self, node: u32) -> bool {
+        self.find_way_to(node)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn forget_way(&mut self, node: u32) {
+        self.forget_way_to(node);
     }
     fn keep_node(&mut self, id: u32) {
         if let Some(chat) = self.seat(id).filter(|c| !is_channel(*c)) {
@@ -1419,6 +1533,28 @@ impl MeshNet for Talk<'_> {
             self.hide(chat, true);
         }
     }
+}
+
+/// What somebody types to join a channel: its key, as 32 or 64 digits; or its name, if that is its key.
+#[cfg(feature = "mesh-sends")]
+fn channel_key(text: &str, name: &str) -> Option<hand_meshcore::Channel> {
+    use hand_meshcore::Channel;
+    let named = |other| if name.is_empty() { other } else { name };
+    if text.eq_ignore_ascii_case("public") {
+        return Some(Channel::new("Public", &Channel::PUBLIC_KEY));
+    }
+    // It is made of these letters and no others, so a case or a space that slipped in would be another channel.
+    if let Some(rest) = text.strip_prefix('#') {
+        let good = !rest.is_empty() && text.len() <= 32 && !rest.contains(|c: char| c.is_whitespace() || c == '#');
+        return good.then(|| Channel::open(text).named(named(text)));
+    }
+    if let Some(key) = parse_key(text) {
+        return (!name.is_empty()).then(|| Channel::with_long_key(name, &key.0));
+    }
+    let mut twice: Str<64> = text.into();
+    twice.push_str(text);
+    let key = parse_key(&twice).filter(|_| text.len() == 32 && !name.is_empty())?;
+    Some(Channel::new(name, key.0.first_chunk()?))
 }
 
 /// The key in a contact, as 64 hexadecimal digits.

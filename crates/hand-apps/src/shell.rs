@@ -1638,6 +1638,7 @@ fn is_lost(sys: &dyn System, id: Id, arg: u32) -> bool {
         Id::Conversation => sys.chat(arg).is_none(),
         Id::Letter => sys.letter_chat(arg).and_then(|c| sys.chat(c)).is_none(),
         Id::Channel => sys.channel_by_id(arg).is_none(),
+        Id::MeshNode => sys.way(arg).is_none(),
         Id::WakeEdit => (0..).map_while(|i| sys.wake(i)).all(|w| w.id != arg),
         Id::Secret => sys.is_open(Lock::Vault) && sys.secret_by_id(arg).is_none(),
         Id::HostEdit => arg > 0 && sys.host_form(arg as usize - 1).is_none(),

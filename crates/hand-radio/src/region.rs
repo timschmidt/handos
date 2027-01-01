@@ -4,6 +4,10 @@
 //! - US: 47 CFR 15.247 and 15.249, ecfr.gov, text of 2026-12-01.
 //! - EU: ETSI EN 300 220-2 V3.3.1 (2025-03), table 4 (bands K to Q) and clause 4.4.3 (duty cycle over one hour).
 //!   Single countries may differ; ERC Recommendation 70-03 lists where.
+//! - Australia: Radiocommunications (Low Interference Potential Devices) Class Licence 2015, compilation 9 of
+//!   2023-03-02, legislation.gov.au F2015L01438, item 58. Read on 2027-01-01.
+//! - New Zealand: **its table was not read**, the page of the gazette did not open. It is Notice 2022-go3100 (short range
+//!   devices). Until somebody has, the lower Australian limits are kept there too.
 //!
 //! These are the limits a device must keep. They do not replace the equipment authorisation of a product.
 
@@ -19,6 +23,8 @@ pub enum Region {
     Us902,
     /// European Union and countries that follow EN 300 220, 863-870 MHz.
     Eu863,
+    /// Australia and New Zealand, 915-928 MHz.
+    Anz915,
 }
 
 /// The owner says that an antenna is connected, and which. Transmitting without one can destroy the power amplifier.
@@ -54,6 +60,8 @@ pub enum Rule {
     UsLowPower,
     /// A row of EN 300 220-2 table 4, by its place in [`EU_BANDS`].
     Eu(u8),
+    /// Item 58 of the Australian class licence: digital modulation, 1 W radiated, 25 mW in any 3 kHz.
+    AuDigital,
 }
 
 /// Permission for one transmission.
@@ -127,6 +135,19 @@ impl Region {
                 let at = EU_BANDS.iter().position(|b| inside(b.from_hz, b.to_hz)).ok_or(Refusal::OutsideBand)?;
                 // A dipole has 2.15 dB over the isotropic antenna that gains are stated against.
                 (EU_BANDS[at].erp - antenna.gain + 215, Rule::Eu(at as u8))
+            }
+            Self::Anz915 => {
+                if !inside(915_000_000, 928_000_000) {
+                    return Err(Refusal::OutsideBand);
+                }
+                // 25 mW in 3 kHz would allow 27.2 dBm in the narrowest width that there is here, 62.5 kHz, if the
+                // signal were flat. It is not quite: 2 dB are kept for that.
+                let dense = match link.bandwidth {
+                    Bandwidth::Khz62 => 2517,
+                    Bandwidth::Khz125 => 2818,
+                    _ => 3000,
+                };
+                (dense - antenna.gain, Rule::AuDigital)
             }
         };
         let allowed = limit.div_euclid(100).min(CHIP_MAX_DBM as CentiDb);

@@ -10,9 +10,9 @@ use crate::screen::Notice;
 use crate::services::{
     Age, Agenda, AreaPlan, Back, BackupState, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection,
     Console as _, Cycle, Delivery, Drawer, Errand, ExchangeState, FarFiles, FarNews, Field, Finding, Fresh, Health,
-    Incoming, Intake, KeyboardStep, KeyboardTrouble, Lent, Look, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post,
-    Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape,
-    Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
+    Incoming, Intake, KeyboardStep, KeyboardTrouble, Lent, Login, Look, Maps, Modem, Moment, Offer, Outgoing, Pairing,
+    Post, Pref, Quest, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews,
+    System, Tape, Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants, Way,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -51,7 +51,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 295] = [
+pub static SCENES: [(&str, Scene); 303] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -100,6 +100,14 @@ pub static SCENES: [(&str, Scene); 295] = [
         s.home();
         s.open(Id::Settings, 0);
         s.tap(100, 40);
+    }),
+    ("10h-mesh", |s| {
+        s.open(Id::MeshRadio, 0);
+    }),
+    ("10i-mesh-no-region", |s| {
+        crate::services::Settings::set_pref(&mut s.sys, Pref::MeshPreset, 0);
+        s.touch_mode();
+        s.open(Id::MeshRadio, 0);
     }),
     ("10b-bluetooth-off", |s| {
         s.open(Id::Bluetooth, 0);
@@ -451,6 +459,31 @@ pub static SCENES: [(&str, Scene); 295] = [
     ("32b-channels", |s| {
         s.touch_mode();
         s.open(Id::Nodes, 2);
+    }),
+    ("35b-new-channel", |s| {
+        s.open(Id::ChannelAdd, 0);
+        s.type_text("Climbers");
+    }),
+    ("35c-join", |s| {
+        s.open(Id::ChannelAdd, 1);
+        s.type_text("#hikers");
+    }),
+    ("35d-invite", |s| {
+        s.open(Id::MeshLink, 1);
+    }),
+    ("32e-node", |s| {
+        s.sys.comms.way =
+            Way { hops: Some(2), via: "Ridge Repeater, Mill Lane".into(), trace: Quest::Done, ..Way::default() };
+        s.open(Id::MeshNode, 1);
+    }),
+    ("32f-room", |s| {
+        s.sys.comms.way = Way { hops: Some(1), via: "Ridge Repeater".into(), login: Login::NoAnswer, ..Way::default() };
+        s.open(Id::MeshNode, 3);
+    }),
+    ("32g-repeater", |s| {
+        s.sys.comms.way = Way { hops: Some(0), login: Login::Admin, ..Way::default() };
+        s.open(Id::MeshNode, 0);
+        crate::services::MeshNet::ask_status(&mut s.sys, 0);
     }),
     ("32c-stranger", |s| {
         s.sys.comms.stranger = Some(4);

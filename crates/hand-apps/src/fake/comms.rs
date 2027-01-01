@@ -16,7 +16,9 @@ struct Thread {
 
 pub struct Comms {
     threads: [Thread; 7],
-    channels: [Option<Channel>; 3],
+    channels: [Option<Channel>; 4],
+    /// Of every node.
+    pub way: Way,
     pub call: Option<Call>,
     pub modem: Modem,
     pub missed: u32,
@@ -84,6 +86,10 @@ const NODES: [NodeRow; 14] = [
     ("Dipper", NodeKind::Person, 6100, 80, 4400, 1, None),
 ];
 
+const KEY: &str = "9f3a21c4d00102039f3a21c4d00102039f3a21c4d00102039f3a21c4d0010203";
+/// Of a repeater in the sun.
+const STATUS: NodeStatus = NodeStatus { millivolts: 4080, up: 17_300, received: 41_822, sent: 18_907 };
+
 const PAST: [(&str, &str, CallKind, u16, Moment); 4] = [
     ("Priya Devi", "+44 555 0163", CallKind::Out, 6, at(24, 9, 12)),
     ("+44 555 0190", "+44 555 0190", CallKind::Missed, 0, at(23, 16, 30)),
@@ -142,10 +148,12 @@ impl Comms {
             ch(0, "Public", true, 0, at(24, 8, 20), 2, 3),
             ch(1, "Ridge group", false, 4, at(24, 10, 39), 1, 0),
             ch(2, "Harbour watch", false, 11, at(22, 21, 0), 0, 0),
+            None,
         ];
         Self {
             threads,
             channels,
+            way: Way::default(),
             call: None,
             modem: Modem::Ready,
             missed: 0,
@@ -358,6 +366,76 @@ impl Messages for Fake {
 impl MeshNet for Fake {
     fn listening(&self) -> Option<u32> {
         self.mesh.then_some(192)
+    }
+    fn air(&self) -> Option<Air> {
+        let (khz, dbm, share) = match self.pref(Pref::Region) {
+            _ if self.pref(Pref::MeshPreset) == 0 => return None,
+            0 => (869_618, 22, 100),
+            1 => (910_525, -4, 1000),
+            2 => (916_575, 22, 1000),
+            _ => return None,
+        };
+        Some(Air { khz, dbm, share })
+    }
+    fn preset(&self, region: i32, i: usize) -> Option<&'static str> {
+        let all: &[&str] = match region {
+            0 => &["EU, UK", "Netherlands", "Czechia"],
+            1 => &["USA", "Canada"],
+            _ => &["Australia", "New Zealand"],
+        };
+        all.get(i).copied()
+    }
+    fn introduce(&mut self) -> bool {
+        true
+    }
+    fn my_link(&self) -> Str<224> {
+        text!("meshcore://contact/add?name=Heron&public_key={}&type=1", KEY)
+    }
+    fn make_channel(&mut self, name: &str) -> Option<u32> {
+        let i = self.comms.channels.iter().position(Option::is_none)?;
+        let c = Channel { id: i as u32, name: name.trim().into(), key_bits: 128, ..Channel::default() };
+        self.comms.channels[i] = Some(c);
+        Some(c.id)
+    }
+    fn add_by_text(&mut self, text: &str, name: &str) -> Added {
+        if !text.starts_with("meshcore://channel/") {
+            return Added::Bad;
+        }
+        self.make_channel(name).map_or(Added::Full, Added::Channel)
+    }
+    fn invitation(&self, _: u32) -> Str<224> {
+        text!("meshcore://channel/add?name=Ridge%20group&secret={}", &KEY[..32])
+    }
+    fn link_code(&self, link: &str, draw: &mut dyn FnMut(&hand_qr::Code<'_>)) {
+        if let Some(c) = hand_qr::encode(link.as_bytes(), &mut [0; hand_qr::WORK], &mut [0; hand_qr::ROOM]) {
+            draw(&c);
+        }
+    }
+    fn way(&self, id: u32) -> Option<Way> {
+        (id < NODES.len() as u32 && self.comms.gone_node != Some(id)).then_some(self.comms.way)
+    }
+    fn trace_step(&self, _: u32, i: usize) -> Option<(Str<32>, i8)> {
+        if self.comms.way.trace != Quest::Done {
+            return None;
+        }
+        [("Ridge Repeater", 30), ("Pier Room", -14), ("Ridge Repeater", -11), ("", 26)]
+            .get(i)
+            .map(|(name, snr)| ((*name).into(), *snr))
+    }
+    fn log_in(&mut self, _: u32, _: &str) -> bool {
+        self.comms.way.login = Login::Asking;
+        true
+    }
+    fn ask_status(&mut self, _: u32) -> bool {
+        self.comms.way.status = Some(STATUS);
+        true
+    }
+    fn find_way(&mut self, _: u32) -> bool {
+        self.comms.way.search = Quest::Runs;
+        true
+    }
+    fn forget_way(&mut self, _: u32) {
+        (self.comms.way.hops, self.comms.way.via) = (None, Str::new());
     }
     fn nodes(&self) -> usize {
         if self.mesh && !self.comms.nobody { NODES.len() - usize::from(self.comms.gone_node.is_some()) } else { 0 }

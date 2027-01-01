@@ -2,6 +2,7 @@
 
 use super::Id;
 use super::contacts::hops_text;
+use super::mesh_send::can_send;
 use super::parts::{choose, restore_list, save_list};
 use super::phone;
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
@@ -46,7 +47,7 @@ impl Messages {
 /// Where something new can be written: the places in `Strings::nets`, the page for each, and how many there are.
 fn ways(cx: &Cx<'_>) -> ([(usize, Id); 3], usize) {
     let all = [
-        (cx.sys.built(Feature::Pref(Pref::Region)), (0, Id::Nodes)),
+        (can_send(cx), (0, Id::Nodes)),
         (cx.sys.built(Feature::App(Id::Post)), (1, Id::WriteTo)),
         (phone::is_there(cx.sys), (2, Id::Phone)),
     ];
@@ -328,6 +329,12 @@ pub struct Conversation {
 }
 
 impl Conversation {
+    /// The node that this is with, where it has a page.
+    fn node(&self, cx: &Cx<'_>) -> Option<u32> {
+        let all = (0..cx.sys.nodes()).filter(|_| can_send(cx)).filter_map(|i| cx.sys.node(i));
+        all.into_iter().find(|n| n.net == Net::MeshCore && n.chat == Some(self.id)).map(|n| n.id)
+    }
+
     /// `up` for the same message at the bottom when it is drawn otherwise.
     fn moved(&self, cx: &Cx<'_>, old: &Look, new: &Look) -> i32 {
         let (mut was, mut up) = (0, 0);
@@ -520,6 +527,8 @@ impl Screen for Conversation {
         let s = cx.s;
         if cx.sys.chat(self.id).is_some_and(|c| c.channel.is_some()) {
             m.item(s.channel_word, 'D', 0);
+        } else if self.node(cx).is_some() {
+            m.item(s.node_word, 'D', 0);
         }
         m.item(s.mesh_nodes, 'N', 1);
         if phone::is_there(cx.sys) {
@@ -542,6 +551,7 @@ impl Screen for Conversation {
                 if let Some(c) = cx.sys.chat(self.id).and_then(|c| c.channel) {
                     return Nav::Go(Id::Channel, c);
                 }
+                return self.node(cx).map_or(Nav::Stay, |id| Nav::Go(Id::MeshNode, id));
             }
             Message::Command(1) => return Nav::Go(Id::Nodes, 0),
             Message::Command(2) => {

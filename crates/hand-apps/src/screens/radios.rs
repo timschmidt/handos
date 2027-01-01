@@ -1,6 +1,7 @@
 //! `10-radios` and `17-wifi`: every transmitter, and joining a network.
 
 use super::Id;
+use super::mesh_send::can_send;
 use crate::Notice;
 use crate::screen::{Cx, Message, Nav, Question, Screen};
 use crate::services::{Feature, Flag, Network, Pref, Radio, System, VpnWay};
@@ -9,9 +10,6 @@ use hand_ui::{
     Button, CONTENT, Dialog, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_row, icons,
     signal_bars, text,
 };
-
-/// Where the region is chosen: `Strings::pages` has it under the language.
-const REGION_PAGE: u32 = super::settings::LANGUAGE;
 
 /// Of a row, where its switch is.
 const SWITCH_X: i32 = 190;
@@ -45,6 +43,12 @@ pub(super) fn why_off(cx: &Cx<'_>, r: Radio, own: &'static str) -> &'static str 
         d if d == s.off_to_save => s.off_saver_why,
         _ => own,
     }
+}
+
+/// The owner has chosen a region, and with it the first of its networks.
+pub(super) fn set_region(cx: &mut Cx<'_>, region: i32) {
+    cx.sys.set_pref(Pref::Region, region);
+    cx.sys.set_pref(Pref::MeshPreset, 1);
 }
 
 #[derive(Default)]
@@ -108,8 +112,8 @@ impl Screen for Radios {
             nav = Nav::Go(Id::PowerLoads, 0);
         }
         let mut bar = ui.bar();
-        if cx.sys.built(Feature::Pref(Pref::Region)) && bar.left(s.region) {
-            nav = Nav::Go(Id::SettingsPage, REGION_PAGE);
+        if can_send(cx) && bar.left(s.region) {
+            nav = Nav::Go(Id::MeshRadio, 0);
         }
         if cx.sys.built(Feature::App(Id::Post)) && bar.right(s.nets[1]) {
             nav = Nav::Go(Id::Post, 0);

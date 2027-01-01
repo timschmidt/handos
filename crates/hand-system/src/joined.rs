@@ -1075,6 +1075,18 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.setting_changed();
     }
 
+    /// Sets the mesh as the owner has chosen. `on`: its radio is switched on, and sends. Gives how that is to be set;
+    /// `None` if it may not send.
+    #[cfg(feature = "mesh-sends")]
+    pub fn tune_mesh(&mut self, on: bool) -> Option<crate::air::Plan> {
+        let plan = crate::air::Plan::chosen(&self.rest).filter(|p| on && p.air().is_some());
+        if let Some(p) = &plan {
+            self.talk.set_link(p.timing(), p.link.spreading as u8, p.path_hash_size);
+        }
+        self.talk.set_silent(plan.is_none());
+        plan
+    }
+
     pub(crate) fn setting_changed(&mut self) {
         self.kept.settings_since = Some(self.ms);
     }
@@ -1443,6 +1455,68 @@ forward!(talk: MeshNet {
     delete_node(id: u32);
     = fn trace(&mut self, i: usize) -> Traced {
         if self.rest.built(Feature::Pref(Pref::Region)) { self.talk.trace(i) } else { Traced::No }
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn air(&self) -> Option<Air> {
+        crate::air::Plan::chosen(&self.rest)?.air()
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn preset(&self, region: i32, i: usize) -> Option<&'static str> {
+        crate::air::preset(region, i)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn introduce(&mut self) -> bool {
+        MeshNet::introduce(&mut self.talk)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn my_link(&self) -> Str<224> {
+        self.talk.my_link()
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn make_channel(&mut self, name: &str) -> Option<u32> {
+        self.talk.make_channel(name)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn add_by_text(&mut self, text: &str, name: &str) -> Added {
+        self.talk.add_by_text(text, name)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn invitation(&self, channel: u32) -> Str<224> {
+        self.talk.invitation(channel)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn link_code(&self, link: &str, draw: &mut dyn FnMut(&hand_qr::Code<'_>)) {
+        self.mail.with_page(|page| {
+            let (work, out) = page.split_at_mut(hand_qr::WORK);
+            if let Some(code) = hand_qr::encode(link.as_bytes(), work, out) {
+                draw(&code);
+            }
+            page.fill(0);
+        });
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn way(&self, node: u32) -> Option<Way> {
+        self.talk.way(node)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn trace_step(&self, node: u32, i: usize) -> Option<(Str<32>, i8)> {
+        self.talk.trace_step(node, i)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn log_in(&mut self, node: u32, password: &str) -> bool {
+        self.talk.log_in(node, password)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn ask_status(&mut self, node: u32) -> bool {
+        self.talk.ask_status(node)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn find_way(&mut self, node: u32) -> bool {
+        self.talk.find_way(node)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn forget_way(&mut self, node: u32) {
+        self.talk.forget_way(node);
     }
 });
 forward!(talk: Post {

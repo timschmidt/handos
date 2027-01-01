@@ -339,6 +339,16 @@ impl Channel {
         Self { name: Name::new(name), secret: *key, short: false, hash: hash::<1>(&[key])[0] }
     }
 
+    /// The one that is open to all who know its name, which begins with `#`: the name is the key.
+    pub fn open(name: &str) -> Self {
+        Self::new(name, &hash(&[name.as_bytes()]))
+    }
+
+    /// With another name. Only the owner sees it.
+    pub fn named(self, name: &str) -> Self {
+        Self { name: Name::new(name), ..self }
+    }
+
     /// 16 or 32 bytes. Whoever has them can read and write here.
     pub fn key(&self) -> &[u8] {
         if self.short { &self.secret[..16] } else { &self.secret }
@@ -506,6 +516,9 @@ struct Pending {
     /// Time and kind as sent, then the text. Kept for the next tries.
     plain: [u8; 5 + MAX_TEXT],
     len: u8,
+    /// Added to the count of tries: another round of the same message must not look like the first one, or whoever has
+    /// passed that on takes it for a copy.
+    base: u8,
     /// Tries so far.
     tries: u8,
     /// The acknowledgement to each try.
@@ -951,18 +964,49 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
     /// Tries again by itself. Ends with [`Event::Delivered`] or [`Event::Failed`]. Whoever is written to is no
     /// stranger any more, see [`Contact::lasting`], also if this fails.
     pub fn send_text(&mut self, now: Now, to: ContactId, text: &str) -> Result<MessageId, SendError> {
-        self.contact(to).ok_or(SendError::Unknown)?;
+        self.send_text_of(now, to, text, None, false)
+    }
+
+    /// The same for a text that was written at `time`, if that is known, and is perhaps sent `again`: with the same
+    /// time it is the same message for its receiver, who shows it once.
+    ///
+    /// A room takes nothing that is older than the last thing it heard from us, so there the time is always a new one.
+    pub fn send_text_of(
+        &mut self,
+        now: Now,
+        to: ContactId,
+        text: &str,
+        time: Option<u32>,
+        again: bool,
+    ) -> Result<MessageId, SendError> {
+        let kind = self.contact(to).ok_or(SendError::Unknown)?.kind;
         self.befriend(to);
-        let id = self.compose(now, Target::Contact(to), &[text])?;
+        let id = self.compose(now, Target::Contact(to), &[text], time.filter(|_| kind != Kind::Room))?;
+        let [chance] = self.random();
+        if let Some(pending) = self.pending(id).filter(|_| again) {
+            // Never 0, and no round overlaps with another.
+            pending.base = (1 + chance % 60) * TRIES;
+        }
         self.first_try(now, id, None)
     }
 
     /// Write to a channel, up to [`channel_text_limit`](Self::channel_text_limit) bytes. There are no
     /// acknowledgements; the best to hope for is [`Event::Relayed`].
     pub fn send_to_channel(&mut self, now: Now, to: ChannelId, text: &str) -> Result<MessageId, SendError> {
+        self.send_to_channel_of(now, to, text, None)
+    }
+
+    /// The same for a text that was written at `time`, if that is known.
+    pub fn send_to_channel_of(
+        &mut self,
+        now: Now,
+        to: ChannelId,
+        text: &str,
+        time: Option<u32>,
+    ) -> Result<MessageId, SendError> {
         self.channel(to).ok_or(SendError::Unknown)?;
         let name = self.config.name;
-        let id = self.compose(now, Target::Channel, &[name.as_str(), ": ", text])?;
+        let id = self.compose(now, Target::Channel, &[name.as_str(), ": ", text], time)?;
         self.first_try(now, id, Some(to))
     }
 
@@ -977,7 +1021,7 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         result.map(|()| id)
     }
 
-    fn compose(&mut self, now: Now, to: Target, parts: &[&str]) -> Result<MessageId, SendError> {
+    fn compose(&mut self, now: Now, to: Target, parts: &[&str], time: Option<u32>) -> Result<MessageId, SendError> {
         if parts.iter().map(|p| p.len()).sum::<usize>() > MAX_TEXT {
             return Err(SendError::TooLong);
         }
@@ -985,7 +1029,8 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         let id = MessageId(self.next_id);
         self.next_id = self.next_id.wrapping_add(1);
         let mut plain = [0; 5 + MAX_TEXT];
-        plain[..4].copy_from_slice(&self.unique_time(now).to_le_bytes());
+        let time = time.unwrap_or_else(|| self.unique_time(now));
+        plain[..4].copy_from_slice(&time.to_le_bytes());
         let mut len = 5;
         for part in parts {
             plain[len..len + part.len()].copy_from_slice(part.as_bytes());
@@ -996,6 +1041,7 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
             to,
             plain,
             len: len as u8,
+            base: 0,
             tries: 0,
             acks: [None; TRIES as usize],
             packet: [0; 8],
@@ -1028,10 +1074,17 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         let try_number = pending.tries;
         pending.tries += 1;
         pending.deadline = None;
-        pending.plain[4] = text_kind::PLAIN << 2 | try_number & 3;
-        let (plain, len) = (pending.plain, pending.len as usize);
+        let count = pending.base.saturating_add(try_number);
+        pending.plain[4] = text_kind::PLAIN << 2 | count & 3;
+        let (mut len, mut plain) = (pending.len as usize, [0; 5 + MAX_TEXT + 2]);
+        plain[..len].copy_from_slice(&pending.plain[..len]);
         if let Some(ack) = pending.acks.get_mut(try_number as usize) {
             *ack = Some(hash(&[&plain[..len], &me.0]));
+        }
+        if count > 3 {
+            // As the original does: behind the end of the text, where only the packet gets different by it.
+            plain[len + 1] = count;
+            len += 2;
         }
         if try_number + 1 == TRIES {
             self.forget_path(to);
@@ -1229,11 +1282,11 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         self.queue.iter_mut().find(|q| q.as_ref().is_some_and(|q| q.leaving))?.take()
     }
 
-    /// The packet is out. `now` is the time of its end.
-    pub fn sent(&mut self, now: Now, airtime_us: u32) {
+    /// The packet is out. `now` is the time of its end. Gives the message that was in it, if it was one.
+    pub fn sent(&mut self, now: Now, airtime_us: u32) -> Option<MessageId> {
         // As the original does by default, use at most half of the time for sending.
         self.quiet_until = now.ms + airtime_us as u64 / 1000;
-        let Some(sent) = self.take_leaving() else { return };
+        let sent = self.take_leaving()?;
         let path = (!sent.packet.route.is_flood()).then_some(sent.packet.path);
         // Up to a quarter longer by chance. Otherwise two nodes that sent at the same moment once would do so again
         // with every try.
@@ -1249,12 +1302,18 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
         {
             question.deadline = Some(now.ms + question.timeout);
         }
+        sent.message
     }
 
     /// Somebody else is sending. The packet stays and is given out again after a random time.
     pub fn channel_busy(&mut self, now: Now) {
         let [r] = self.random::<1>();
-        self.quiet_until = now.ms + 120 * (1 + r as u64 % 3);
+        self.hold(now, 120 * (1 + r as u64 % 3));
+    }
+
+    /// Nothing may be sent for so many milliseconds, as where the law limits the time. The packet stays.
+    pub fn hold(&mut self, now: Now, ms: u64) {
+        self.quiet_until = now.ms.saturating_add(ms);
         for queued in self.queue.iter_mut().flatten() {
             queued.leaving = false;
         }
@@ -1761,4 +1820,4 @@ impl<R: Random, const CONTACTS: usize, const CHANNELS: usize, const QUEUE: usize
 
 // The longest trace must fit into a packet, and the longest message, encrypted.
 const _: () = assert!(9 + MAX_WAY <= MAX_PAYLOAD);
-const _: () = assert!(2 + sealed_len(5 + MAX_TEXT) <= MAX_PAYLOAD && sealed_len(3 + 165) < MAX_PAYLOAD);
+const _: () = assert!(2 + sealed_len(5 + MAX_TEXT + 2) <= MAX_PAYLOAD && sealed_len(3 + 165) < MAX_PAYLOAD);

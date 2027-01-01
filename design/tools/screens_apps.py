@@ -1379,10 +1379,10 @@ def channel(c):
     c.text(8, 80, "Who can read this", "smallb")
     c.para(8, 95, "Anyone who has the channel key: 4 people you added. Repeaters pass it on but cannot read it.", 224, lead=15)
     y = 146
-    for a, v in (("Key", "128-bit, made here"), ("Heard", "Today, 10:39"), ("Notify", "Vibrate"), ("Position", "Not shared")):
+    for a, v in (("Key", "128-bit, made here"), ("Heard", "Today, 10:39"), ("Notify", "Vibrate")):
         c.dots(8, y, 224)
         c.text(8, y + 11, a, "smallb")
-        ui.popup(c, 74, y + 11, v) if a in ("Notify", "Position") else c.text(74, y + 11, v)
+        ui.popup(c, 74, y + 11, v) if a == "Notify" else c.text(74, y + 11, v)
         y += 28
     c.dots(8, y, 224)
     ui.bar(c, "Invite", "New key…", right=("Leave",))

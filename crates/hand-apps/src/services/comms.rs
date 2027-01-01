@@ -233,7 +233,132 @@ pub enum Traced {
     No,
 }
 
+/// This build has the pages for a LoRa radio that sends. Whether there is one, `Feature::Pref(Pref::Region)` tells.
+pub const MESH_SENDS: bool = cfg!(feature = "mesh-sends");
+
+/// How the radio of the mesh is set, and what the law leaves it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Air {
+    pub khz: u32,
+    /// The most that may leave this device, in dBm.
+    pub dbm: i8,
+    /// Thousandths of each hour that may be used for sending. 1000 is no limit.
+    pub share: u16,
+}
+
+/// Whether a room or repeater knows us.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Login {
+    #[default]
+    No,
+    /// It is being asked.
+    Asking,
+    /// Wrong passwords are never answered, so nobody can say why.
+    NoAnswer,
+    In,
+    /// As somebody who may change it.
+    Admin,
+}
+
+/// What a repeater says of itself.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NodeStatus {
+    pub millivolts: u16,
+    /// Minutes since it was started.
+    pub up: u32,
+    pub received: u32,
+    pub sent: u32,
+}
+
+/// What a question about the way has come to.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Quest {
+    #[default]
+    None,
+    Runs,
+    NoAnswer,
+    Done,
+}
+
+/// The way to a node of the mesh.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Way {
+    /// So many pass on what goes there; `None` if no way is known, and everybody passes it on.
+    pub hops: Option<u8>,
+    /// Their names, or the beginnings of their keys.
+    pub via: Str<96>,
+    pub login: Login,
+    pub search: Quest,
+    pub trace: Quest,
+    pub status: Option<NodeStatus>,
+}
+
+/// What came of a link or a key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Added {
+    /// A channel, by its [`Channel::id`].
+    Channel(u32),
+    /// Somebody, by their [`Node::id`].
+    Node(u32),
+    /// It is none.
+    Bad,
+    /// There is no room for more.
+    Full,
+}
+
 pub trait MeshNet {
+    /// How the radio is set. `None` if it must not send: no region is chosen, or only to receive.
+    fn air(&self) -> Option<Air> {
+        None
+    }
+    /// The networks of a region, by their names.
+    fn preset(&self, _region: i32, _i: usize) -> Option<&'static str> {
+        None
+    }
+    /// Tells everybody that we are here. False if that cannot be sent now.
+    fn introduce(&mut self) -> bool {
+        false
+    }
+    /// A link by which others add us. Empty if nobody is there yet.
+    fn my_link(&self) -> Str<224> {
+        Str::new()
+    }
+    /// A new channel with a key that nobody has. `None` if there is no room for one more.
+    fn make_channel(&mut self, _name: &str) -> Option<u32> {
+        None
+    }
+    /// Takes a link, the digits of a key, or "#name", whose key is made of the name.
+    fn add_by_text(&mut self, _text: &str, _name: &str) -> Added {
+        Added::Bad
+    }
+    /// A link by which others join.
+    fn invitation(&self, _channel: u32) -> Str<224> {
+        Str::new()
+    }
+    /// Draws a link as a code to scan.
+    fn link_code(&self, _link: &str, _draw: &mut dyn FnMut(&hand_qr::Code<'_>)) {}
+    /// What is known of the way to this node.
+    fn way(&self, _node: u32) -> Option<Way> {
+        None
+    }
+    /// Who passed on the last trace to this node and back, and how well each heard the one before, in quarters of a
+    /// decibel.
+    fn trace_step(&self, _node: u32, _i: usize) -> Option<(Str<32>, i8)> {
+        None
+    }
+    /// Asks a room or a repeater to let us in. False if it cannot be sent now.
+    fn log_in(&mut self, _node: u32, _password: &str) -> bool {
+        false
+    }
+    /// Asks a repeater how it is, or for the best way to somebody.
+    fn ask_status(&mut self, _node: u32) -> bool {
+        false
+    }
+    fn find_way(&mut self, _node: u32) -> bool {
+        false
+    }
+    /// The next message goes to everybody, and finds a new way.
+    fn forget_way(&mut self, _node: u32) {}
     fn nodes(&self) -> usize;
     /// Minutes that the radio has listened without a break, if it does.
     fn listening(&self) -> Option<u32>;

@@ -539,7 +539,10 @@ impl Talk<'_> {
         let last = (1..=super::LINES).map(|i| (self.next + super::LINES - i) % super::LINES).find(|i| {
             self.kept.lines[*i].as_ref().is_some_and(|k| usize::from(k.chat) == chat && k.delivery.is_some())
         })?;
-        let failed = |k: &Kept| is_friend(k.chat) && k.stored != 0 && k.delivery.is_some_and(Delivery::has_failed);
+        let failed = |k: &Kept| {
+            (is_friend(k.chat) && k.stored != 0 || usize::from(k.chat) < super::POST)
+                && k.delivery.is_some_and(Delivery::has_failed)
+        };
         self.kept.lines[last].as_ref().is_some_and(failed).then_some(last).filter(|_| !self.is_hidden(chat))
     }
 

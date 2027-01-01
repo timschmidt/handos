@@ -339,6 +339,12 @@ impl<'m, F: NorFlash> Mail<'m, F> {
         Some(&mut *s.letter)
     }
 
+    /// Lends the memory for a record. What was there is gone.
+    #[cfg(feature = "mesh-sends")]
+    pub(crate) fn with_page(&self, f: impl FnOnce(&mut [u8])) {
+        f(&mut self.inner.borrow_mut().page[..]);
+    }
+
     /// The store's number for the conversation of a message.
     pub(crate) fn chat_of(&self, number: u32) -> Option<u32> {
         self.inner.borrow().all.chat_of(number)

@@ -833,16 +833,139 @@ def agenda(c):
 
 
 # -- Communication -------------------------------------------------------------
-@screen("32b-channels", "Channels. The lock says that a key protects it; everyone can read the others.", COM)
+@screen("32b-channels", "Channels. The lock says that a key protects it; everyone can read the others. New and Join are there only with a radio that sends.", COM)
 def channels(c):
     ui.title(c, "Mesh nodes", back=True)
     ui.tabs(c, TOP, ("Heard", "Map", "Channels"), 2)
-    for i, (a, b, t, lock) in enumerate((("Public", "Everyone can read this", "08:20", 0), ("Ridge group", "Private · 4 people", "10:39", 1), ("Harbour watch", "Private · 11 people", "Tue", 1))):
+    for i, (a, b, t, lock) in enumerate((("Public", "Everyone can read this · quiet", "08:20", 0), ("Ridge group", "Private · 4 people", "10:39", 1), ("Harbour watch", "Private · 11 people", "Tue", 1))):
         y = TOP + 26 + i * 34
         ui.row(c, y, a, b, h=34, corner=t)
         if lock:
             c.icon(I.status("lock"), 220, y + 17)
     ui.bar(c, "New", "Join…", right=("pop:MeshCore",))
+
+
+def mesh_radio(c, *values):
+    ui.title(c, "LoRa mesh", back=True)
+    for y, name, value in zip((42, 74, 106), ("Region", "Network", "Name"), values):
+        c.text(8, y, name, "smallb")
+        if name == "Name":
+            ui.field(c, 74, 97, 158, value, h=26)
+        elif value == "None":
+            c.text(74, y, value)
+        else:
+            ui.popup(c, 74, y, value)
+    c.rect(0, 136, W, 1)
+
+
+@screen("10h-mesh", "The mesh radio, where it can send. The region sets where it sends, how loud and for how long; the networks are those that people use there.")
+def mesh(c):
+    mesh_radio(c, "Europe 868", "EU, UK", "Heron")
+    c.text(8, 150, "869.618 MHz, up to 22 dBm")
+    c.text(8, 168, "Sends at most 6 min in an hour")
+    c.para(8, 190, "All radios of a network need the same one. Announce tells the others your name.", 224, "small", 13)
+    ui.bar(c, "Announce", right=("My code",))
+
+
+@screen("10i-mesh-no-region", "Before a region is chosen. It listens, and nothing is sent.")
+def mesh_no_region(c):
+    mesh_radio(c, "Not set", "None", "Heron")
+    c.para(8, 148, "Nothing is sent before you choose a region.", 224)
+    ui.bar(c, ("Announce", {"disabled": True}), right=("My code",))
+
+
+@screen("35b-new-channel", "A new channel. Its key is made here, by chance.", COM)
+def new_channel(c):
+    ui.title(c, "New channel", back=True)
+    c.text(8, 32, "Name", "smallb")
+    ui.field(c, 8, 46, 224, "Climbers", True, 26)
+    c.para(8, 82, "It gets a key of its own. Only who has the key can read it: invite them from its page.", 224, "small", 13)
+    ui.bar(c, ("Make", {"default": True}))
+
+
+@screen("35c-join", "Joining a channel by what somebody has sent or read out: a link, a key, or a name with a # that everybody may use. A link may also be that of a person.", COM)
+def join(c):
+    ui.title(c, "Join a channel", back=True)
+    c.text(8, 32, "Link or key", "smallb")
+    ui.field(c, 8, 46, 224, "#hikers", True, 26)
+    c.text(8, 82, "Name", "smallb")
+    ui.field(c, 8, 96, 224, "", h=26, ph="a link has one")
+    c.para(8, 132, "A link from a code, or a key of 32 digits. A name like #hikers is open to all who know it.", 224, "small", 13)
+    ui.bar(c, ("Join", {"default": True}))
+
+
+# The link of the channel, as crates/hand-qr makes it: one number for each row.
+RIDGE_GROUP = """
+    1fcdd2fc7f 104ef09e41 1755f0e35d 17532c5e5d 175672a15d 1050251241 1fd555557f 001331e100 17cb4d787c 0313f2258a
+    1c780cc617 080d94d723 14e74c7e77 059443a108 18e6e58367 1008a7e2a3 03d6fd2bdf 04bbe2fc28 14f034c7af 080ee5f093
+    1dc8b80a5e 171757f12c 1ccdfc125b 069d7586c2 0a52ec087d 1d3fb37d80 13d208dfa3 110091d6b3 177a98dff5 001c53e31a
+    1fc6759157 105d54c110 17558f4bff 1750a2b5f3 175ebd122b 104886b579 1fd7285e37
+""".split()
+
+
+@screen("35d-invite", "The key of a channel as a QR code. MeshCore's app for telephones reads it, too.", COM)
+def invite(c):
+    ui.title(c, "Invite", back=True)
+    side = len(RIDGE_GROUP)
+    dot = 212 // (side + 6)
+    x0, y0 = (W - dot * side) // 2, 24 + 3 * dot
+    for y, row in enumerate(RIDGE_GROUP):
+        for x in range(side):
+            if int(row, 16) >> (side - 1 - x) & 1:
+                c.rect(x0 + x * dot, y0 + y * dot, dot, dot)
+    y = y0 + dot * (side + 3)
+    c.text(120, y, "Ridge group", "uib", align="c")
+    c.para(8, y + 16, "Whoever scans it can read and write here.", 224, "small", 13)
+    ui.bar(c, "Done", right=("Copy link",))
+
+
+def node(c, name, line):
+    ui.title(c, name, back=True)
+    c.text(8, 30, line, "small")
+    c.rect(0, 46, W, 1)
+
+
+def way(c, y, line):
+    c.text(8, y, "Way", "smallb")
+    return c.para(74, y, line, 158, lead=14) + 4
+
+
+@screen("32e-node", "The way to somebody, and how well each step of it was heard, there and back.", COM)
+def node_way(c):
+    node(c, "Sam Bright", "Companion · 2 min ago")
+    y = way(c, 56, "2 hops: Ridge Repeater, Mill Lane")
+    c.dots(8, y, 224)
+    y += 10
+    c.text(8, y, "Trace", "smallb")
+    c.text(74, y, "There and back:", "small")
+    for i, (a, v) in enumerate((("Ridge Repeater", "7.50 dB"), ("Pier Room", "−3.50 dB"), ("Ridge Repeater", "−2.75 dB"), ("Back here", "6.50 dB"))):
+        c.text(74, y + 14 + i * 13, a, "small")
+        c.text(232, y + 14 + i * 13, v, "small", align="r")
+    ui.bar(c, "Message", right=("Trace",))
+
+
+@screen("32f-room", "A room, which keeps what people write and hands it to whoever comes later. It lets in who knows the word, and says nothing to a wrong one.", COM)
+def room(c):
+    node(c, "Pier Room", "Room server · 14 min ago")
+    c.text(8, 56, "Login", "smallb")
+    c.text(74, 56, "No answer. Password?")
+    ui.field(c, 8, 72, 156, "", True, 26, ph="Password")
+    ui.button(c, 172, 72, 60, "Log in")
+    c.dots(8, 112, 224)
+    way(c, 122, "1 hop: Ridge Repeater")
+    ui.bar(c, right=("Trace",))
+
+
+@screen("32g-repeater", "A repeater that one may ask how it is.", COM)
+def repeater(c):
+    node(c, "Ridge Repeater", "Repeater · 1 min ago")
+    c.text(8, 56, "Login", "smallb")
+    c.text(74, 56, "Logged in as admin")
+    c.text(74, 74, "4.08 V · on for 12 days", "small")
+    c.text(74, 87, "heard 41822 · sent 18907", "small")
+    c.dots(8, 104, 224)
+    way(c, 114, "direct")
+    ui.bar(c, "Status", right=("Trace",))
 
 
 @screen("33b-recent", "Recent calls (4G model). Missed ones are bold and say so.", COM)

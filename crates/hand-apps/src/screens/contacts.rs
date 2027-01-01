@@ -409,19 +409,7 @@ impl Screen for ContactShare {
         let mut y = 40;
         let mut words = s.share_too_long;
         if let Some(c) = cx.sys.contact_code(self.id) {
-            // As large as it goes, with the white margin that readers want.
-            let side = c.code.side() as i32;
-            let dot = (212 / (side + 6)).max(2);
-            let left = (240 - dot * side) / 2;
-            y = 24 + 3 * dot;
-            for j in 0..side {
-                for i in 0..side {
-                    if c.code.is_black(i as usize, j as usize) {
-                        ui.c.fill(Rect::new(left + i * dot, y + j * dot, dot, dot), Ink::Black);
-                    }
-                }
-            }
-            y += dot * (side + 3);
+            y = draw_code(ui, &c.code);
             words = if c.with_note == Some(false) { s.share_no_note } else { s.share_how };
         }
         if UI_BOLD.width(&name) > 224 {
@@ -449,6 +437,21 @@ impl Screen for ContactShare {
         }
         Nav::Stay
     }
+}
+
+/// As large as it goes, with the white margin that readers want. Gives the height below it.
+pub(super) fn draw_code(ui: &mut Ui<'_>, code: &hand_qr::Code<'_>) -> i32 {
+    let side = code.side() as i32;
+    let dot = (212 / (side + 6)).max(2);
+    let (left, top) = ((240 - dot * side) / 2, 24 + 3 * dot);
+    for j in 0..side {
+        for i in 0..side {
+            if code.is_black(i as usize, j as usize) {
+                ui.c.fill(Rect::new(left + i * dot, top + j * dot, dot, dot), Ink::Black);
+            }
+        }
+    }
+    top + dot * (side + 3)
 }
 
 pub(super) fn hops_text(s: &crate::strings::Strings, hops: u8) -> Str<16> {
