@@ -128,17 +128,19 @@ impl Txt {
             return;
         }
         self.after_cr = c == '\r';
-        if c == '\n' || c == '\r' || c == '\u{2029}' {
+        if c == '\n' || c == '\r' {
             self.newline(ev);
+            return;
+        }
+        if matches!(c, '\u{0C}' | '\u{2029}') {
+            // A form feed (a page break in old texts, most often at the start
+            // of a line), or Unicode's end of a paragraph.
+            self.end_para(ev);
+            (self.line_len, self.indent) = (0, 0);
             return;
         }
         if self.line_len == 0 && c.is_whitespace() {
             self.indent = self.indent.saturating_add(if c == '\t' { 4 } else { 1 });
-            return;
-        }
-        if c == '\u{0C}' {
-            // A form feed: a page break in old texts.
-            self.end_para(ev);
             return;
         }
         if self.line_len == 0 {

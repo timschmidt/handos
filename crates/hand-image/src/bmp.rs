@@ -6,8 +6,8 @@
 //! Arena: `3 × width` bytes (one RGB row) + 768 bytes of palette.
 
 use crate::{
-    Arena, ByteSource, Error, Flow, Format, Frame, Info, Options, Orient, Rgb, RowSink, Step, Unsupported, View, blend,
-    check_dims, peek, tryp,
+    Arena, ByteSource, Error, Flow, Format, Frame, Info, MAX_PIXELS, Options, Orient, Rgb, RowSink, Step, Unsupported,
+    View, blend, check_dims, peek, tryp,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +74,8 @@ pub struct Bmp<'a> {
     y: u32,
     /// RLE: remaining rows are blank (end of bitmap seen).
     rle_end: bool,
+    /// RLE: rows left of a move, and the column it ends at.
+    down: Option<(u32, u32)>,
 }
 
 const ROWS_PER_STEP: u32 = 8;
@@ -104,6 +106,7 @@ impl<'a> Bmp<'a> {
             xb: 0,
             y: 0,
             rle_end: false,
+            down: None,
         }
     }
 
@@ -144,7 +147,7 @@ impl<'a> Bmp<'a> {
         };
         let bottom_up = h > 0;
         let (w, h) = (w.unsigned_abs(), h.unsigned_abs());
-        check_dims(w, h)?;
+        check_dims(w, h, MAX_PIXELS)?;
         let comp = match (compression, bpp) {
             (0, 1 | 2 | 4 | 8 | 16 | 24 | 32) => Comp::Raw,
             (3 | 6, 16 | 32) => Comp::Raw,
@@ -155,7 +158,7 @@ impl<'a> Bmp<'a> {
         };
         // At most 2^30: `check_dims` has seen both.
         if comp != Comp::Raw && w * h > RLE_PIXELS {
-            return Err(Error::Unsupported(Unsupported::Dimensions));
+            return Err(Error::Unsupported(Unsupported::Pixels));
         }
         // Colour masks.
         let mut masks = match bpp {
@@ -325,6 +328,20 @@ impl<'a> Bmp<'a> {
         let rle4 = self.comp == Comp::Rle4;
         let mut result = Ok(Step::Progress);
         while self.y < h && rows < ROWS_PER_STEP {
+            if let Some((left, x)) = self.down {
+                // Inside a move down: a row at a time, up to 255 of them.
+                if left == 0 {
+                    self.x = x;
+                    self.down = None;
+                } else {
+                    self.down = Some((left - 1, x));
+                    rows += 1;
+                    if self.emit(sink) {
+                        self.y = h;
+                    }
+                }
+                continue;
+            }
             if self.rle_end {
                 rows += 1;
                 if self.emit(sink) {
@@ -372,15 +389,7 @@ impl<'a> Bmp<'a> {
                     }
                     let (dx, dy) = (u32::from(v.byte(pos + 2)), u32::from(v.byte(pos + 3)));
                     pos += 4;
-                    let x = self.x + dx;
-                    for _ in 0..dy {
-                        rows += 1;
-                        if self.emit(sink) || self.y >= h {
-                            self.y = h;
-                            break;
-                        }
-                    }
-                    self.x = x.min(w);
+                    self.down = Some((dy, (self.x + dx).min(w)));
                 }
                 k => {
                     let k = u32::from(k);

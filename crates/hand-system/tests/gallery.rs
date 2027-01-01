@@ -34,25 +34,33 @@ impl Cards for Leaves<'_, '_> {
     }
 }
 
-#[test]
-fn a_picture_that_is_given_up_can_be_made_again() {
-    let mut cache = vec![CacheSlot::EMPTY; 16];
-    let mut card =
-        block_on(Volume::mount(blank(FsKind::ExFat, 8, 64 << 11), &mut cache, MountOptions::default())).unwrap();
+fn card_with_picture(cache: &mut [CacheSlot]) -> Volume<'_, SparseDisk> {
+    let mut card = block_on(Volume::mount(blank(FsKind::ExFat, 8, 64 << 11), cache, MountOptions::default())).unwrap();
     block_on(card.create_dir("/Pictures")).unwrap();
     let mut f = block_on(card.open("/Pictures/a.bmp", OpenMode::CreateNew)).unwrap();
     block_on(card.write(&mut f, &bmp(240, 120))).unwrap();
     block_on(card.close(f)).unwrap();
+    card
+}
 
-    let mut roll = Box::new(Roll::new());
-    let mut g = Gallery::new(&mut roll);
+/// The card comes in, and somebody opens the pictures.
+fn list(g: &mut Gallery<'_>, card: &mut Volume<'_, SparseDisk>) {
     g.set_card(true);
     g.look_for_pictures();
     let (mut slots, mut next) = (vec![Slot::NEW; SLOTS], NextList::new());
     next.set_slots(&mut slots);
     for _ in 0..200 {
-        block_on(g.step(&mut card, &mut next));
+        block_on(g.step(card, &mut next));
     }
+}
+
+#[test]
+fn a_picture_that_is_given_up_can_be_made_again() {
+    let mut cache = vec![CacheSlot::EMPTY; 16];
+    let mut card = card_with_picture(&mut cache);
+    let mut roll = Box::new(Roll::new());
+    let mut g = Gallery::new(&mut roll);
+    list(&mut g, &mut card);
     assert_eq!((g.pictures(), g.picture_shown(0)), (1, None));
     let job = g.want().unwrap();
 
@@ -63,22 +71,22 @@ fn a_picture_that_is_given_up_can_be_made_again() {
         pauses.set(pauses.get() + 1);
         false
     };
-    assert!(block_on(room.develop(&mut Held(&mut card), &job, never)));
+    assert_eq!(block_on(room.develop(&mut Held(&mut card), &job, never)), Some(true));
     let all = pauses.get();
     assert!(all > 10, "{all} pauses are too few for a code that waits");
     for most in [1, all / 2, all - 1] {
         let n = Cell::new(0);
         let dropped = async || n.replace(n.get() + 1) == most;
-        assert!(!block_on(room.develop(&mut Held(&mut card), &job, dropped)));
+        assert_eq!(block_on(room.develop(&mut Held(&mut card), &job, dropped)), None);
         // It is over at once.
         assert_eq!(n.get(), most + 1);
     }
     for steps in 0..3 {
-        assert!(!block_on(room.develop(&mut Leaves(Held(&mut card), steps), &job, never)));
+        assert_eq!(block_on(room.develop(&mut Leaves(Held(&mut card), steps), &job, never)), None);
     }
     // Nothing of that is seen, and it is still wanted.
     assert_eq!(g.want(), Some(job));
-    assert!(block_on(room.develop(&mut Held(&mut card), &job, never)));
+    assert_eq!(block_on(room.develop(&mut Held(&mut card), &job, never)), Some(true));
     g.done(&job, Some(&room));
     assert_eq!((g.picture_shown(0), g.want()), (Some(true), None));
     let black = |y| (g.picture_row(0, y)[3], g.picture_row(0, y)[4]);
@@ -87,4 +95,59 @@ fn a_picture_that_is_given_up_can_be_made_again() {
     // One that cannot be shown leaves nothing of the last one.
     g.done(&job, None);
     assert_eq!(g.picture_shown(0), Some(false));
+}
+
+/// Regression: one failed read of the card marked a picture as one that cannot
+/// be shown, for as long as it was in memory. Now it is made again. If the card
+/// never gives it, that is said, and the next look at the pictures tries anew.
+#[test]
+fn regress_a_failed_read_made_a_picture_a_bad_one() {
+    let mut cache = vec![CacheSlot::EMPTY; 16];
+    let mut card = card_with_picture(&mut cache);
+    let mut roll = Box::new(Roll::new());
+    let mut g = Gallery::new(&mut roll);
+    list(&mut g, &mut card);
+    let mut room = Box::new(Darkroom::new());
+    // What the device does, until nothing is wanted. Returns how often that was.
+    let mut make = |g: &mut Gallery<'_>, card: &mut Volume<'_, SparseDisk>, mut fails: u32| {
+        for n in 0.. {
+            let Some(job) = g.want() else { return n };
+            let steps = if fails > 0 { 0 } else { u32::MAX };
+            fails = fails.saturating_sub(1);
+            match block_on(room.develop(&mut Leaves(Held(card), steps), &job, async || false)) {
+                Some(ok) => g.done(&job, ok.then_some(&*room)),
+                None => g.missed(&job),
+            }
+            assert!(n < 10, "without end");
+        }
+        0
+    };
+    // Where the picture is white.
+    let crossed = |g: &Gallery<'_>| g.thumb_row(0, 50)[1] & 1 << 13 != 0;
+    for fails in [1, 2] {
+        g.look_again();
+        list(&mut g, &mut card);
+        assert_eq!(g.picture_shown(0), None);
+        assert_eq!(make(&mut g, &mut card, fails), fails + 1);
+        assert_eq!(g.picture_shown(0), Some(true));
+        g.set_card(true);
+        list(&mut g, &mut card);
+        _ = g.thumb_row(0, 30);
+        assert_eq!(make(&mut g, &mut card, fails), fails + 1);
+        assert!(!crossed(&g));
+        g.set_card(true);
+        list(&mut g, &mut card);
+    }
+    // For good: both the large one and the small one.
+    assert_eq!(g.picture_shown(0), None);
+    _ = g.thumb_row(0, 30);
+    assert_eq!(make(&mut g, &mut card, u32::MAX), 6);
+    assert!(g.picture_shown(0) == Some(false) && crossed(&g));
+    assert_eq!(g.want(), None);
+    // The card is well again, and somebody opens the pictures.
+    g.look_for_pictures();
+    assert_eq!(g.picture_shown(0), None);
+    _ = g.thumb_row(0, 30);
+    assert_eq!(make(&mut g, &mut card, 0), 2);
+    assert!(g.picture_shown(0) == Some(true) && !crossed(&g));
 }

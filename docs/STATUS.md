@@ -12,6 +12,15 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **Books, pictures and speech have the later fixes from Orpheus,** adapted by hand. [VENDORED](VENDORED.md) names them. Only tested on the PC, with cards that fail on purpose; not tried on a unit.
+  - A read of the card that failed once ended a book there, and the short text was kept as the whole one. Now later steps ask again, three times more. If the card never gives it, what there is can be read, and the book is not called whole. The same for the contents, the pages, the search for books and the small things an EPUB is made of.
+  - A file with the place and the bookmarks that could not be read counted as none, and the next page wrote over it. Now the book does not open, and its place stays.
+  - Each book is made ready once more when it is next opened, as those of before may be short. Place and bookmarks stay. If another book has taken the file's name, they go to the same share of it.
+  - Markdown that begins with a line `---`, an EPUB or FB2 that names the wrong encoding, paragraphs that end with a form feed, and an EPUB whose package breaks off are read right, or say that something is missing.
+  - A picture can no longer claim a size and keep the decoder busy with it: a file of 4 KB claimed 783 megapixels. More than 268 megapixels in a JPEG and 100 in others are refused. Nobody has tried a real photograph near those limits.
+  - A picture that the card did not give has no cross any more after the first time. It is made again twice, and anew when Pictures is opened.
+  - "CHAPTER I." is read as chapter one.
+  - Measured on the built firmware: 14 KB more flash, 0.2 KB of PSRAM, no internal memory; the stack of `main` is as large as before. Not built with `bluetooth` or `cellular`.
 - **How fast apps open on the unit,** one tap on each of 14 apps, from the finger to the start of the refresh; the first dots have changed 25 ms after that.
   - The pressed icon after 41 or 42 ms, the app itself after 62 to 65 ms, the calculator after 94 ms. Notes came without a picture in between, after 49 ms. Drawing takes 15 to 23 ms of it.
   - So from rest the first dots change about 67 ms after the tap, where the plan asks for 50. The panel's supply is off at rest and is switched on at once with the finger; the picture is ready long before. While the supply is on, a key was answered after 13 ms at best.

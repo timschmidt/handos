@@ -33,16 +33,14 @@ impl Encoding {
         Encoding::ALL.get(usize::from(v)).copied().unwrap_or_default()
     }
 
-    /// A name as in an XML declaration (case-insensitive ASCII).
+    /// A name as in an XML declaration or a `<meta>` (case-insensitive ASCII).
+    /// UTF-16 is none: what can be read as ASCII is in a file that is not
+    /// UTF-16, whatever it says. [`detect`] finds the real ones.
     #[must_use]
     pub fn from_label(label: &[u8]) -> Option<Encoding> {
         let eq = |s: &str| label.eq_ignore_ascii_case(s.as_bytes());
         Some(if eq("utf-8") || eq("utf8") {
             Encoding::Utf8
-        } else if eq("utf-16le") {
-            Encoding::Utf16Le
-        } else if eq("utf-16be") || eq("utf-16") {
-            Encoding::Utf16Be
         } else if eq("windows-1251") || eq("cp1251") || eq("win-1251") {
             Encoding::Cp1251
         } else if eq("koi8-r") || eq("koi8r") || eq("koi8-u") {

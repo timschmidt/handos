@@ -16,7 +16,7 @@ use hand_apps::services::{DateTime, Listing, PICTURE, Picture, Pictures, THUMB};
 use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, Locator, OpenMode, Volume};
 use hand_image::dither::{self, diffuse};
 use hand_image::thumb::{CacheFile, CacheKind, ThumbKey, ThumbMeta, crc32};
-use hand_image::{ByteSource, Decoder, Fit, Options, Placement, Scaler, Step, Target};
+use hand_image::{ByteSource, Decoder, Fit, Info, Options, Placement, Scaler, Step, Target};
 use hand_stream::StreamRing;
 use hand_ui::Str;
 
@@ -28,6 +28,8 @@ const FOLDERS: usize = 32;
 const DEPTH: usize = 5;
 /// Where they are looked for.
 const ROOTS: [&str; 2] = ["/Pictures", "/DCIM"];
+/// How often in a row a picture is made that the card does not give.
+const TRIES: u8 = 3;
 /// Entries that one step reads.
 const AT_ONCE: usize = 24;
 /// Small pictures in memory: the page that is shown, and one more.
@@ -70,6 +72,8 @@ struct Places {
 
 struct Small {
     of: Shot,
+    /// The card did not give it. What is shown is no judgement on the file.
+    missed: bool,
     bits: SmallBits,
 }
 
@@ -88,7 +92,7 @@ impl Roll {
         Self {
             rows: [Row { shown: Picture::default(), shot: NONE, folder: 0 }; ROWS],
             places: [const { Places { all: [Path::new(); FOLDERS], len: 0 } }; 2],
-            small: [const { Small { of: NONE, bits: [[0; 3]; SIDE] } }; SMALL],
+            small: [const { Small { of: NONE, missed: false, bits: [[0; 3]; SIDE] } }; SMALL],
             large: [[0; W.div_ceil(32)]; H],
         }
     }
@@ -128,6 +132,8 @@ pub struct Gallery<'m> {
     entry: DirEntry,
     /// What the large picture is of, and whether it could be read.
     large: (Shot, bool),
+    /// What the card did not give the last time, and how often.
+    missed: Option<(Job, u8)>,
     want_small: Cell<Option<usize>>,
     want_large: Cell<Option<usize>>,
 }
@@ -148,6 +154,7 @@ impl<'m> Gallery<'m> {
             asked: None,
             entry: DirEntry::new(),
             large: (NONE, false),
+            missed: None,
             want_small: Cell::new(None),
             want_large: Cell::new(None),
         }
@@ -163,6 +170,17 @@ impl<'m> Gallery<'m> {
         }
     }
 
+    /// Somebody comes to look: what the card did not give is tried again.
+    fn forget_missed(&mut self) {
+        self.missed = None;
+        if !self.large.1 {
+            self.large.0 = NONE;
+        }
+        for s in self.roll.small.iter_mut().filter(|s| s.missed) {
+            (s.of, s.missed) = (NONE, false);
+        }
+    }
+
     /// Files have changed. If pictures were listed before, they are looked
     /// for again.
     pub fn look_again(&mut self) {
@@ -173,6 +191,7 @@ impl<'m> Gallery<'m> {
 
     /// Lists only this folder, and finds the file with this index in it.
     pub fn show_folder(&mut self, path: &str, index: u32) {
+        self.forget_missed();
         self.asked = Some(index);
         let path: Path = path.into();
         if self.only != Some(path) || !self.listed {
@@ -271,6 +290,22 @@ impl<'m> Gallery<'m> {
 
     /// Takes over what the darkroom made; `None` if it cannot be shown.
     pub fn done(&mut self, job: &Job, made: Option<&Darkroom>) {
+        self.missed = None;
+        self.keep(job, made, false);
+    }
+
+    /// The darkroom has not got the whole file. It is wanted again, but not
+    /// without end: then it counts as one that cannot be shown, until somebody
+    /// opens the pictures again.
+    pub fn missed(&mut self, job: &Job) {
+        let n = self.missed.filter(|m| m.0 == *job).map_or(1, |m| m.1 + 1);
+        self.missed = (n < TRIES).then_some((*job, n));
+        if n >= TRIES {
+            self.keep(job, None, true);
+        }
+    }
+
+    fn keep(&mut self, job: &Job, made: Option<&Darkroom>, missed: bool) {
         let ok = made.is_some();
         if job.large {
             self.large = (job.shot, ok);
@@ -289,7 +324,7 @@ impl<'m> Gallery<'m> {
             _ => usize::MAX,
         };
         let Some(to) = self.roll.small.iter_mut().max_by_key(|s| far(s)) else { return };
-        to.of = job.shot;
+        (to.of, to.missed) = (job.shot, missed);
         match made {
             Some(from) => pack(&from.work[..SIDE * SIDE], SIDE, &mut to.bits),
             None => to.bits = [[0; 3]; SIDE],
@@ -380,6 +415,7 @@ fn shot_of(e: &DirEntry) -> Shot {
 impl Pictures for Gallery<'_> {
     fn look_for_pictures(&mut self) {
         self.asked = None;
+        self.forget_missed();
         if self.has_card && (self.only.take().is_some() || (!self.listed && self.walk.is_none())) {
             self.begin();
         }
@@ -475,19 +511,19 @@ impl Darkroom {
         &self.grey
     }
 
-    /// Makes what the [`Gallery`] wants. False if it cannot be shown, if there
-    /// is another card, or if `pause` said that nobody wants it any more. That
-    /// one is asked between two pieces of work, each of some milliseconds, and
-    /// lets others go on there.
-    pub async fn develop(&mut self, cards: &mut impl Cards, job: &Job, pause: impl AsyncFn() -> bool) -> bool {
-        let ok = self.try_develop(cards, job, pause).await.unwrap_or(false);
+    /// Makes what the [`Gallery`] wants. False if it cannot be shown. `None` if
+    /// the card did not give the file, if there is another card, or if `pause`
+    /// said that nobody wants it any more. That one is asked between two pieces
+    /// of work, each of some milliseconds, and lets others go on there.
+    pub async fn develop(&mut self, cards: &mut impl Cards, job: &Job, pause: impl AsyncFn() -> bool) -> Option<bool> {
+        let ok = self.try_develop(cards, job, pause).await.ok().flatten()?;
         let (width, from) = if job.large { (W, &self.grey[..]) } else { (SIDE, &self.arena[..SIDE * SIDE]) };
         if ok {
             let work = &mut self.work[..from.len()];
             work.copy_from_slice(from);
             diffuse(work, width, 2, &mut self.errors);
         }
-        ok
+        Some(ok)
     }
 
     async fn try_develop(
@@ -495,7 +531,7 @@ impl Darkroom {
         cards: &mut impl Cards,
         job: &Job,
         pause: impl AsyncFn() -> bool,
-    ) -> Result<bool, Failed> {
+    ) -> Result<Option<bool>, Failed> {
         let entry = &mut DirEntry::new();
         let small = &mut self.arena[..SIDE * SIDE];
         // What is kept already takes one look.
@@ -517,9 +553,9 @@ impl Darkroom {
             })
             .await?;
         if let Some(ok) = kept {
-            return Ok(ok);
+            return Ok(Some(ok));
         }
-        let made = self.decode(cards, entry, job.large, pause).await?;
+        let Some(made) = self.decode(cards, entry, job.large, pause).await? else { return Ok(None) };
         // A card that is full or write-protected keeps no small pictures.
         if let Some(meta) = made.filter(|_| !job.large) {
             let small = &self.arena[..SIDE * SIDE];
@@ -535,25 +571,26 @@ impl Darkroom {
                 .await
                 .or_else(|e| if e == Failed::NoCard { Err(e) } else { Ok(()) })?;
         }
-        Ok(made.is_some())
+        Ok(Some(made.is_some()))
     }
 
     /// Reads the picture of this entry into `grey`, or a small one to the
-    /// beginning of `arena`.
+    /// beginning of `arena`. `None` if `pause` ended it, and in it `None` if
+    /// that is no picture.
     async fn decode(
         &mut self,
         cards: &mut impl Cards,
         entry: &DirEntry,
         large: bool,
         pause: impl AsyncFn() -> bool,
-    ) -> Result<Option<ThumbMeta>, Failed> {
+    ) -> Result<Option<Option<ThumbMeta>>, Failed> {
         let mut f = cards.with(async |card| Ok(card.open_entry(entry)?)).await?;
         let (small, arena) = self.arena.split_at_mut(SIDE * SIDE);
         let (buf, w, h, fit) =
             if large { (&mut self.grey[..], W, H, Fit::Contain) } else { (small, SIDE, SIDE, Fit::Cover) };
         let place = Placement { fit, upscale: !large, ..Placement::fit(w as u16, h as u16) };
         let out = Target { buf, stride: w, x: 0, y: 0 };
-        let Ok(mut to) = Scaler::new(&mut self.lines, place, out) else { return Ok(None) };
+        let Ok(mut to) = Scaler::new(&mut self.lines, place, out) else { return Ok(Some(None)) };
         to.clear();
         let mut from = StreamRing::new(&mut self.ring);
         from.reset(Some(f.size()));
@@ -564,7 +601,7 @@ impl Darkroom {
                 Ok(Step::Progress) => {}
                 Ok(Step::NeedData(n)) => {
                     while from.available() < n && !from.at_end() {
-                        let Some(s) = from.space(1, RING) else { return Ok(None) };
+                        let Some(s) = from.space(1, RING) else { return Ok(Some(None)) };
                         let t = s.target;
                         if let Some(p) = s.seek {
                             f.set_position(p);
@@ -592,10 +629,11 @@ impl Darkroom {
         };
         // Of a file that is cut off, the upper part is better than nothing.
         if !whole && to.layout().ow == 0 {
-            return Ok(None);
+            return Ok(Some(None));
         }
         let short = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
-        Ok(decoder.info().map(|i| ThumbMeta { orig_w: short(i.width), orig_h: short(i.height), approximate: !whole }))
+        let meta = |i: Info| ThumbMeta { orig_w: short(i.width), orig_h: short(i.height), approximate: !whole };
+        Ok(Some(decoder.info().map(meta)))
     }
 }
 

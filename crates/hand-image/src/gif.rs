@@ -11,8 +11,8 @@
 
 use crate::inflate::Input;
 use crate::{
-    Arena, ByteSource, Error, Flow, Format, Frame, Info, Options, Orient, Rgb, RowSink, Step, View, check_dims, peek,
-    tryp,
+    Arena, ByteSource, Error, Flow, Format, Frame, Info, MAX_PIXELS, Options, Orient, Rgb, RowSink, Step, View,
+    check_dims, peek, tryp,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,10 +257,10 @@ impl<'a> Gif<'a> {
     }
 
     fn start_frame(&mut self, min: u32, sink: &mut dyn RowSink) -> Result<(), Error> {
-        check_dims(self.fw, self.fh)?;
+        check_dims(self.fw, self.fh, MAX_PIXELS)?;
         self.lw = self.lw.max(self.fx0 + self.fw);
         self.lh = self.lh.max(self.fy0 + self.fh);
-        check_dims(self.lw, self.lh)?;
+        check_dims(self.lw, self.lh, MAX_PIXELS)?;
         let mut arena = self.arena.take().ok_or(Error::Corrupt)?;
         crate::reserve(&arena, LZW_NEED + 3 * self.lw.max(self.fw) as usize)?;
         self.prefix = arena.slice::<u16>(4096)?;
@@ -470,8 +470,12 @@ impl<'a> Gif<'a> {
                     self.phase = Phase::Done;
                     return if self.truncated { Err(Error::Truncated) } else { Ok(Step::Done) };
                 }
+                Mode::Stream if self.truncated => {
+                    // The rows below would only be background.
+                    self.phase = Phase::Done;
+                    return Err(Error::Truncated);
+                }
                 Mode::Stream => {
-                    // A truncated frame still gets the rows below it.
                     self.phase = Phase::Tail;
                     return result;
                 }

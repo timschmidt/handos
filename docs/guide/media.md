@@ -25,7 +25,7 @@ Reads EPUB, FB2, text and Markdown from the folder `Books`. It remembers the pag
 
 ![A book](../../design/screens/72-reader.png)
 
-A new book is made ready once, which takes a moment. The space bar turns the page, and so do a tap at the right and a swipe. A book with copy protection cannot be read.
+A new book is made ready once, which takes a moment. The space bar turns the page, and so do a tap at the right and a swipe. A book with copy protection cannot be read. If the card fails for a moment while you open a book, open it again: your place and bookmarks stay.
 
 | Keys | What they do |
 |---|---|
@@ -41,7 +41,7 @@ A search begins at the open page. `⏎` goes to the next place.
 
 ## Pictures
 
-Shows what lies in the folders `Pictures` and `DCIM`, in black and white dots.
+Shows what lies in the folders `Pictures` and `DCIM`, in black and white dots. A JPEG may have up to 268 megapixels, other kinds up to 100.
 
 ![Pictures](../../design/screens/73-pictures.png)
 

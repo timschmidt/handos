@@ -45,9 +45,11 @@ fn ram_figures() {
     // Upper bounds, so that growth is noticed. The search and the conversion
     // share one union; the layout is beside it, and each has a buffer of its own.
     // An open file has 8 bytes more since it knows whether its chain may have changed.
-    assert!(size_of::<Books>() <= 19_736, "{} B", size_of::<Books>());
-    assert!(size_of::<Shelf>() <= 7_688, "{} B", size_of::<Shelf>());
-    assert!(size_of::<Desk>() <= 12_048, "{} B", size_of::<Desk>());
+    // A reading state knows which text its places are in: 8 bytes in the book, and
+    // in what waits to be written. And the desk counts what the card refuses.
+    assert!(size_of::<Books>() <= 19_768, "{} B", size_of::<Books>());
+    assert!(size_of::<Shelf>() <= 7_712, "{} B", size_of::<Shelf>());
+    assert!(size_of::<Desk>() <= 12_056, "{} B", size_of::<Desk>());
     assert!(size_of::<Epub>() <= 2_944, "{} B", size_of::<Epub>());
     assert!(size_of::<Liner>() + size_of::<Pager>() <= 160, "{} B", size_of::<Liner>() + size_of::<Pager>());
 }
