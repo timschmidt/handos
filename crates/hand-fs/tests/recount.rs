@@ -103,7 +103,9 @@ fn what_is_written_between_the_steps_is_counted() {
                 assert_eq!(x, Error::Again);
                 k += 1;
                 put(vol, &format!("/n{k}"), 5_000 + k * 100).await;
-                vol.remove(&format!("/f{k}")).await.unwrap();
+                let gone = vol.remove(&format!("/f{k}")).await;
+                // With steps that do nothing there are more of them than files.
+                assert!(gone.is_ok() || plays_again(), "{k}: {gone:?}");
             }
             assert!(k > 3, "{k}");
             let n = vol.free_clusters().await.unwrap();

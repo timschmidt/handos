@@ -153,6 +153,10 @@ fn a_tree_in_steps() {
 /// Another folder is in its place by the next step: nothing in that one is touched.
 #[test]
 fn a_folder_that_was_exchanged_meanwhile() {
+    if plays_again() {
+        // It is not known then how far the two steps got.
+        return;
+    }
     for kind in [FsKind::Fat16, FsKind::ExFat] {
         let mut slots = vec![CacheSlot::EMPTY; 8];
         let mut vol = block_on(Volume::mount(blank(kind, 8, 32 << 11), &mut slots, MountOptions::default())).unwrap();

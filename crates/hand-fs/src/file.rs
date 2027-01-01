@@ -62,6 +62,8 @@ pub struct File {
     seen: u32,
     /// Where its entry is, see [`File::loc`], and what its name adds up to.
     at: (u32, u32),
+    /// Of its folder. A `bool`, so that `Option<File>` takes no more.
+    is_run: bool,
     tag: u16,
     flags: u8,
     attr: u8,
@@ -76,6 +78,7 @@ fn tag(name: &[u8]) -> u16 {
 
 impl File {
     fn from_info(info: &EntryInfo, cbits: u32, exfat: bool, write: bool) -> File {
+        let loc = if exfat { info.start } else { info.main };
         let mut clusters = info.size.div_ceil(1u64 << cbits).min(u64::from(u32::MAX)) as u32;
         if info.first_cluster != 0 && clusters == 0 {
             clusters = 1;
@@ -90,10 +93,8 @@ impl File {
             run_cluster: 0,
             run_len: 0,
             seen: 0,
-            at: {
-                let l = if exfat { info.start } else { info.main };
-                (l.cluster, l.off | u32::from(l.contig) << 31)
-            },
+            at: (loc.cluster, loc.off),
+            is_run: loc.contig,
             tag: tag(&info.sfn),
             flags: if exfat && (info.contig || info.first_cluster == 0) { CONTIG } else { 0 }
                 | if write { WRITE } else { 0 },
@@ -103,7 +104,7 @@ impl File {
     }
 
     fn loc(&self) -> EntryLoc {
-        EntryLoc { cluster: self.at.0, off: self.at.1 & !(1 << 31), contig: self.at.1 >> 31 != 0 }
+        EntryLoc { cluster: self.at.0, off: self.at.1, contig: self.is_run }
     }
 
     /// Size in bytes.
@@ -891,6 +892,7 @@ mod tests {
     #[test]
     fn ram_figures() {
         assert!(size_of::<File>() <= 64, "File {}", size_of::<File>());
+        assert_eq!(size_of::<Option<File>>(), size_of::<File>());
         assert!(size_of::<DirCursor>() <= 48, "DirCursor {}", size_of::<DirCursor>());
         let vol = size_of::<Volume<'_, NullDev>>();
         assert!(vol <= 304, "Volume {vol}");

@@ -36,7 +36,7 @@ struct Row {
 }
 
 /// The list that is shown; the trash; and what is carried from folder to
-/// folder. For PSRAM, 89 KB.
+/// folder. For PSRAM, 97 KB.
 pub struct Rows([Row; ROWS], Bin, Carrier);
 
 impl Rows {
