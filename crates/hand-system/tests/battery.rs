@@ -6,6 +6,7 @@ mod device;
 use device::{Parts, Unit};
 use hand_apps::Id;
 use hand_apps::services::*;
+use hand_apps::strings::EN;
 use hand_ui::{Key, Switch};
 
 const NOW: i64 = 1_921_234_567;
@@ -156,6 +157,35 @@ fn fingers_and_keys_reach_the_history() {
     u.stage.keys(&[Key::Leave]);
     assert!(!u.stage.says(THERE));
     // Down to the bar, and there to the button on the right.
-    u.stage.keys(&[Key::Down, Key::Down, Key::Right, Key::Enter]);
+    u.stage.keys(&[Key::Down, Key::Down, Key::Down, Key::Right, Key::Enter]);
     assert!(u.stage.says(THERE));
+}
+
+#[test]
+fn the_page_says_for_whom_something_is_on() {
+    use hand_system::doze::{Reasons, Why};
+    let p = Parts::new();
+    let mut u = unit(&p, NOW, 1000.0);
+    let s = &mut u.stage.sys;
+    s.rest.audio = true;
+    s.rest.radios = [Some(true), None, Some(true), None, Some(false)];
+    let by = |u: &Unit, l| u.stage.sys.holding(l).map(|h| (h.on, h.by.as_str().to_string()));
+    assert_eq!(by(&u, Load::Processor), None, "nobody can tell");
+    u.stage.sys.rest.awake = Some(Reasons::NONE);
+    assert_eq!(by(&u, Load::Processor), Some((false, EN.sleeps_after.into())));
+    u.stage.sys.rest.awake = Some(Reasons::NONE.with(Why::Radio, true).with(Why::Stopped, true));
+    assert_eq!(by(&u, Load::Processor), Some((true, "Wi-Fi or Bluetooth, A task stands still".into())));
+    assert_eq!(by(&u, Load::Wifi), Some((true, EN.for_nobody.into())));
+    assert_eq!(by(&u, Load::Bluetooth), None);
+    assert_eq!(by(&u, Load::Mesh), Some((true, EN.for_messages.into())));
+    assert_eq!(by(&u, Load::Gps), Some((false, EN.at_rest.into())));
+    u.stage.sys.rest.clock.looking = true;
+    assert_eq!(by(&u, Load::Gps), Some((true, EN.gps_for_time.into())));
+    assert_eq!(by(&u, Load::Sound), Some((false, EN.at_rest.into())));
+    // And on the screen, by keys alone.
+    u.stage.open(Id::Power, 0);
+    u.stage.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+    assert!(u.stage.says(EN.for_nobody));
+    u.stage.keys(&[Key::Down, Key::Enter]);
+    assert!(!u.stage.says(EN.for_nobody), "the row of the Wi-Fi opens its page");
 }

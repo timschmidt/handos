@@ -3,11 +3,11 @@
 use super::parts::{restore_list, save_list};
 use super::{Id, launcher};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{Action, Feature, Flag, Hour, Part, Radio, Was};
+use crate::services::{Action, Feature, Flag, Hour, Load, Part, Radio, Was};
 use crate::usage::{Front, Use};
 use hand_ui::font::{NUM56, SMALL, SMALL_BOLD, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
-use hand_ui::{BAR_TOP, CONTENT, Canvas, Fill, Ink, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
+use hand_ui::{BAR_TOP, CONTENT, Canvas, Fill, Ink, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
 
 /// Hours of the chart on the first page.
 const TWO_DAYS: usize = 48;
@@ -122,6 +122,9 @@ impl Screen for Power {
         if bar.left(s.use_by_app) {
             return Nav::Go(Id::PowerUse, 0);
         }
+        if bar.left(s.in_use) {
+            return Nav::Go(Id::PowerLoads, 0);
+        }
         if bar.right(s.history) { Nav::Go(Id::PowerPast, 0) } else { Nav::Stay }
     }
 
@@ -130,6 +133,42 @@ impl Screen for Power {
             cx.sys.act(Action::StorageMode);
         }
         Nav::Stay
+    }
+}
+
+/// `12d-in-use`: what is on, and who needs it. A radio's row opens its page.
+#[derive(Default)]
+pub struct PowerLoads {
+    list: ListState,
+}
+
+impl Screen for PowerLoads {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(s.in_use);
+        let all = || Load::ALL.into_iter().filter_map(|l| Some((l, cx.sys.holding(l)?)));
+        let count = all().count();
+        let event = ui.autofocus().list(CONTENT, ROW, count, &mut self.list, |c, r, i, on| {
+            let Some((l, h)) = all().nth(i) else { return };
+            let row = Row::new(s.loads[l as usize]).second(&h.by).corner(if h.on { s.on } else { s.off }).bold();
+            draw_row(c, r, &row, on);
+        });
+        let opened = match event {
+            Some(ListEvent::Open(i)) => all().nth(i).and_then(|l| l.0.radio()),
+            _ => None,
+        };
+        match opened.and_then(|r| super::radios::page_of(cx, r)) {
+            Some(page) => Nav::Go(page, 0),
+            None => Nav::Stay,
+        }
+    }
+
+    fn save(&self) -> Resume {
+        save_list(&self.list, 0, 0)
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.list = restore_list(r);
     }
 }
 

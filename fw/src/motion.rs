@@ -36,7 +36,7 @@ const QUIET: Duration = Duration::from_secs(4);
 /// The sensor may keep steps for itself so long, unless somebody looks.
 const STEPS_MS: u32 = 10_000;
 /// Without anything to wait for, only to see that it still works.
-const RARELY: Duration = Duration::from_secs(60);
+const RARELY_MS: u64 = 60_000;
 /// Somebody who looked at the numbers does not look any more.
 const LOOKED: Duration = Duration::from_secs(3);
 /// More often than the chart needs a value.
@@ -233,10 +233,14 @@ async fn work(chip: &mut Chip, line: &mut Input<'static>) -> Fault {
             now = Some(wish);
         }
         // The line has 1.8 V where the chip wants 2.5: it may not be seen.
-        let check = if wish == Wish::default() { RARELY } else { Duration::from_millis(CHECK_MS.into()) };
-        let check = if wish.watched { check / 10 } else { check };
-        let by_line =
-            matches!(select3(line.wait_for_high(), Timer::after(check), NEWS.wait()).await, Either3::First(()));
+        let check = async {
+            match wish {
+                _ if wish == Wish::default() => crate::awake::round(RARELY_MS).await,
+                Wish { watched: true, .. } => Timer::after_millis(u64::from(CHECK_MS) / 10).await,
+                _ => Timer::after_millis(CHECK_MS.into()).await,
+            }
+        };
+        let by_line = matches!(select3(line.wait_for_high(), check, NEWS.wait()).await, Either3::First(()));
         turn(Turn::Motion);
         let mut raised = false;
         let done = chip

@@ -3,11 +3,10 @@
 use super::Id;
 use crate::screen::{Cx, Message, Nav, Question, Screen};
 use crate::services::{Feature, Flag, Network, Pref, Radio, System, VpnWay};
-use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
-    Button, CONTENT, Dialog, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress, draw_row,
-    icons, signal_bars, text,
+    Button, CONTENT, Dialog, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_row, icons,
+    signal_bars, text,
 };
 
 /// Where the region is chosen: `Strings::pages` has it under the language.
@@ -17,7 +16,7 @@ const REGION_PAGE: u32 = super::settings::LANGUAGE;
 const SWITCH_X: i32 = 190;
 
 /// What a radio's row opens: its own page, if it has one.
-fn page_of(cx: &Cx<'_>, r: Radio) -> Option<Id> {
+pub(super) fn page_of(cx: &Cx<'_>, r: Radio) -> Option<Id> {
     match r {
         Radio::Wifi => Some(Id::Wifi),
         Radio::Gps => Some(Id::Gps),
@@ -91,21 +90,10 @@ impl Screen for Radios {
                 _ => {}
             }
         }
-        let y = area.y + 8;
-        // Where nobody measures it there is nothing to say.
-        let measured = Radio::ALL.iter().any(|r| cx.sys.radio(*r).share != 0);
-        if measured {
-            ui.c.text(8, y, s.radio_power, &SMALL_BOLD, Ink::Black);
-        }
-        for (i, (r, name)) in [(Radio::Mesh, s.lora), (Radio::Wifi, s.wifi), (Radio::Gps, s.gps)].iter().enumerate() {
-            if !measured {
-                break;
-            }
-            let y = y + 15 + 13 * i as i32;
-            let share = cx.sys.radio(*r).share;
-            ui.c.text(8, y, name, &SMALL, Ink::Black);
-            draw_progress(&mut ui.c, Rect::new(60, y, 140, 8), share.into(), 100);
-            ui.c.text_right(232, y, &text!("{share}%") as &Str<8>, &SMALL, Ink::Black);
+        ui.c.hline(0, area.y, area.w);
+        area.take_top(1);
+        if ui.row(area.take_top(ROW), &Row::new(s.in_use).second(s.in_use_note).chevron()).clicked {
+            nav = Nav::Go(Id::PowerLoads, 0);
         }
         let mut bar = ui.bar();
         if cx.sys.built(Feature::Pref(Pref::Region)) && bar.left(s.region) {

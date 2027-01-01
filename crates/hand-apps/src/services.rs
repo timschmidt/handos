@@ -296,8 +296,58 @@ impl Hour {
     }
 }
 
+/// What takes much from the battery as long as it is on. Indexes into
+/// `Strings::loads`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Load {
+    Processor,
+    Wifi,
+    Bluetooth,
+    Mesh,
+    Cellular,
+    Gps,
+    Sound,
+    Card,
+}
+
+impl Load {
+    pub const ALL: [Self; 8] =
+        [Self::Processor, Self::Wifi, Self::Bluetooth, Self::Mesh, Self::Cellular, Self::Gps, Self::Sound, Self::Card];
+
+    #[must_use]
+    pub const fn radio(self) -> Option<Radio> {
+        match self {
+            Self::Wifi => Some(Radio::Wifi),
+            Self::Bluetooth => Some(Radio::Bluetooth),
+            Self::Mesh => Some(Radio::Mesh),
+            Self::Cellular => Some(Radio::Cellular),
+            Self::Gps => Some(Radio::Gps),
+            _ => None,
+        }
+    }
+}
+
+/// Whether it is on, and who needs it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Holding {
+    pub on: bool,
+    pub by: Str<64>,
+}
+
+impl Holding {
+    /// Adds one to those who need it.
+    pub fn add(&mut self, who: &str) {
+        if !self.by.is_empty() {
+            self.by.push_str(", ");
+        }
+        self.by.push_str(who);
+    }
+}
+
 pub trait Power {
     fn battery(&self) -> Battery;
+    /// Who keeps it on. `None`: this device has none, or nobody can tell.
+    fn holding(&self, l: Load) -> Option<Holding>;
     /// The hour that was so many before this one. `None`: nobody knows, or the
     /// device was off.
     fn hour(&self, ago: usize) -> Option<Hour>;
@@ -331,9 +381,6 @@ pub struct RadioState {
     pub short: Str<16>,
     /// What it is doing, for the radios page.
     pub detail: Str<48>,
-    /// Its share of what the radios used today, in percent. If all have 0,
-    /// nobody has measured it.
-    pub share: u8,
 }
 
 /// A Wi-Fi network.

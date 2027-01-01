@@ -6,6 +6,7 @@
 //! [`Fake`](hand_apps::fake::Fake) is for pictures: it has invented data.
 //! [`Bare`] is for the device, and has nowhere to keep any.
 
+use crate::doze::{Reasons, Why};
 use crate::motion::Motion;
 use crate::saver::Saver;
 use hand_apps::Id;
@@ -79,6 +80,8 @@ pub struct Bare {
     pub mesh_sends: bool,
     /// It is switched on, and its chip does not work.
     pub mesh_fails: bool,
+    /// What keeps the processor awake; `None`: nobody can tell.
+    pub awake: Option<Reasons>,
     /// The name of the model, as far as it is known.
     pub model: &'static str,
     /// The chips that were looked for at the start; `None` was not looked
@@ -145,6 +148,7 @@ impl Bare {
             radios: [None; Radio::ALL.len()],
             mesh_sends: false,
             mesh_fails: false,
+            awake: None,
             model: "T-Deck Pro",
             parts: [None; PARTS],
             usb: UsbUse::default(),
@@ -356,6 +360,29 @@ impl Power for Bare {
         self.battery
     }
     /// That is the matter of [`drain`](crate::drain).
+    fn holding(&self, l: Load) -> Option<Holding> {
+        let mut h = Holding::default();
+        match l {
+            Load::Processor => {
+                let awake = self.awake?;
+                for (_, name) in Why::ALL.iter().zip(self.words.awake_for).filter(|(w, _)| awake.has(**w)) {
+                    h.add(name);
+                }
+                h.on = !awake.is_empty();
+            }
+            Load::Sound if !self.audio => return None,
+            Load::Sound | Load::Card => {}
+            l => {
+                let r = l.radio()?;
+                h.on = self.radio(r).on?;
+                // Switched off, it still helps the clock.
+                if l == Load::Gps && self.clock.looking {
+                    (h.on, h.by) = (true, self.words.gps_for_time.into());
+                }
+            }
+        }
+        Some(h)
+    }
     fn hour(&self, _: usize) -> Option<Hour> {
         None
     }
@@ -379,7 +406,7 @@ impl Radios for Bare {
             _ if r == Radio::Mesh && on == Some(true) && !self.mesh_sends => self.words.only_listens,
             _ => word,
         };
-        RadioState { on, short: word.into(), detail: detail.into(), share: 0 }
+        RadioState { on, short: word.into(), detail: detail.into() }
     }
     fn set_radio(&mut self, r: Radio, on: bool) {
         if let Some(r) = &mut self.radios[r as usize] {

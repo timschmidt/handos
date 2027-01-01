@@ -147,7 +147,6 @@ strings! {
     lora_mesh: &'static str = "LoRa mesh",
     lora: &'static str = "LoRa",
     not_fitted: &'static str = "Not fitted",
-    radio_power: &'static str = "Power used by radios today",
     region: &'static str = "Region…",
 
     // Wi-Fi
@@ -306,8 +305,26 @@ strings! {
     not_charging: &'static str = "not charging",
     last_48_hours: &'static str = "Last 48 hours",
     history: &'static str = "History",
+    // What is on, and who needs it.
+    in_use: &'static str = "In use",
+    in_use_note: &'static str = "What is on, and for whom",
+    loads: [&'static str; 8] =
+        ["Processor", "Wi-Fi", "Bluetooth", "LoRa", "Cellular", "GPS", "Sound", "Card"],
+    // What keeps the processor awake, in the order of `hand_system::doze::Why`.
+    awake_for: [&'static str; 14] = [
+        "USB cable", "Charger", "Wi-Fi or Bluetooth", "Sound", "Microphone", "Update", "Formatting", "Game", "Light",
+        "GPS", "Sync", "Screen", "Cellular", "A task stands still",
+    ],
+    sleeps_after: &'static str = "Sleeps 3 s after a key or touch",
+    for_nobody: &'static str = "On by its switch alone",
+    at_rest: &'static str = "At rest",
+    for_terminal: &'static str = "Terminal",
+    for_messages: &'static str = "Messages",
+    for_download: &'static str = "Map download",
+    // In the order of `eject_held`.
+    card_for: [&'static str; 5] = ["Recorder", "Track", "Copying", "Sync", "Update"],
     history_tabs: [&'static str; 2] = ["2 days", "Week"],
-    was_on: [&'static str; 8] = ["In use", "Wi-Fi", "Bluetooth", "LoRa", "Cellular", "GPS", "Sound", "USB"],
+    was_on: [&'static str; 8] = ["Used", "Wi-Fi", "Bluetooth", "LoRa", "Cellular", "GPS", "Sound", "USB"],
     history_note: [&'static str; 2] =
         ["The gauge counts nothing below 5 mA.", "Sleep may take more than you see here."],
     no_history: &'static str = "No history yet",

@@ -72,8 +72,8 @@
  {
   "id": "10-radios",
   "group": "System",
-  "note": "Radios. Every transmitter in one place, with what it is doing and what it costs. A row opens its page; only the switch switches.",
-  "black": 0.123,
+  "note": "Radios. Every transmitter in one place, with what it is doing. A row opens its page; only the switch switches.",
+  "black": 0.104,
   "grey": false
  },
  {
@@ -136,7 +136,7 @@
   "id": "12-battery",
   "group": "System",
   "note": "Power. Real numbers from the fuel gauge; the estimate names the load it assumes.",
-  "black": 0.137,
+  "black": 0.14,
   "grey": false
  },
  {
@@ -151,6 +151,13 @@
   "group": "System",
   "note": "What the battery did in the last week, and below it what was on meanwhile. An hour counts as on if it was so at any time in it. Where the device was off there is a gap.",
   "black": 0.178,
+  "grey": false
+ },
+ {
+  "id": "12d-in-use",
+  "group": "System",
+  "note": "What is on now, and who needs it. Something that is on by its switch alone can be switched off: a radio's row opens its page.",
+  "black": 0.158,
   "grey": false
  },
  {
@@ -612,7 +619,7 @@
   "id": "33f-cellular-ask",
   "group": "Communication",
   "note": "Switching on Cellular (4G model). A modem that looks for a network sends, so the owner hears that first.",
-  "black": 0.192,
+  "black": 0.18,
   "grey": false
  },
  {

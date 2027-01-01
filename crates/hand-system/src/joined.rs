@@ -1252,6 +1252,48 @@ forward!(rest: Power {
         let (hours_left, measured) = self.drain.estimate(self.ms, &b).unwrap_or_default();
         Battery { hours_left, measured, ..b }
     }
+    fn holding(&self, l: Load) -> Option<Holding> {
+        let mut h = self.rest.holding(l)?;
+        // What is invented is so to the end.
+        if self.drain_store.is_none() {
+            return Some(h);
+        }
+        let w = self.words;
+        match l {
+            Load::Processor if !h.on => h.add(w.sleeps_after),
+            Load::Processor | Load::Cellular | Load::Bluetooth => {}
+            Load::Wifi if h.on => {
+                if self.map.downloads.works() {
+                    h.add(w.for_download);
+                }
+                if !matches!(Console::link(self), Link::Closed(_)) {
+                    h.add(w.for_terminal);
+                }
+                if matches!(self.post().way, PostWay::Open) {
+                    h.add(w.for_messages);
+                }
+                if hand_apps::services::Vpn::vpn(self).is_some_and(|v| v.on) {
+                    h.add(w.vpn);
+                }
+            }
+            Load::Mesh if h.on => h.add(w.for_messages),
+            Load::Gps if h.on && self.trip().is_some_and(|t| !t.paused) => h.add(w.card_for[Held::Track as usize]),
+            Load::Sound | Load::Card => {
+                if let Some(held) = self.card_held().filter(|_| l == Load::Card) {
+                    h.add(w.card_for.get(held as usize).copied().unwrap_or_default());
+                }
+                if Player::track(self).is_some_and(|t| !t.paused) {
+                    h.add(w.music);
+                }
+                h.on = !h.by.is_empty();
+            }
+            _ => {}
+        }
+        if h.by.is_empty() {
+            h.add(if h.on { w.for_nobody } else { w.at_rest });
+        }
+        Some(h)
+    }
     fn hour(&self, ago: usize) -> Option<Hour> {
         if self.drain_store.is_some() { self.drain.hour(ago) } else { self.rest.hour(ago) }
     }

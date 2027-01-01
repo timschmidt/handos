@@ -47,7 +47,7 @@ If **Radios** says **no VPN** behind the name of the network, the [VPN](vpn.md#i
 
 ## The battery is empty too soon
 
-**Settings**, **Power**, **Use by app** shows which app took how much while no cable was in. GPS and Wi-Fi take the most, and the device cannot sleep while one of them is on: switch off what you do not need in the quick panel. **History** on the same page shows in which hours they were on.
+**Settings**, **Power**, **Use by app** shows which app took how much while no cable was in. GPS and Wi-Fi take the most, and the device cannot sleep while one of them is on: switch off what you do not need in the quick panel. **In use** on the same page tells what is on just now and for whom; **On by its switch alone** means that nothing needs it. **History** there shows in which hours they were on.
 
 ## I forgot the PIN
 

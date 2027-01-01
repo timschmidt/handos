@@ -172,7 +172,7 @@ def settings(c):
     ui.bar(c, "icon:find|Find", right=("pop:Device",))
 
 
-@screen("10-radios", "Radios. Every transmitter in one place, with what it is doing and what it costs. A row opens its page; only the switch switches.")
+@screen("10-radios", "Radios. Every transmitter in one place, with what it is doing. A row opens its page; only the switch switches.")
 def radios(c):
     ui.title(c, "Radios", back=True)
     rows = [("Wi-Fi", "Attic · 192.168.4.23", 1), ("Bluetooth", "Off", 0), ("LoRa mesh", "MeshCore · 869.6 MHz · 14 nodes", 1),
@@ -181,12 +181,9 @@ def radios(c):
         ui.row(c, TOP + 35 + i * ROW, a, b, toggle=on, sel=False, chev=on is not None)
     ui.row(c, TOP, "Aeroplane mode", toggle=False, bold=True)
     c.rect(0, TOP + 33, W, 2)
-    y = TOP + 35 + 5 * ROW + 8
-    c.text(8, y, "Power used by radios today", "smallb")
-    for i, (n, v) in enumerate((("LoRa", .52), ("Wi-Fi", .31), ("GPS", .12))):
-        c.text(8, y + 15 + i * 13, n, "small")
-        ui.progress(c, 60, y + 15 + i * 13, 140, v)
-        c.text(232, y + 15 + i * 13, f"{round(v * 100)}%", "small", align="r")
+    y = TOP + 35 + 5 * ROW
+    c.rect(0, y, W, 1)
+    ui.row(c, y + 1, "In use", "What is on, and for whom", chev=True)
     ui.bar(c, "Region…", right=("Reticulum",))
 
 
@@ -271,7 +268,7 @@ def setup(c):
 # The charge so many hours ago; between two of these it goes evenly. And from and to so many hours ago, what was on.
 CHARGE = ((168, 81), (150, 74), (130, 66), (112, 52), (96, 41), (94, 45), (90, 97), (72, 88), (60, 66)) + tuple(zip(range(48, -1, -2), (
     38, 34, 30, 28, 27, 26, 24, 22, 40, 62, 84, 98, 97, 95, 94, 93, 90, 88, 86, 85, 84, 82, 78, 74, 72)))
-WAS = (("In use", ((165, 158), (142, 134), (118, 110), (93, 86), (70, 60), (46, 38), (20, 12), (3, 0))),
+WAS = (("Used", ((165, 158), (142, 134), (118, 110), (93, 86), (70, 60), (46, 38), (20, 12), (3, 0))),
        ("Wi-Fi", ((168, 150), (118, 100), (94, 84), (72, 58), (32, 0))), ("Bluetooth", ()), ("LoRa", ((140, 96), (60, 0))),
        ("GPS", ((117, 113), (69, 61), (8, 6))), ("Sound", ((141, 138), (64, 62), (16, 14), (2, 2))), ("USB", ((95, 90), (33, 26))))
 
@@ -312,7 +309,7 @@ def battery(c):
     c.text(230, 196, "Now", "small", align="r")
     ui.row(c, 211, "Battery saver", "Radios off. By itself at 15 %", toggle=True)
     ui.row(c, 244, "Storage mode…", "Cuts the battery; USB wakes it", chev=True, rule=False)
-    ui.bar(c, "Use by app", right=("History",))
+    ui.bar(c, "Use by app", "In use", right=("History",))
 
 
 @screen("12b-use-by-app", "Use by app, the hungriest first. Nobody can measure one app alone, so the page says how it counts.")
@@ -347,6 +344,15 @@ def battery_history(c):
     c.rect(0, BOT, W, 1)
     c.text(8, BOT + 6, "The gauge counts nothing below 5 mA.", "small")
     c.text(8, BOT + 19, "Sleep may take more than you see here.", "small")
+
+
+@screen("12d-in-use", "What is on now, and who needs it. Something that is on by its switch alone can be switched off: a radio's row opens its page.")
+def in_use(c):
+    ui.title(c, "In use", back=True)
+    rows = (("Processor", "Wi-Fi", 1), ("Wi-Fi", "Terminal, Messages", 1), ("Bluetooth", "At rest", 0), ("LoRa", "Messages", 1),
+            ("GPS", "At rest", 0), ("Sound", "At rest", 0), ("Card", "At rest", 0))
+    for i, (a, b, on) in enumerate(rows):
+        ui.row(c, TOP + i * ROW, a, b, corner="On" if on else "Off", bold=True, sel=i == 0)
 
 
 @screen("13-usb", "USB connected. Charging is the default; the card is only handed to the computer on request.")

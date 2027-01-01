@@ -407,6 +407,17 @@ impl Power for Fake {
     fn battery(&self) -> Battery {
         self.battery
     }
+    fn holding(&self, l: Load) -> Option<Holding> {
+        let (on, by) = match l {
+            Load::Processor => (true, "Wi-Fi"),
+            Load::Wifi => (true, "Terminal, Messages"),
+            Load::Mesh => (true, "Messages"),
+            Load::Cellular if !self.modem => return None,
+            Load::Cellular => (self.comms.modem != Modem::Off, "On by its switch alone"),
+            Load::Bluetooth | Load::Gps | Load::Sound | Load::Card => (false, "At rest"),
+        };
+        Some(Holding { on, by: by.into() })
+    }
     fn hour(&self, ago: usize) -> Option<Hour> {
         let i = CHARGE.iter().position(|c| c.0 <= ago).filter(|_| ago < Hour::MOST)?;
         let ((a, va), (b, vb)) = (CHARGE[i.saturating_sub(1)], CHARGE[i]);
@@ -420,26 +431,25 @@ impl Power for Fake {
 impl Radios for Fake {
     fn radio(&self, r: Radio) -> RadioState {
         let (name, on) = (NETWORKS.get(self.joined.0).map_or("On", |n| n.0), !self.flag(Flag::Aeroplane));
-        let (on, short, detail, share) = match r {
+        let (on, short, detail) = match r {
             Radio::Mesh if self.no_mesh => return RadioState::default(),
-            Radio::Wifi => (on && self.wifi, name, text!("{name} · 192.168.4.23"), 31),
+            Radio::Wifi => (on && self.wifi, name, text!("{name} · 192.168.4.23")),
             Radio::Bluetooth => {
                 let with = self.outer.list.iter().flatten().find(|k| k.connected);
-                (on && self.bluetooth, "On", with.map_or("No keyboard paired", |k| &k.name).into(), 0)
+                (on && self.bluetooth, "On", with.map_or("No keyboard paired", |k| &k.name).into())
             }
-            Radio::Mesh => (on && self.mesh, "14 near", "MeshCore · 869.6 MHz · 14 nodes".into(), 52),
-            Radio::Gps => (on && self.gps, "On", "Fix, 9 satellites".into(), 12),
+            Radio::Mesh => (on && self.mesh, "14 near", "MeshCore · 869.6 MHz · 14 nodes".into()),
+            Radio::Gps => (on && self.gps, "On", "Fix, 9 satellites".into()),
             Radio::Cellular if !self.modem => {
                 return RadioState { detail: "Not fitted (audio model)".into(), ..RadioState::default() };
             }
-            Radio::Cellular => (on && self.comms.modem != Modem::Off, "LTE", "LTE · data off".into(), 0),
+            Radio::Cellular => (on && self.comms.modem != Modem::Off, "LTE", "LTE · data off".into()),
         };
         let off = if r == Radio::Gps { "Off · last fix 09:12" } else { "Off" };
         RadioState {
             on: Some(on),
             short: if on { short } else { "Off" }.into(),
             detail: if on { detail } else { off.into() },
-            share,
         }
     }
     fn set_radio(&mut self, r: Radio, on: bool) {

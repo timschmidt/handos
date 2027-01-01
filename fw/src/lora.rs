@@ -25,7 +25,7 @@ use embassy_sync::{
     once_lock::OnceLock,
     signal::Signal,
 };
-use embassy_time::{Delay, Duration, Instant, Timer, block_for};
+use embassy_time::{Delay, Duration, Instant, block_for};
 use embedded_hal_async::spi::{ErrorType, Operation, SpiBus, SpiDevice};
 use esp_hal::gpio::{Input, Output};
 use hand_apps::Notice;
@@ -59,7 +59,7 @@ const KHZ: u32 = 8000;
 /// nobody may ask before (data sheet 8.3.1: 600 ns).
 const TELLS: Duration = Duration::from_micros(1);
 /// Whether it still works.
-const CHECK: Duration = Duration::from_secs(60);
+const CHECK_MS: u64 = 60_000;
 
 pub struct Parts {
     /// High: nobody else's words are for it.
@@ -249,7 +249,14 @@ pub async fn run(bus: &'static spi::Bus, p: Parts) {
         // Nobody can ask.
         #[cfg(feature = "release")]
         let asked = core::future::pending();
-        match select4(WISH.wait(), asked, ears.wait(), Timer::after(CHECK)).await {
+        // One that is off needs no look.
+        let check = async {
+            match was {
+                State::Off => core::future::pending().await,
+                _ => crate::awake::round(CHECK_MS).await,
+            }
+        };
+        match select4(WISH.wait(), asked, ears.wait(), check).await {
             Either4::First(wanted) => on = wanted,
             #[cfg(not(feature = "release"))]
             Either4::Second(Ask::Tell) => {

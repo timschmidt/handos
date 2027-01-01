@@ -2,7 +2,7 @@
 //! on to [`crate::sound`], and what is pressed comes from the interface: see
 //! `hand_music`, whose plan this follows.
 use crate::{
-    awake::{Turn, is_alone, turn},
+    awake::{Turn, is_alone, round, turn},
     card, input, memory, mic, ui,
 };
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -175,14 +175,15 @@ async fn read() {
             continue;
         }
         turn(Turn::Music);
-        let rest = Duration::from_millis(if reader.plays() {
-            100
-        } else if is_alone() {
-            60_000
-        } else {
-            10_000
-        });
-        let woken = select4(reader.wanted(), KEEP.wait(), CARD.wait(), Timer::after(rest)).await;
+        let plays = reader.plays();
+        let rest = async {
+            match () {
+                () if plays => Timer::after_millis(100).await,
+                () if is_alone() => round(60_000).await,
+                () => Timer::after_secs(10).await,
+            }
+        };
+        let woken = select4(reader.wanted(), KEEP.wait(), CARD.wait(), rest).await;
         if let Either4::Second(()) = woken {
             // It was taken out of there, and is wanted above.
             KEEP.signal(());

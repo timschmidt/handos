@@ -169,7 +169,9 @@ Budgets, checked by the build and measured on the device:
 - **Active:** screen and touch live. **Doze:** after 3 s idle, image stays, chip in light sleep, any key or touch wakes it. Not while the Bluetooth controller runs: whether that lives through light sleep has not been tried.
 - **Standby:** lock screen drawn, panel unpowered, LoRa may listen, alarms armed.
 - **Off:** deep sleep, side key wakes. **Storage:** battery disconnected.
-- Every radio and sensor has a lease: the last user to let go switches it off. The radios page shows who holds what.
+- Each driver switches its own part off when nobody needs it, and the page "In use" shows what is on and for whom. Common leases for all parts (`hand_board::power`) are written and tested, but nothing uses them: the drivers did not need them.
+- Who only looks after something wakes the processor together with the others, at full 5 or 60 seconds since the start.
+- The battery page keeps a week, hour by hour, and estimates from the use of the last day. Below 5 mA the gauge counts nothing, so what sleep takes comes from data sheets until a battery has been let run empty once.
 - Battery saver at 15 %: Wi-Fi, BLE, GPS off, 15 fps, mesh receive in windows. At 3 %: save and switch off. Switch off itself works on the unit, with a timer as the way back; until the side key was seen to wake it, the device saves at 3 %, says so and stays on.
 - Development builds stay awake while USB is attached, because light sleep drops the debug link.
 

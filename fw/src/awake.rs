@@ -1,6 +1,7 @@
 //! Locks that keep the chip awake, with the name of who holds them: `esp-hal`
 //! only counts. A device that should sleep and does not can say why then.
 use core::sync::atomic::{AtomicU32, Ordering};
+use embassy_time::{Instant, Timer};
 use esp_hal::rtc_cntl::WakeLock;
 
 /// In the order of `hand_trial::nap::HOLDERS`. Each holds one at a time.
@@ -22,6 +23,11 @@ pub fn acquire(who: Who) {
 pub fn release(who: Who) {
     HOLDERS.fetch_and(!(1 << who as u32), Ordering::Relaxed);
     WakeLock::release();
+}
+
+#[cfg(feature = "doze")]
+pub fn holds(who: Who) -> bool {
+    HOLDERS.load(Ordering::Relaxed) & 1 << who as u32 != 0
 }
 
 /// Held until it is dropped.
@@ -71,6 +77,13 @@ pub fn is_alone() -> bool {
         && crate::ui::last_input().is_none_or(|t| t.elapsed().as_millis() >= hand_system::doze::Rules::DEVICE.quiet);
     #[cfg(not(feature = "doze"))]
     false
+}
+
+/// Until the next multiple of so many milliseconds since the start. Whoever only
+/// looks after something waits like this, so that all of them come round in the
+/// same wake and not in one each.
+pub fn round(every_ms: u64) -> Timer {
+    Timer::at(Instant::from_millis(hand_system::doze::next_round(Instant::now().as_millis(), every_ms)))
 }
 
 /// One bit for each who holds one now. `None`: nobody does.

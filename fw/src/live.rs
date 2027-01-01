@@ -369,7 +369,7 @@ pub async fn minutes() {
         match LIVE.lock(Cell::get).clock {
             Some(c) => Timer::after_micros(hand_system::doze::to_minute(unix_us(c))).await,
             None => {
-                Timer::after_secs(5).await;
+                crate::awake::round(5_000).await;
                 #[cfg(feature = "doze")]
                 doze::came(doze::Round::Minute);
                 // How long ago the receiver has tried is on a page.
@@ -518,8 +518,12 @@ pub async fn battery(bus: &'static Bus) {
             }
         }
         // A percent of the cell lasts for hours in sleep.
-        let rest = if is_alone() { 60 } else { 10 };
-        if let Either::Second(()) = select(Timer::after_secs(rest), LOOK.wait()).await {
+        let rest = async {
+            // The gauge does not like to be asked too often.
+            Timer::after_secs(1).await;
+            if is_alone() { crate::awake::round(60_000).await } else { Timer::after_secs(10).await }
+        };
+        if let Either::Second(()) = select(rest, LOOK.wait()).await {
             Timer::after_secs(1).await;
             if AGAIN.swap(false, Ordering::Relaxed) {
                 // SAFETY: only this task comes here.
@@ -530,8 +534,6 @@ pub async fn battery(bus: &'static Bus) {
             }
             println!("hand_gauge {:?}\nhand_gauge {:x?}", gauge.read().await, lesson.lock(Cell::get));
         }
-        // The gauge does not like to be asked too often.
-        Timer::after_secs(1).await;
     }
 }
 

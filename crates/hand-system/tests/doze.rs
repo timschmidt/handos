@@ -283,3 +283,21 @@ proptest! {
         prop_assert_eq!(count, now / 60_000_000);
     }
 }
+
+/// Those that only look after something come round together, and nobody waits
+/// longer than it wanted.
+#[test]
+fn rounds_fall_together() {
+    use hand_system::doze::next_round;
+    let mut wakes = std::collections::BTreeSet::new();
+    for (mut now, every) in [(3, 5_000), (1_777, 5_000), (59_000, 60_000), (4_999, 60_000), (5_000, 60_000)] {
+        while now < 600_000 {
+            let next = next_round(now, every);
+            assert!(next > now && next - now <= every);
+            wakes.insert(next);
+            now = next;
+        }
+    }
+    assert_eq!(wakes.len(), 120);
+    assert_eq!(next_round(7, 0), 8);
+}

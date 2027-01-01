@@ -82,6 +82,7 @@ pub async fn keep(bus: &'static Bus) {
             last = Some(status);
         }
         crate::dog::feed();
-        Timer::after_millis(CHECK_MS.into()).await;
+        // Never later than that after the last one.
+        crate::awake::round(CHECK_MS.into()).await;
     }
 }
