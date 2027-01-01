@@ -19,7 +19,7 @@ The device makes backups onto its card and can go back to one. Both are tried in
 - A new one counts only when it is whole. Until then, and if the card is full or is pulled out, the older ones stay as they were.
 - After each start, unlock the device once with your PIN. Before that it cannot make a backup.
 
-**Who can read it.** Vault, private notes, messages and the passwords of networks are sealed in the file just as in the device, and nothing opens them without your PIN in this device, or your recovery code in another one. Everything else, such as calendar, contacts and open notes, can be read by whoever has the card and the right program. So look after the card as after a paper diary.
+Who can read it? Vault, private notes, messages and the passwords of networks are sealed in the file just as in the device, and nothing opens them without your PIN in this device, or your recovery code in another one. Everything else, such as calendar, contacts and open notes, can be read by whoever has the card and the right program. So look after the card as after a paper diary.
 
 ### Going back
 
@@ -35,8 +35,8 @@ Afterwards computers have to be paired again. The place for the other version of
 
 Your PIN belongs to one device: a backup does not open on another one with it, nor on this one after all of it was erased. What opens it there is the recovery code that you had when the backup was made.
 
-- **With it:** choose the backup, then **Recovery code…**, and type it, then the PIN of the device in your hand. Everything opens, under that PIN. From then on the recovery code is that of the backup.
-- **Without it:** **Restore…** brings calendar, contacts, tasks, open notes, settings, hosts, games and apps. The vault, private notes, messages and passwords stay out, and nobody can ever open them, HandOS neither.
+- With it, choose the backup, then **Recovery code…**, and type it, then the PIN of the device in your hand. Everything opens, under that PIN. From then on the recovery code is that of the backup.
+- Without it, **Restore…** brings calendar, contacts, tasks, open notes, settings, hosts, games and apps. The vault, private notes, messages and passwords stay out, and nobody can ever open them, HandOS neither.
 
 The vault alone can also go to another device without a recovery code, by an [export](tools.md#vault) under a password of its own, as long as you can still open it here.
 

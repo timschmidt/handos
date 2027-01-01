@@ -230,6 +230,22 @@ fn what_was_exported_comes_in_elsewhere_and_is_known_at_home() {
     assert!(events(&s, TODAY + 1).contains(&"Swim late".to_string()));
 }
 
+/// As in a firmware that has no room for it.
+#[test]
+fn without_it_nothing_of_it_is_shown() {
+    let mut s = boot(&Disk::new(), Card::empty());
+    s.stage.sys.rest.lacks = &[Id::TakeIn];
+    assert!(s.helpers.lay("/me.vcf", PEOPLE.as_bytes()));
+    for app in ["calendar", "contacts", "tasks", "notes", "vault"] {
+        play(&mut s, &format!("open {app}; wait 300; key menu; wait 300"));
+        assert!(s.stage.says("Settings") || s.stage.says("New"), "{app}: no menu");
+        assert!(!s.stage.says("Export…"), "{app}");
+        play(&mut s, "key back");
+    }
+    open(&mut s, "me.vcf");
+    assert_ne!(s.stage.shell.screen(), Id::TakeIn);
+}
+
 struct Now;
 
 impl Env for Now {

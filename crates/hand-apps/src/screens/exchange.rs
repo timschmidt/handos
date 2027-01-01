@@ -6,7 +6,7 @@ use super::parts::choose;
 use super::pin::what;
 use super::vault::closed;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{ExchangeState, Handed, Intake, Lock, Part, Recipe, Record, SHORTEST_PASSWORD};
+use crate::services::{ExchangeState, Feature, Handed, Intake, Lock, Part, Recipe, Record, SHORTEST_PASSWORD};
 use hand_ui::font::{HEAD, SMALL, UI, UI_BOLD};
 use hand_ui::{Button, Edit, Ink, Menu, Rect, SCREEN, Str, Ui, icons, text};
 
@@ -232,8 +232,16 @@ pub fn hand_out(what: Record) -> Nav {
     Nav::Go(Id::HandOut, what as u32)
 }
 
+/// A firmware that has no room for it goes without all of these pages.
+pub fn works(cx: &Cx<'_>) -> bool {
+    cx.sys.built(Feature::App(Id::TakeIn))
+}
+
 /// The same item in the menus of four apps.
 pub fn menu(cx: &Cx<'_>, m: &mut Menu, command: u16) {
+    if !works(cx) {
+        return;
+    }
     m.group().item(cx.s.export, 'E', command);
 }
 

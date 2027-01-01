@@ -14,7 +14,7 @@ use hand_pim::phone::Digits;
 /// Whether there is any of this.
 pub(super) const CELLULAR: bool = cfg!(feature = "cellular");
 /// Conversations by text message.
-pub const NUMBERS: usize = if CELLULAR { 48 } else { 0 };
+pub const NUMBERS: usize = if CELLULAR { 32 } else { 0 };
 /// Where they begin.
 pub(super) const TEXTS: usize = POST + FRIENDS;
 /// So many are always for those whom the owner has not answered: whoever writes next finds a place.

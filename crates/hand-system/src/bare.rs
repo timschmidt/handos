@@ -94,7 +94,8 @@ pub struct Bare {
     /// says as long as this stands.
     pub testing: Option<Test>,
     /// Apps that cannot work here at all, though this firmware has them: the
-    /// recorder where there is no microphone.
+    /// recorder where there is no microphone. With `TakeIn` all of
+    /// `hand_apps::screens::exchange` goes.
     pub lacks: &'static [Id],
     /// The terminal reaches something without a network.
     pub local_console: bool,

@@ -893,6 +893,10 @@ pub static PAINTER: Signal<Cs, &'static mut map::Painter> = Signal::new();
 /// Write a file, compare it, remove it and tell the times.
 pub static TRY: Signal<Cs, ()> = Signal::new();
 
+/// Whether records come from files of the card and go there. That takes 100 KB of
+/// flash, for which the slot has no room beside Bluetooth or the modem.
+pub const TAKES_RECORDS: bool = !cfg!(any(feature = "bluetooth", feature = "cellular"));
+
 /// Never both at once: for the one the services have let go of the card.
 static IS_AT_WORK: AtomicBool = AtomicBool::new(false);
 
@@ -1398,7 +1402,7 @@ impl Desk {
             }
             return Some(Work::Idle);
         }
-        if sys.exchange_wants() {
+        if TAKES_RECORDS && sys.exchange_wants() {
             if memory::is_room_lost() {
                 sys.exchange_has_no_memory();
                 return Some(Work::Changed);

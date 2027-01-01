@@ -5,7 +5,7 @@ use super::parts::{Chosen, choose, over, restore_list, save_list};
 use super::pictures::ASKED;
 use super::pin::what;
 use super::rename::What;
-use super::{Id, launcher};
+use super::{Id, exchange, launcher};
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::services::{Carried, Feature, FolderState, Lock, Part};
 use crate::strings::size;
@@ -109,7 +109,8 @@ impl Files {
         // Text is what any file can be shown as.
         let own = usize::from(app.is_empty());
         let names = [&*app, cx.s.as_text, cx.s.as_note];
-        choose(cx, WITH + own as u16, names[own..].iter().copied(), None);
+        let end = names.len() - usize::from(!exchange::works(cx));
+        choose(cx, WITH + own as u16, names[own..end].iter().copied(), None);
     }
 }
 

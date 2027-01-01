@@ -10,6 +10,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
 use hand_apps::{
+    Id,
     services::{Crash, Damage, Radio, Reference, Settings as _},
     strings::EN,
 };
@@ -243,6 +244,9 @@ pub fn start() -> System {
     rest.lights = true;
     rest.can_light = true;
     rest.can_locate = true;
+    if !card::TAKES_RECORDS {
+        rest.lacks = &[Id::TakeIn];
+    }
     motion::remember(&mut rest);
     // Of the radios LoRa only listens. `sound` says when it works.
     rest.radios[Radio::Gps as usize] = Some(false);
