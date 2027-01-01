@@ -350,7 +350,8 @@ impl Screen for IconEdit {
         draw_keycap(&mut ui.c, 92, y + 3, "E S D F", Ink::Black);
         ui.c.label(140, y + 7, 92, s.moves, &SMALL, Ink::Black);
         draw_keycap(&mut ui.c, 92, y + 19, s.space_key, Ink::Black);
-        ui.c.label(140, y + 23, 92, s.turns_pixel, &SMALL, Ink::Black);
+        let x = 140.max(92 + SMALL_BOLD.width(s.space_key) + 12);
+        ui.c.label(x, y + 23, 232 - x, s.turns_pixel, &SMALL, Ink::Black);
         let place: Str<8> = text!("{}, {}", self.at.0 + 1, self.at.1 + 1);
         ui.c.label_right(232, y + 7, 224, &place, &SMALL, Ink::Black);
         ui.set_mode(Mode::Keys);
@@ -471,7 +472,7 @@ impl Screen for AppPage {
         let half = if tenth(n.limit) % 10 == 0 { Str::<4>::new() } else { text!(".{}", tenth(n.limit) % 10) };
         let (used, limit) = (tenth(n.memory), tenth(n.limit) / 10);
         let of: Str<24> = text!("{}.{} {} {limit}{half} MB", used / 10, used % 10, s.of);
-        ui.c.label_right(232, y + 6, 224, &of, &SMALL, Ink::Black);
+        ui.c.label_right(232, y + 6, 70, &of, &SMALL, Ink::Black);
         ui.c.label(8, y + 23, 224, s.saved_data, &UI, Ink::Black);
         let saved = if n.saved == 0 { s.nothing_word.into() } else { crate::strings::size(n.saved.into()) };
         ui.c.label_right(232, y + 24, 224, &saved, &SMALL, Ink::Black);

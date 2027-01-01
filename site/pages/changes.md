@@ -6,6 +6,7 @@ This is the short form. The [log for developers](../../docs/STATUS.md) has every
 
 ## 2027-01-01
 
+- **HandOS speaks German and French** if you want: [Settings, Language & region, Language](../../docs/guide/first-start.md#the-language). And the keyboard types ä, é and ß. In the simulator; not yet tried on the device.
 - **On the page [Try it](../try/try.html) ghosting is a choice:** a switch under the device shows every picture clean, and the browser remembers it.
 - **Maps of whole regions with two commands:** `cargo xtask maps get michigan` downloads and builds one, `cargo xtask maps send michigan` copies it onto the card. Michigan has 191 MB.
 - **Backups onto the card, and back again.** One each night, or at once. On the device one came by itself, and going back to one worked.

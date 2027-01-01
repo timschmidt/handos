@@ -68,7 +68,7 @@ impl Screen for Vpn {
         if !v.host.is_empty() {
             line(ui, &mut y, s.vpn_endpoint, &server(&v));
             line(ui, &mut y, s.vpn_address, &v.address);
-            let agreed: Str<24> = v.agreed.map_or(s.vpn_never.into(), |m| text!("{} {}", s.age(m), s.ago));
+            let agreed: Str<32> = v.agreed.map_or(s.vpn_never.into(), |m| s.ago(m));
             line(ui, &mut y, s.vpn_agreed, &agreed);
             line(ui, &mut y, s.vpn_bytes[0], &size(v.came));
             line(ui, &mut y, s.vpn_bytes[1], &size(v.went));

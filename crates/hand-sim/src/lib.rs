@@ -14,6 +14,7 @@ pub mod boards;
 pub mod card;
 pub mod flash;
 pub mod jukebox;
+pub mod languages;
 pub mod local;
 pub mod machine;
 pub mod neighbours;

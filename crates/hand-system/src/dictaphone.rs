@@ -109,6 +109,11 @@ pub struct Dictaphone<'m> {
 }
 
 impl<'m> Dictaphone<'m> {
+    /// What a recording without a name is called, in another language.
+    pub(crate) fn set_word(&mut self, word: &'static str) {
+        self.word = word;
+    }
+
     #[must_use]
     pub fn new(rows: &'m mut Takes, word: &'static str) -> Self {
         Self {

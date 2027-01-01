@@ -10,7 +10,7 @@
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::Notice;
 use hand_apps::services::Arriving;
-use hand_apps::strings::Strings;
+use hand_apps::strings::{EN, Strings};
 use hand_fs::{BlockDevice, DirEntry, Error, Volume};
 use hand_rune_abi::calls::Permissions;
 use hand_rune_abi::package::{self, BadPackage, FILE_MAX, Icon, Manifest, Package};
@@ -143,8 +143,9 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
 
     fn take_package(&mut self, p: &Package<'_>) -> Result<(), &'static str> {
         let (m, s) = (&p.manifest, self.words);
+        // In a file its name is English, in whatever language the screens are.
         // "All" is none of them, and what is unknown is a tool.
-        let known = s.categories.iter().skip(1).position(|c| c.eq_ignore_ascii_case(&m.category));
+        let known = EN.categories.iter().skip(1).position(|c| c.eq_ignore_ascii_case(&m.category));
         let new = Arrival {
             name: &m.name,
             source: p.source,
@@ -176,7 +177,7 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
         let (Some(p), Some(part)) = (rune.shelf.get(id).filter(|p| !p.head.foreign), rune.text(id)) else {
             return Err(s.card_troubles[hand_apps::services::Trouble::Gone as usize]);
         };
-        let category = s.categories.get(usize::from(p.head.category)).copied().unwrap_or(s.categories[3]);
+        let category = EN.categories.get(usize::from(p.head.category)).copied().unwrap_or(EN.categories[3]);
         let manifest = Manifest {
             id: package::id_of(&p.head.name),
             name: p.head.name.trim().into(),

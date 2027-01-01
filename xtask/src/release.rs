@@ -281,6 +281,7 @@ impl Builder<'_> {
         let out = dir.join("rune.bin");
         let mut c = Command::new("python3");
         c.current_dir(root()).args(["-B", "tools/rune_image.py"]).arg(self.esp.objcopy()).arg(&elf).arg(&out);
+        c.arg(crate::words::tables(&dir.join("words"))?);
         done(&mut c, "tools/rune_image.py made no image")?;
         Ok(out)
     }

@@ -88,7 +88,7 @@ impl Post {
         let said: Str<32> = match p.said {
             PostSaid::Nothing => s.post_said[0].into(),
             PostSaid::Soon => s.post_said[1].into(),
-            PostSaid::Ago(m) => text!("{} {} {}", s.post_said[2], s.age(m), s.ago),
+            PostSaid::Ago(m) => text!("{} {}", s.post_said[2], s.ago(m)),
         };
         ui.c.label_right(232, y, 110, &said, &SMALL, Ink::Black);
         draw_digits(&mut ui.c, y + 15, &p.address, &UI_BOLD);
@@ -215,7 +215,7 @@ impl Screen for WriteTo {
         // The digits again in fours, to compare them with what was read out.
         let digits = self.address.chars().filter(char::is_ascii_hexdigit).count();
         let count: Str<24> = text!("{digits} {} {DIGITS}", s.of);
-        ui.c.label_right(232, 78, 60, &count, &SMALL, Ink::Black);
+        ui.c.label_right(232, 78, 56, &count, &SMALL, Ink::Black);
         let mut plain: Str<48> = Str::new();
         self.address.chars().filter(char::is_ascii_hexdigit).for_each(|c| plain.push(c));
         draw_digits(&mut ui.c, 78, &plain, &UI);

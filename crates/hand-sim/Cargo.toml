@@ -54,6 +54,9 @@ tools = []
 [dependencies]
 hand-ui = { path = "../hand-ui" }
 hand-apps = { path = "../hand-apps" }
+# Here all languages are part of the program.
+hand-languages = { path = "../hand-languages" }
+hand-words = { path = "../hand-words" }
 hand-rune-abi = { path = "../hand-rune-abi" }
 hand-blue = { path = "../hand-blue" }
 hand-hid = { path = "../hand-hid" }

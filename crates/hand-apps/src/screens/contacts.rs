@@ -293,7 +293,7 @@ impl Screen for ContactCard {
         let company = title_of(cx, Field::Company, self.id, "");
         ui.c.label(70, 58, 164, &company, &SMALL, Ink::Black);
         if let Some((minutes, hops)) = p.heard {
-            let line: Str<64> = text!("{}: {} {} {}, {}", s.mesh, s.heard, s.age(minutes), s.ago, hops_text(s, hops));
+            let line: Str<64> = text!("{}: {} {}, {}", s.mesh, s.heard, s.ago(minutes), hops_text(s, hops));
             ui.c.label(70, 73, 164, &line, &SMALL, Ink::Black);
         }
         let mut nav = Nav::Stay;

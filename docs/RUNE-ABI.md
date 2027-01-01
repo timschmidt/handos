@@ -40,8 +40,9 @@ HandOS reads the reference where it lies in flash, also while no Rune runs. Befo
 |---|---|---|
 | `read`, `read-bold`, `read-large`, `read-large-bold` | the faces of books | books have the letters of the interface |
 | `lexicon` | words that the rules of speech get wrong | speech goes by the rules |
+| `words-de`, `words-fr` | the words of the screens in German and French, packed: `crates/hand-words` | the screens are English, and a line says why |
 
-**Who lets go.** An update asks (`rest` in `fw/src/rune.rs`): the interface ends Rune and forgets the reference and the pieces, and the voice gives back the lexicon, if need be in the middle of a text. Only when both have said so the first sector is erased. If one does not answer within five seconds, nothing is written. Whoever adds something that points into the image takes it back at the same place.
+**Who lets go.** An update asks (`rest` in `fw/src/rune.rs`): the interface ends Rune and forgets the reference and the pieces, and the voice gives back the lexicon, if need be in the middle of a text. Only when both have said so the first sector is erased. If one does not answer within five seconds, nothing is written. The words of a language are copied into memory, so nothing of them points there. They lie in the last 96 KB of Rune's window, and `Start` names a smaller heap then, still as large as the image asks for. Whoever adds something that points into the image takes it back at the same place.
 
 `Start`: version; words in the link block; pointer to the link block; pointer to the heap block, aligned to 16; its bytes; then five functions of the C kind:
 

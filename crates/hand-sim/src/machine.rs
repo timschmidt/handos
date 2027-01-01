@@ -8,6 +8,7 @@ use crate::boards::Boards;
 use crate::card::Card;
 use crate::flash::Flash;
 use crate::jukebox::Jukebox;
+use crate::languages;
 use crate::local::{Local, Start};
 use crate::neighbours::{Neighbours, TIMING};
 use crate::net::Fetcher;
@@ -996,8 +997,9 @@ impl<R: Outside> Machine for Real<R> {
                 Job::Picture(p, look) => {
                     block_on(h.painter.paint(&mut h.easel, &mut h.maps.with(h.card.as_mut()), p, look))
                 }
-                Job::Names { what, near } => {
-                    block_on(h.painter.look_up(Some(&mut h.easel), &mut h.maps.with(h.card.as_mut()), what, near))
+                Job::Names { what, near, words } => {
+                    let mut files = h.maps.with(h.card.as_mut());
+                    block_on(h.painter.look_up(Some(&mut h.easel), &mut files, what, near, words))
                 }
                 // Without a card there is nothing to find, and nothing to forget.
                 Job::Kept(p) => match h.card.as_mut() {
@@ -1421,6 +1423,7 @@ impl<S: Machine> Sim<S> {
     /// between the two rings at once.
     pub fn at((mut sys, mut helpers): (S, S::Helpers), start: i64) -> Self {
         let _ = sys.set_time(&mut helpers, start, Zone::Floating, 0);
+        languages::follow(&mut sys);
         Self {
             stage: Stage::with(sys),
             helpers,
@@ -1474,6 +1477,9 @@ impl<S: Machine> Sim<S> {
     pub fn beat(&mut self) {
         let s = &mut self.stage;
         s.sys.look_at(s.shell.screen());
+        if languages::follow(&mut s.sys) {
+            s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+        }
         if let Some(t) = self.told.and_then(|told| s.sys.outside().new_time(told)) {
             let m = t.moment();
             self.start = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60 - (s.now / 1000) as i64;

@@ -22,6 +22,13 @@ pub struct Pieces {
 /// The names of the faces, in the order of [`Faces::open`].
 const FACES: [&str; 4] = ["read", "read-bold", "read-large", "read-large-bold"];
 
+/// The words of a language, packed, if this image has them.
+#[must_use]
+pub fn words<'a>(image: &'a [u8], code: &str) -> Option<&'a [u8]> {
+    let name: hand_ui::Str<16> = hand_ui::text!("words-{code}");
+    hand_rune_abi::image::piece(image, &name).filter(|(bytes, sum)| crc32(0, bytes) == *sum).map(|p| p.0)
+}
+
 impl Pieces {
     /// Without an image.
     pub const NONE: Self = Self { faces: None, lexicon: None };

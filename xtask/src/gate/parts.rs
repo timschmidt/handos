@@ -64,11 +64,19 @@ pub fn made(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     if !run(&["samples", "--check"])? {
         return Ok(End::Failed("cargo xtask samples --check".into()));
     }
+    if !run(&["words", "--check"])? {
+        return Ok(End::Failed("cargo xtask words --check".into()));
+    }
+    // That stops nobody: it is for the next person who translates.
+    let remark = match crate::words::check()?.0.len() {
+        0 => String::new(),
+        n => format!("{n} texts are not translated: cargo xtask words"),
+    };
     if let Err(why) = Xtensa::find() {
         return Ok(End::Not(format!("list of licences: {why}")));
     }
     let good = run(&["licences", "--check"])?;
-    Ok(if good { End::Passed(String::new()) } else { End::Failed("cargo xtask licences --check".into()) })
+    Ok(if good { End::Passed(remark) } else { End::Failed("cargo xtask licences --check".into()) })
 }
 
 pub fn rune(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
@@ -214,7 +222,11 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         } else {
             continue;
         };
-        if !log.run(c.arg(&elf).arg(&image))? {
+        c.arg(&elf).arg(&image);
+        if name == "rune" {
+            c.arg(crate::words::tables(&gate.dir.join("words"))?);
+        }
+        if !log.run(&mut c)? {
             failed.push(format!("{name}: no image"));
             continue;
         }

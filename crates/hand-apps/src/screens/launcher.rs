@@ -5,7 +5,7 @@ use super::Id;
 use super::terminal::page_of_link;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::services::{Feature, Part, Program, unread};
-use crate::strings::Strings;
+use crate::strings::{EN, Strings, starts_with};
 use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI};
 use hand_ui::tokens::layout::{LAUNCHER_CELL_H as CELL_H, LAUNCHER_CELL_W as CELL_W};
@@ -126,10 +126,11 @@ pub fn name(cx: &Cx<'_>, app: usize) -> Str<24> {
 }
 
 /// The first screen of the app with this name in the launcher, in the language
-/// of `s`; programs in Rune are not among them.
+/// of `s` or in English, which a program may know only; programs in Rune are
+/// not among them.
 pub fn by_name(name: &str, s: &Strings, has: impl Fn(Part) -> bool) -> Option<(Id, u32)> {
     let is = |n: &str| n.chars().flat_map(char::to_lowercase).eq(name.trim().chars().flat_map(char::to_lowercase));
-    let (app, _) = APPS.iter().zip(&s.apps).find(|a| is(a.1))?;
+    let (app, _) = APPS.iter().zip(&EN.apps).chain(APPS.iter().zip(&s.apps)).find(|a| is(a.1))?;
     Some((app.screen.filter(|_| app.needs.is_none_or(has))?, 0))
 }
 
@@ -202,12 +203,6 @@ impl LookUp {
             find(&self.typed)
         })
     }
-}
-
-/// Without regard to case.
-pub(super) fn starts_with(name: &str, start: &str) -> bool {
-    let mut n = name.chars().flat_map(char::to_lowercase);
-    start.chars().flat_map(char::to_lowercase).all(|c| n.next() == Some(c))
 }
 
 #[derive(Default)]
@@ -363,10 +358,12 @@ impl Screen for Launcher {
                 // Three of them leave room for the letters of a list.
                 if UI.width(&label) <= w - 4 {
                     ui.c.label_centre(x + w / 2, y + 47, w - 4, &label, &UI, ink);
+                } else if SMALL.width(&label) <= w - 4 {
+                    ui.c.text_centre(x + w / 2, y + 48, &label, &SMALL, ink);
                 } else {
                     ui.c.text_fit(x + 4, y + 47, w - 8, &label, &UI, ink);
                 }
-            } else if SMALL.width(&label) <= w - 4 {
+            } else if SMALL.width(&label) <= w - 2 {
                 ui.c.text_centre(x + w / 2, y + 48, &label, &SMALL, ink);
             } else {
                 ui.c.text_fit(x + 4, y + 48, w - 8, &label, &SMALL, ink);
@@ -448,12 +445,14 @@ mod tests {
         let mut go = |c, now| l.letter(c, now, names.len(), |i| names[i]);
         assert_eq!(go('c', 0), Some(0));
         assert_eq!(go('o', 200), Some(1));
-        // "cou" fits nothing: u starts a new word.
-        assert_eq!(go('u', 400), None);
+        // "cox" fits nothing: x starts a new word.
+        assert_eq!(go('x', 400), None);
         assert_eq!(go('c', 3000), Some(0));
         assert_eq!(go('A', 3100), Some(0));
         assert_eq!(go('l', 3200), Some(0));
         assert_eq!(go('c', 3300), Some(2));
         assert_eq!(go('ü', 9000), Some(3));
+        // Without its dots too: they take another key.
+        assert_eq!(go('u', 12_000), Some(3));
     }
 }

@@ -200,13 +200,17 @@ impl Screen for PowerPast {
         let at = |hour: usize| HOURS_X + hour as i32 * HOURS_W / hours as i32;
         let days = hours / 24;
         if cx.sys.knows_time() {
-            // The last day of a week has no room beside "Now".
+            let wide = |c: &Canvas<'_>, t: &str, room| c.face_for(&SMALL, t, room).width(t);
+            let end = HOURS_X + HOURS_W + 1 - wide(c, s.now_word, 48);
             for d in 0..days.min(6) {
-                let day = (usize::from(now.weekday) + 7 - (days - d)) % 7;
-                c.label(at(d * 24), 138, at(24) - at(0), s.weekday(day as u8), &SMALL, Ink::Black);
+                let day = s.weekday(((usize::from(now.weekday) + 7 - (days - d)) % 7) as u8);
+                // The last days of a week have no room beside "Now".
+                if at(d * 24) + wide(c, day, at(24) - at(0)) <= end {
+                    c.label(at(d * 24), 138, at(24) - at(0), day, &SMALL, Ink::Black);
+                }
             }
         }
-        c.label_right(HOURS_X + HOURS_W + 1, 138, 32, s.now_word, &SMALL, Ink::Black);
+        c.label_right(HOURS_X + HOURS_W + 1, 138, 48, s.now_word, &SMALL, Ink::Black);
         let radio = |r| cx.sys.radio(r).on.is_some();
         let there = |w: Was| match w {
             Was::Used | Was::Usb => true,

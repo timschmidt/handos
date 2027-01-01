@@ -13,6 +13,20 @@ A later version will also ask for the region and the name of the LoRa radio. In 
 
 ![A step of the first start](../../design/screens/11-setup.png)
 
+The first step also has a button with **English** on it, at the lower left: it asks for the language.
+
+## The language
+
+HandOS speaks English, German and French: **Deutsch** and **Français**. Choose at the first start, or later in **Settings**, **Language & region**, **Language**. The pages change at once. From German to French, or back, it changes with the next start, and a line says so.
+
+- Names of months and days and the order of a date follow the language. 12 or 24 hours, km or miles, and the decimal sign stay what you set on the same page.
+- In Home and in the search you can also type the English name of an app.
+- The voice of **Speak the screen** knows only English. While it is on, all pages are English.
+- Some things stay English in every language: this guide, the names of countries, the [reference of Rune](rune.md), what your own apps say, and reports for developers.
+- German and French lie beside your own apps in the memory of the device. If that part is missing or from another version, the pages are English and a line says so. Installing the last update again brings it back.
+
+How to type ä, é or ß: [Keys and touch](keys-and-touch.md#letters-with-accents).
+
 ## Choosing a line
 
 Tap it, or go up and down with the arrows and press `⏎`. This keyboard has no arrow keys: press `alt` twice, and `E` `S` `D` `F` are arrows. While you type in a field, press `mic` twice for that. The chapter [Keys and touch](keys-and-touch.md) explains it.

@@ -431,7 +431,7 @@ fn setup_asks_which_model_it_is() {
     }
     // The settings say the same with the same numbers.
     let rows = &hand_apps::strings::EN.sound;
-    let of = |i: i32| rows[6].options[i as usize];
+    let of = |i: i32| rows[6].options()[i as usize];
     assert_eq!([0, MODEL_AUDIO, MODEL_4G].map(of), ["Not known", "Audio", "4G"]);
 }
 

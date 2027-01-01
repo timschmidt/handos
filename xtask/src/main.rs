@@ -13,6 +13,7 @@ mod sign;
 mod site;
 mod soak;
 mod web;
+mod words;
 mod zones;
 
 const HELP: &str = "\
@@ -59,6 +60,10 @@ cargo xtask reference examples [PAGE] run its examples with the real Rune (needs
 cargo xtask reference rune            take the documentation of the standard functions
                                       out of Rune again (needs Rust 1.100)
 cargo xtask samples [--check]         pack the apps in apps/ for the firmware
+cargo xtask words                     bring the files of languages/ to the words of the source,
+                                      and list what is not translated yet
+cargo xtask words --check             only list it
+cargo xtask words --tables FOLDER     the languages as the device reads them
 cargo xtask install-page [--release FILE.hup]
                                       build the program of the page Install into target/site,
                                       with a release that is signed by the key in HANDOS_KEY
@@ -108,6 +113,7 @@ fn main() -> anyhow::Result<()> {
         Some((&"licences", rest)) => licences::run(rest),
         Some((&"reference", rest)) => reference::run(rest),
         Some((&"samples", rest)) => samples::run(rest),
+        Some((&"words", rest)) => words::run(rest),
         Some((&"release", rest)) => release::run(rest),
         Some((&"sign", rest)) => sign::run(rest),
         Some((&"web", rest)) => web::run_command(rest),

@@ -291,10 +291,15 @@ pub async fn run() {
     let (sys, shell, narrator) = PARTS.wait().await;
     // Now, as the stack that these were built on lay there too.
     memory::give_back(&mut sys.map, &mut sys.next_list);
+    let ms = || Instant::now().as_millis();
+    // Before anything is drawn: the first page is the one that still stands on
+    // the glass, in the language of the owner.
+    let mut apps = Apps::default();
+    if apps.speak(sys) {
+        shell.notify(sys, Notice::Changed, ms());
+    }
     let canvas = CANVAS.take();
     canvas.clear(false);
-    let ms = || Instant::now().as_millis();
-    let mut apps = Apps::default();
     apps.prepare();
     let mut since = None;
     let mut last = Instant::MIN;
@@ -497,8 +502,10 @@ pub async fn run() {
         apart(|| sound::say(sys, narrator, ms()));
         laps.end(Part::Tick);
         let ask = !glides || asked.elapsed() >= BEAT;
-        if (ask || called || apps.is_active()) && apart(|| apps.step(sys)) {
-            shell.notify(sys, Notice::Changed, ms());
+        if (ask || called || apps.is_active())
+            && let Some(n) = apart(|| apps.step(sys))
+        {
+            shell.notify(sys, n, ms());
         }
         laps.end(Part::Rune);
         if ask {

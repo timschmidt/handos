@@ -17,6 +17,7 @@ embedded-storage-async = "0.4.1"
 flate2 = "1"
 getrandom = "0.4"
 hand-install = { path = "../crates/hand-install", features = ["sim"] }
+hand-languages = { path = "../crates/hand-languages", features = ["make"] }
 hand-map = { path = "../crates/hand-map" }
 hand-pim = { path = "../crates/hand-pim" }
 hand-reference = { path = "../crates/hand-reference" }
@@ -24,6 +25,7 @@ hand-settings = { path = "../crates/hand-settings" }
 hand-rune-abi = { path = "../crates/hand-rune-abi" }
 hand-ui = { path = "../crates/hand-ui" }
 hand-update = { path = "../crates/hand-update", features = ["sign"] }
+hand-words = { path = "../crates/hand-words" }
 md-5 = "0.11"
 osmpbf = "0.3.8"
 rayon = "1.10"

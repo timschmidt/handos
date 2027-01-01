@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Make the file for the partition `rune` from the linked image.
 
-  rune_image.py OBJCOPY handos-rune OUT.bin
+  rune_image.py OBJCOPY handos-rune OUT.bin [WORDS]
 
 Behind the image it puts the pieces: data of HandOS that the firmware has no
-room for and can do without for a while (docs/RUNE-ABI.md). It fills in the
+room for and can do without for a while (docs/RUNE-ABI.md). The languages of
+the screens are among them: from the folder WORDS, or without one from
+`cargo xtask words --tables`. It fills in the
 length at byte 20 and puts the SHA-256 behind the end, as fw/src/rune.rs
 expects them. tools/install.py --rune writes the file over USB,
 unsigned: only a firmware in development starts it. `cargo xtask sign update
@@ -14,6 +16,7 @@ import hashlib
 import struct
 import subprocess
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -49,7 +52,17 @@ def with_pieces(image, pieces):
     return image + lines + rest + bytes(-len(rest) % 4)
 
 
-def main(objcopy, elf, out):
+def words(folder=None):
+    """The packed languages, by the names of their pieces."""
+    if folder is not None:
+        return {f"words-{f.stem}": f.read_bytes() for f in sorted(Path(folder).glob("*.words"))}
+    with tempfile.TemporaryDirectory() as made:
+        make = ["cargo", "run", "-q", "-p", "xtask", "--", "words", "--tables", made]
+        subprocess.run(make, cwd=ROOT, check=True)
+        return words(made)
+
+
+def main(objcopy, elf, out, folder=None):
     subprocess.run([objcopy, "-O", "binary", elf, out], check=True)
     with open(out, "rb") as f:
         image = bytearray(f.read())
@@ -66,7 +79,8 @@ def main(objcopy, elf, out):
     if version & 0xFFFF < 4 or struct.unpack_from("<2I", image, LIST_AT) != (0, 0):
         sys.exit("the image has no place for the list of pieces")
     linked = len(image)
-    image = with_pieces(image, {name: (ROOT / file).read_bytes() for name, file in PIECES.items()})
+    pieces = {name: (ROOT / file).read_bytes() for name, file in PIECES.items()} | words(folder)
+    image = with_pieces(image, pieces)
     struct.pack_into("<I", image, 20, len(image))
     image += hashlib.sha256(image).digest()
     if len(image) > ROOM:
@@ -78,8 +92,8 @@ def main(objcopy, elf, out):
     print(f"its own variables {ram} bytes, stack {stack}, heap at least {heap}, starts at {entry:#x}")
     print(f"the reference {size} bytes at {at:#x}")
     print(f"the motion sensor's program {long} bytes at {from_:#x}")
-    print(f"{len(PIECES)} pieces for HandOS, {len(image) - linked - 32} bytes at {linked:#x}")
+    print(f"{len(pieces)} pieces for HandOS, {len(image) - linked - 32} bytes at {linked:#x}")
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:]) if len(sys.argv) == 4 else sys.exit(__doc__)
+    main(*sys.argv[1:]) if len(sys.argv) in (4, 5) else sys.exit(__doc__)

@@ -2,6 +2,7 @@
 """Does rune_image.py write the pieces as crates/hand-rune-abi, src/image.rs, reads them?"""
 import struct
 import sys
+import tempfile
 import unittest
 import zlib
 from pathlib import Path
@@ -25,6 +26,12 @@ class Pieces(unittest.TestCase):
             self.assertEqual(line[:16], name.encode().ljust(16, b"\0"))
             self.assertEqual((image[from_ : from_ + length], sum_), (data, zlib.crc32(data)))
             self.assertEqual(from_ % 4, 0)
+
+    def test_the_languages_are_among_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            for code in ("fr", "de"):
+                (Path(d) / f"{code}.words").write_bytes(code.encode())
+            self.assertEqual(rune_image.words(d), {"words-de": b"de", "words-fr": b"fr"})
 
     def test_the_files_are_there(self):
         for file in rune_image.PIECES.values():

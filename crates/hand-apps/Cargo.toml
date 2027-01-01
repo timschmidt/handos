@@ -19,6 +19,8 @@ workspace = true
 
 [dependencies]
 hand-ui = { path = "../hand-ui" }
+# What a list of words is, so that another language can take its place.
+hand-words = { path = "../hand-words" }
 hand-hid = { path = "../hand-hid" }
 # The licence texts that must be shown.
 hand-about = { path = "../hand-about" }
@@ -40,5 +42,6 @@ libm = "0.2"
 [dev-dependencies]
 # The pictures show the whole list, whichever features the tests are built with.
 hand-about = { path = "../hand-about", features = ["bluetooth"] }
+hand-languages = { path = "../hand-languages", features = ["make"] }
 png = "0.18"
 proptest = { version = "1.11", default-features = false, features = ["std"] }

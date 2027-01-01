@@ -82,8 +82,10 @@ fn line(c: &mut Canvas<'_>, g: &Bricks, s: &crate::strings::Strings) {
     let y = CONTENT.y;
     c.fill(Rect::new(0, y + LINE - 1, CONTENT.w, 1), Ink::Black);
     let x = c.label(6, y + 5, 226, s.game_score, &UI, Ink::Black) + UI.width(" ");
-    c.label(x, y + 5, 232 - x, &grouped(g.score()), &UI_BOLD, Ink::Black);
-    c.label_centre(134, y + 5, 208, &text!("{} {}", s.blocks_level, g.level()) as &Str<16>, &UI, Ink::Black);
+    let end = c.label(x, y + 5, 232 - x, &grouped(g.score()), &UI_BOLD, Ink::Black);
+    let level: Str<16> = text!("{} {}", s.blocks_level, g.level());
+    let middle = 134.max(end + 8 + c.face(&UI).width(&level) / 2);
+    c.label_centre(middle, y + 5, 208, &level, &UI, Ink::Black);
     // The lives as balls: that is what one loses.
     let (mut x, mut n) = (CONTENT.w - 5, i32::from(g.lives()));
     if n > 5 {

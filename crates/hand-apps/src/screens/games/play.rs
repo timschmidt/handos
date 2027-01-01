@@ -22,7 +22,7 @@ use hand_games::shelf::Game;
 use hand_games::{Advance, Input, Session, Shelf, StepClock, ms_to_steps};
 use hand_ui::font::{Font, UI, UI_BOLD};
 use hand_ui::tokens::layout;
-use hand_ui::{BAR_TOP, Button, CONTENT, Ink, Menu, Rect, Str, Switch, Ui, text};
+use hand_ui::{Button, CONTENT, Ink, Menu, Rect, Str, Switch, Ui, text};
 
 /// Between two pictures of a game that moves.
 pub const PICTURE_MS: u64 = 90;
@@ -421,5 +421,5 @@ pub fn say_paused(ui: &mut Ui<'_>, t: &Table<'_>, middle: i32) {
 
 /// A small number at the right of the command bar.
 pub fn bar_number(ui: &mut Ui<'_>, n: &str) {
-    ui.c.label_right(232, BAR_TOP + 13, 224, n, &UI_BOLD, Ink::Black);
+    ui.bar_number(n);
 }

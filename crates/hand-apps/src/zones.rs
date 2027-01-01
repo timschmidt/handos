@@ -69,14 +69,14 @@ impl Place {
         }
     }
 
-    /// "UTC+1, summer +2"
+    /// "UTC+1, summer +2", with the word for summer.
     #[must_use]
-    pub fn hours(&self) -> Str<32> {
+    pub fn hours(&self, summer: &str) -> Str<32> {
         let r = self.clock();
         let mut out = Str::from("UTC");
         hours(&mut out, r.standard);
         if let Some(s) = r.summer {
-            out.push_str(", summer ");
+            _ = write!(out, ", {summer} ");
             hours(&mut out, s.offset);
         }
         out
@@ -337,7 +337,7 @@ mod tests {
             assert_eq!(p.country().is_empty(), &*p.city() == "UTC");
             assert_eq!(Place::chosen(p.pref()).map(Place::pref), Some(p.pref()));
         }
-        let hours = |name| Place::chosen(by_name(name).unwrap()).unwrap().hours();
+        let hours = |name| Place::chosen(by_name(name).unwrap()).unwrap().hours("summer");
         assert_eq!(&*hours("Europe/Oslo"), "UTC+1, summer +2");
         assert_eq!(&*hours("Europe/Dublin"), "UTC, summer +1");
         assert_eq!(&*hours("Asia/Kolkata"), "UTC+5:30");

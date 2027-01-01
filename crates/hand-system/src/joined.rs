@@ -89,6 +89,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     #[cfg(feature = "cellular")]
     pub(crate) cell: crate::cell::Handset,
     pub rest: R,
+    /// To change them: [`Device::set_words`](hand_apps::services::Device::set_words).
     pub words: &'static Strings,
     pub(crate) clocks: Bells,
     /// Milliseconds since the start.
@@ -1475,7 +1476,18 @@ forward!(rest: Device {
     act(a: Action);
     set_usb(u: UsbUse);
     &on_usb() -> bool;
-    = fn minutes_up(&self) -> u32 {
+    = fn words(&self) -> &'static Strings {
+        self.words
+    }
+    fn set_words(&mut self, words: &'static Strings) {
+        self.words = words;
+        self.rest.set_words(words);
+        self.organiser.set_words(words);
+        self.map.set_words(words);
+        self.console.set_inside(words);
+        self.dictaphone.set_word(words.recording);
+    }
+    fn minutes_up(&self) -> u32 {
         u32::try_from(self.ms / 60_000).unwrap_or(u32::MAX)
     }
     fn built(&self, f: Feature) -> bool {

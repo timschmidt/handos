@@ -406,7 +406,7 @@ def set_language(c):
 
 @screen("91-access", "Access. Each switch works alone.", SET)
 def set_access(c):
-    page(c, "Access", [("Large text", "Six rows instead of eight", False), ("Less movement", "No slides, whole pages, 15 fps", False), ("Speak the screen", "The focused item, then the rest", False),
+    page(c, "Access", [("Large text", "Six rows instead of eight", False), ("Less movement", "No slides, whole pages, 15 fps", False), ("Speak the screen", "The focused item first. In English", False),
                        ("Speech volume", "Also while silent", .5), ("Speech rate", None, .4), ("Hold time", None, "0.5 s")])
 
 

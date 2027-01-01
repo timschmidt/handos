@@ -16,6 +16,7 @@ mod tools;
 mod vault;
 
 use crate::services::*;
+use crate::strings::{EN, Strings};
 use hand_ui::font::{TERM5, TERM6, TERM8};
 use hand_ui::{Canvas, Ink, Key, Rect, Str, TextBuf, text};
 
@@ -34,6 +35,7 @@ const NOTES: usize = 12;
 /// See the [module's](self) description. Fields are public so that a test
 /// can put the system into any state.
 pub struct Fake {
+    pub words: &'static Strings,
     pub now: DateTime,
     /// If not, no screen shows `now`.
     pub knows_time: bool,
@@ -265,6 +267,7 @@ impl Fake {
             *slot = Some(Note { text, changed, category, private, trashed });
         }
         Self {
+            words: &EN,
             now: DateTime { year: 2026, month: 12, day: 24, weekday: 3, hour: 10, minute: 41 },
             knows_time: true,
             started: 40,
@@ -359,6 +362,12 @@ impl Fake {
 }
 
 impl Device for Fake {
+    fn words(&self) -> &'static Strings {
+        self.words
+    }
+    fn set_words(&mut self, words: &'static Strings) {
+        self.words = words;
+    }
     fn now(&self) -> DateTime {
         self.now
     }
@@ -420,7 +429,7 @@ impl Device for Fake {
             4 if self.on_usb() => text!("{} %, on USB", self.battery.percent),
             4 => text!("{} %, {} days left", self.battery.percent, self.battery.hours_left / 24),
             13 => match self.comms.vpn {
-                Some(v) => crate::strings::EN.vpn_ways[v.way as usize].into(),
+                Some(v) => self.words.vpn_ways[v.way as usize].into(),
                 None => "Not set".into(),
             },
             i => PAGES.get(i).copied().unwrap_or("").into(),

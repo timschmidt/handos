@@ -65,12 +65,19 @@ pub enum Pref {
     Coordinates,
     /// The maps on the card show paths first, and roads after them.
     TrailMap,
+    /// Of the screens: 0 is English, then as [`LANGUAGES`]. See
+    /// [`Device::words`](super::Device::words).
+    Language,
 }
 
 /// The one with a converter for sound. The other has a modem at the same pins,
 /// which must not be driven then.
 pub const MODEL_AUDIO: i32 = 1;
 pub const MODEL_4G: i32 = 2;
+
+/// The languages beside English, by the two letters of their tables, in the
+/// order of the setting. It is kept as a number: a new one goes to the end.
+pub const LANGUAGES: [&str; 2] = ["de", "fr"];
 
 /// Of [`Pref::LookForUpdates`]: once a day, by itself.
 pub const LOOKS: i32 = 2;
@@ -79,7 +86,7 @@ impl Pref {
     pub const COUNT: usize = Self::ALL.len();
     /// In their order. A new one goes to the end: the numbers are kept in
     /// flash.
-    pub const ALL: [Self; 38] = {
+    pub const ALL: [Self; 39] = {
         use Pref::*;
         [
             LightTime,
@@ -120,6 +127,7 @@ impl Pref {
             OnlineMap,
             Coordinates,
             TrailMap,
+            Language,
         ]
     };
 

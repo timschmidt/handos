@@ -264,7 +264,7 @@ impl Shell {
             shared: 0,
             app: launcher::app_of(id, 0),
             usage: Usage::new(now),
-            strings: &EN,
+            strings: sys.words(),
             wake: None,
             ask_usb: false,
             speak: None,
@@ -457,6 +457,10 @@ impl Shell {
     /// The clipboard goes both ways between the screens and the programs in
     /// Rune, but never a password.
     fn trade(&mut self, sys: &mut dyn System, now: u64) {
+        if !core::ptr::eq(self.strings, sys.words()) {
+            self.dirty = true;
+        }
+        self.strings = sys.words();
         let tools = &mut self.tools;
         // First what they left: it may be the order to wipe it.
         sys.clip_news(&mut |text| match text {
@@ -1553,6 +1557,7 @@ impl Shell {
 
     /// Draws everything.
     pub fn draw(&mut self, sys: &mut dyn System, surface: &mut dyn Surface, now: u64) {
+        self.strings = sys.words();
         let status = self.status(sys);
         let ctrl = self.keyboard.ctrl() != hand_ui::keys::Sticky::Off;
         self.wake = None;
@@ -1570,7 +1575,8 @@ impl Shell {
             surface.tell(Told::Layer(layer.opened));
             let mut cx = cx!(self, sys, now, layer.opened, ctrl, None);
             let mut wake = None;
-            if status.large {
+            // To know before what has room beside each other: see `BarPlan`.
+            if status.large || *self.strings != EN {
                 let ui = Ui::rehearse(&mut layer.ui, &status, now);
                 let mut ui = if turned { ui.sideways() } else { ui };
                 layer.screen.get_mut().view(&mut ui, &mut cx);

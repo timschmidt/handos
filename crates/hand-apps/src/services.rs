@@ -33,6 +33,7 @@ pub use tools::*;
 pub use vault::*;
 pub use vpn::*;
 
+use crate::strings::{EN, Strings};
 use core::fmt;
 use hand_ui::{Canvas, Key, Movement, Str, TextBuf};
 
@@ -206,6 +207,12 @@ pub enum UsbUse {
 }
 
 pub trait Device {
+    /// The words of the screens: English, or the language of
+    /// [`Pref::Language`] once somebody has brought it.
+    fn words(&self) -> &'static Strings {
+        &EN
+    }
+    fn set_words(&mut self, _: &'static Strings) {}
     fn now(&self) -> DateTime;
     /// Whether anything has told the time since the clock last stood still.
     /// If not, `now` is a number like any other, and no screen shows it.

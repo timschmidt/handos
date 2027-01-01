@@ -86,7 +86,7 @@ impl Carrier {
             let (time, mut buffers) = (PcTime(Instant::now()), Box::new(Buffers::NEW));
             let (wire, mut sockets) = (Box::new(Wire::<NoopRawMutex>::new()), PcDial::default());
             let (mut dial, mut dice) = (wire.far(), [PcRandom; 2]);
-            let ssh = run(line, files, &mut dial, &time, both(&mut dice), &mut buffers, &hand_apps::strings::EN);
+            let ssh = run(line, files, &mut dial, &time, both(&mut dice), &mut buffers);
             embassy_futures::join::join(ssh, carry(&wire, &mut sockets)).await;
         };
         let task = Box::pin(async move { _ = embassy_futures::join::join_array(lines.map(one)).await });

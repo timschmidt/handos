@@ -17,7 +17,7 @@ pub use play::Play;
 use super::Id;
 use super::parts::{choose, restore_list, save_list};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::strings::Strings;
+use crate::strings::{Strings, starts_with};
 use hand_games::shelf::{Game, Progress};
 use hand_games::{Record, Shelf};
 use hand_ui::font::{NUM26, SMALL, UI, UI_BOLD};
@@ -211,7 +211,7 @@ impl Games {
     fn look_up(&mut self, ui: &mut Ui<'_>, s: &Strings) {
         let Some(c) = ui.typed() else { return };
         let n = s.games.len();
-        let is = |i: &usize| s.games[*i].starts_with(|f: char| f.eq_ignore_ascii_case(&c));
+        let is = |i: &usize| starts_with(s.games[*i], c.encode_utf8(&mut [0; 4]));
         if let Some(i) = (1..=n).map(|d| (self.list.sel() + d) % n).find(is) {
             self.list.select(i);
         }
@@ -237,15 +237,15 @@ impl Screen for GameRules {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let (s, game) = (cx.s, Game::at(self.game));
         ui.title_back(name(s, game));
-        let (rows, rules) = (s.game_rules[self.game], cx.sys.games().rules(game));
-        let value = |i: usize| rows[i].options.get(usize::from(rules[i])).copied().unwrap_or("");
+        let (rows, rules) = (s.rules(self.game), cx.sys.games().rules(game));
+        let value = |i: usize| rows[i].options().get(usize::from(rules[i])).copied().unwrap_or("");
         let area = Rect::new(0, CONTENT.y, CONTENT.w, rows.len() as i32 * ROW);
         let event = ui.autofocus().list(area, ROW, rows.len(), &mut self.list, |c, r, i, on| {
             draw_row(c, r, &Row::new(rows[i].name).second(rows[i].note).value(value(i)), on);
         });
         ui.c.label(8, BAR_TOP - 16, 224, s.game_from_next, &SMALL, Ink::Black);
         if let Some(ListEvent::Open(i) | ListEvent::Hold(i)) = event {
-            choose(cx, ROW_BASE, rows[i].options, Some(rules[i].into()));
+            choose(cx, ROW_BASE, rows[i].options(), Some(rules[i].into()));
         }
         let mut bar = ui.bar();
         if bar.left(s.game_help) {
@@ -289,18 +289,21 @@ pub struct GameScores {
 }
 
 /// "One, no limit, points, checked": the rules that count for a result.
-fn label(s: &Strings, game: Game, variant: u16) -> Str<96> {
+fn label(s: &'static Strings, game: Game, variant: u16) -> Str<96> {
     let mut out: Str<96> = Str::new();
-    for (row, c) in s.game_rules[game as usize].iter().zip(game.rules_of(variant)) {
-        let Some(word) = c.and_then(|c| row.options.get(usize::from(c))) else { continue };
+    for (row, c) in s.rules(game as usize).iter().zip(game.rules_of(variant)) {
+        let Some(word) = c.and_then(|c| row.options().get(usize::from(c))) else { continue };
         if out.is_empty() {
             out.push_str(word);
             continue;
         }
         out.push_str(", ");
         let mut letters = word.chars();
-        for f in letters.next().into_iter().flat_map(char::to_lowercase) {
-            out.push(f);
+        let first = letters.next().into_iter();
+        if s.nouns_are == "large" {
+            first.for_each(|f| out.push(f));
+        } else {
+            first.flat_map(char::to_lowercase).for_each(|f| out.push(f));
         }
         out.push_str(letters.as_str());
     }
@@ -399,6 +402,7 @@ impl Screen for GameHelp {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let (s, guide) = (cx.s, &cx.s.game_guides[self.game]);
         ui.title_back(s.game_help);
+        let keys = || guide.keys.iter().filter_map(|k| k.split_once(": "));
         let y = ui.c.prose(
             (8, CONTENT.y + 8),
             224,
@@ -406,12 +410,12 @@ impl Screen for GameHelp {
             guide.rules,
             &UI,
             Ink::Black,
-            BAR_TOP - 54 - 18 * guide.keys.len() as i32 - 16 * UI.lines(guide.touch, 224).count() as i32,
+            BAR_TOP - 54 - 18 * keys().count() as i32 - 16 * UI.lines(guide.touch, 224).count() as i32,
         );
         let mut y = ui.section(y + 1, s.game_keys);
-        for (keys, what) in guide.keys {
+        for (caps, what) in keys() {
             let mut x = 8;
-            for k in *keys {
+            for k in caps.split(' ') {
                 draw_keycap(&mut ui.c, x, y + 1, k, Ink::Black);
                 x += hand_ui::font::SMALL_BOLD.width(k).max(8) + 10;
             }
@@ -481,16 +485,23 @@ mod tests {
     #[test]
     fn words_for_every_rule() {
         for g in Game::ALL {
-            let (rows, n) = (EN.game_rules[g as usize], g.choices());
+            let (rows, n) = (EN.rules(g as usize), g.choices());
             for (i, n) in n.into_iter().enumerate() {
-                assert_eq!(rows.get(i).map_or(0, |r| r.options.len()), usize::from(n), "{g:?} {i}");
+                assert_eq!(rows.get(i).map_or(0, |r| r.options().len()), usize::from(n), "{g:?} {i}");
             }
             assert!(
-                rows.iter().all(|r| UI.width(r.name) + 24 < 224 - r.options.iter().map(|o| UI.width(o)).max().unwrap())
+                rows.iter()
+                    .all(|r| UI.width(r.name) + 24 < 224 - r.options().iter().map(|o| UI.width(o)).max().unwrap())
             );
             let guide = &EN.game_guides[g as usize];
             let lines = |t: &str| UI.lines(t, 224).count() as i32;
-            let h = 8 + 16 * lines(guide.rules) + 21 + 18 * guide.keys.len() as i32 + 22 + 3 + 16 * lines(guide.touch);
+            let h = 8
+                + 16 * lines(guide.rules)
+                + 21
+                + 18 * guide.keys.iter().filter(|k| !k.is_empty()).count() as i32
+                + 22
+                + 3
+                + 16 * lines(guide.touch);
             assert!(h <= CONTENT.h, "{g:?}: {h}");
         }
         assert_eq!(

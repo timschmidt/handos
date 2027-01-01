@@ -1,0 +1,18 @@
+[package]
+name = "hand-words"
+description = "The words of another language, from a packed table into lent memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Its unpacker, and the CRC-32.
+hand-books = { path = "../hand-books" }
+
+[dev-dependencies]
+flate2 = "1"
+
+[lints]
+workspace = true

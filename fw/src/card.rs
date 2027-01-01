@@ -1321,8 +1321,8 @@ async fn desk() {
                     (true, map::Job::Picture(p, look), Some(easel)) => {
                         Some(painter.paint(easel, &mut maps.on(&mut files), p, look).await)
                     }
-                    (true, map::Job::Names { what, near }, easel) => {
-                        Some(painter.look_up(easel.as_deref_mut(), &mut maps.on(&mut files), what, near).await)
+                    (true, map::Job::Names { what, near, words }, easel) => {
+                        Some(painter.look_up(easel.as_deref_mut(), &mut maps.on(&mut files), what, near, words).await)
                     }
                     _ => None,
                 };

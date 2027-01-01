@@ -1244,6 +1244,7 @@ dependencies = [
  "hand-edit",
  "hand-games",
  "hand-hid",
+ "hand-languages",
  "hand-map",
  "hand-pim",
  "hand-qr",
@@ -1252,6 +1253,7 @@ dependencies = [
  "hand-samples",
  "hand-term",
  "hand-ui",
+ "hand-words",
  "libm",
  "png",
  "proptest",
@@ -1417,6 +1419,16 @@ dependencies = [
  "hand-update",
  "md-5",
  "sha2",
+]
+
+[[package]]
+name = "hand-languages"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hand-apps",
+ "hand-languages",
+ "hand-words",
 ]
 
 [[package]]
@@ -1620,6 +1632,7 @@ dependencies = [
  "hand-fs",
  "hand-games",
  "hand-hid",
+ "hand-languages",
  "hand-map",
  "hand-meshcore",
  "hand-music",
@@ -1639,6 +1652,7 @@ dependencies = [
  "hand-usb",
  "hand-vault",
  "hand-wg",
+ "hand-words",
  "minifb",
  "png",
  "pty-process",
@@ -1940,6 +1954,14 @@ dependencies = [
  "hand-testkit",
  "x25519-dalek",
  "zeroize",
+]
+
+[[package]]
+name = "hand-words"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "hand-books",
 ]
 
 [[package]]
@@ -3905,6 +3927,7 @@ dependencies = [
  "flate2",
  "getrandom 0.4.4",
  "hand-install",
+ "hand-languages",
  "hand-map",
  "hand-pim",
  "hand-reference",
@@ -3912,6 +3935,7 @@ dependencies = [
  "hand-settings",
  "hand-ui",
  "hand-update",
+ "hand-words",
  "md-5",
  "osmpbf",
  "png",

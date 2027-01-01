@@ -209,17 +209,10 @@ impl Bare {
 
     fn clock_says(&self) -> Str<48> {
         let (w, c) = (self.words, self.clock);
-        let ago = |m: u32| -> Str<16> {
-            match m {
-                0..60 => text!("{m} min {}", w.ago),
-                60..2880 => text!("{} h {}", m / 60, w.ago),
-                _ => text!("{} d {}", m / 1440, w.ago),
-            }
-        };
         match c.tried {
             _ if c.looking => w.gps_looks.into(),
-            _ if self.knows_time => text!("{}, {}", w.from_clock[c.by as usize], ago(c.ago)),
-            Some(m) => text!("{}, {}", w.gps_vain, ago(m)),
+            _ if self.knows_time => text!("{}, {}", w.from_clock[c.by as usize], w.ago(c.ago)),
+            Some(m) => text!("{}, {}", w.gps_vain, w.ago(m)),
             None => w.no_time_why.into(),
         }
     }
@@ -232,12 +225,18 @@ impl Bare {
     }
 
     /// The choice of a row in a table of settings.
-    fn chosen(&self, row: &hand_apps::strings::Item, p: Pref) -> Str<32> {
-        usize::try_from(self.pref(p)).ok().and_then(|i| row.options.get(i)).map_or(Str::new(), |o| (*o).into())
+    fn chosen(&self, row: &'static hand_apps::strings::Item, p: Pref) -> Str<32> {
+        usize::try_from(self.pref(p)).ok().and_then(|i| row.options().get(i)).map_or(Str::new(), |o| (*o).into())
     }
 }
 
 impl Device for Bare {
+    fn words(&self) -> &'static Strings {
+        self.words
+    }
+    fn set_words(&mut self, words: &'static Strings) {
+        self.words = words;
+    }
     fn now(&self) -> DateTime {
         self.here(self.now)
     }
@@ -367,7 +366,7 @@ impl Device for Bare {
             4 if self.battery.is_known() => text!("{} %", self.battery.percent),
             7 if !self.knows_time => w.not_set.into(),
             7 => self.chosen(&w.time[0], Pref::TimeFrom),
-            8 => w.language[0].options.first().map_or(Str::new(), |o| (*o).into()),
+            8 => self.chosen(&w.language[0], Pref::Language),
             14 if self.pref(Pref::NightBackup) != 0 => w.backup_night.name.into(),
             11 => text!("{} {}", w.home, self.version),
             _ => Str::new(),

@@ -1849,6 +1849,7 @@ dependencies = [
  "hand-samples",
  "hand-term",
  "hand-ui",
+ "hand-words",
  "libm",
 ]
 
@@ -2289,6 +2290,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-words"
+version = "0.1.0"
+dependencies = [
+ "hand-books",
+]
+
+[[package]]
 name = "handos-fw"
 version = "0.1.0"
 dependencies = [
@@ -2339,6 +2347,7 @@ dependencies = [
  "hand-update",
  "hand-usb",
  "hand-vault",
+ "hand-words",
  "heapless",
  "ml-kem",
  "png",

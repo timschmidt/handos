@@ -426,8 +426,7 @@ impl Wifi {
             let one = |line| async move {
                 let (wire, mut buffers) = (Box::new(Wire::<Raw>::new()), Box::new(ssh::Buffers::NEW));
                 let (mut sockets, mut dial, mut dice) = (Box::<sockets::Buffers>::default(), wire.far(), [Dice; 2]);
-                let words = &hand_apps::strings::EN;
-                let terminal = ssh::run(line, files, &mut dial, &Now, ssh::both(&mut dice), &mut buffers, words);
+                let terminal = ssh::run(line, files, &mut dial, &Now, ssh::both(&mut dice), &mut buffers);
                 join(serve(&wire, ways, &mut sockets, PATIENCE), terminal).await;
             };
             join4(

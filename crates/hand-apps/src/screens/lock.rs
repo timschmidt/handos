@@ -6,7 +6,7 @@ use super::phone;
 use super::pin::what;
 use crate::screen::{Cx, Nav, Screen};
 use crate::services::{self, Call, Event, LOCK_PICTURE, unread};
-use hand_ui::font::{NUM56, NUM84, SMALL, UI_BOLD};
+use hand_ui::font::{NUM56, NUM84, SMALL, SMALL_BOLD, UI_BOLD};
 use hand_ui::{Canvas, Ink, Key, Rect, Status, Str, Ui, draw_status, icons, text};
 
 #[derive(Default)]
@@ -76,7 +76,9 @@ fn below_picture(c: &mut Canvas<'_>, cx: &Cx<'_>, next: Option<&Event>, call: Op
     c.text(16, 190, &time, &NUM56, Ink::Black);
     // The day of the week above the date.
     let (day, rest) = date.split_once(' ').unwrap_or((&date, ""));
-    c.label(28 + w, 197, 204 - w, day, &UI_BOLD, Ink::Black);
+    let day = day.trim_end_matches(',');
+    let face = if UI_BOLD.width(day) > 204 - w { &SMALL_BOLD } else { &UI_BOLD };
+    c.label(28 + w, 197, 204 - w, day, face, Ink::Black);
     c.label(28 + w, 213, 204 - w, rest, &SMALL, Ink::Black);
     let mut y = 238;
     if let Some(call) = call {

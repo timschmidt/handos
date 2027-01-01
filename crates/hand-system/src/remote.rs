@@ -354,6 +354,9 @@ impl<'m> Remote<'m> {
         seen: bool,
         ms: u64,
     ) -> bool {
+        if let Some(words) = self.words {
+            line.set_words(words);
+        }
         if let Some(words) = self.words.filter(|_| self.all[k].host.is_some_and(|i| self.is_inside(i))) {
             return self.exchange_inside(k, line, offline, words, ms);
         }

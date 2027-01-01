@@ -18,10 +18,7 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use esp_hal::system::Cpu;
 use esp_rtos::{embassy::Executor, thread};
-use hand_apps::{
-    services::{Link, SESSIONS},
-    strings::EN,
-};
+use hand_apps::services::{Link, SESSIONS};
 use hand_system::{
     far,
     remote::Wish,
@@ -118,7 +115,7 @@ async fn run(
 /// One connection after the other, for one of the sessions.
 async fn one(line: &'static Line, files: &'static far::Line, wire: &'static Wire, buffers: &'static mut Buffers) {
     let (mut dial, mut dice) = (Told { far: wire.far(), since: Instant::MIN }, [Dice; 2]);
-    ssh::run(line, files, &mut dial, &Now, ssh::both(&mut dice), buffers, &EN).await;
+    ssh::run(line, files, &mut dial, &Now, ssh::both(&mut dice), buffers).await;
 }
 
 /// The part with the sockets, for a task of the network's thread.

@@ -6,7 +6,7 @@ use std::path::Path;
 
 /// What a `Strings` is called where it is read. Whoever gives it another name
 /// adds that here.
-const CALLED: [&str; 4] = ["s", "w", "words", "strings"];
+const CALLED: [&str; 5] = ["s", "w", "words", "strings", "EN"];
 
 fn is_letter(c: char) -> bool {
     c.is_alphanumeric() || c == '_'

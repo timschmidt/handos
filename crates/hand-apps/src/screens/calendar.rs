@@ -9,7 +9,7 @@ use super::{Id, TIME_PAGE};
 use super::{categories, exchange};
 use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Resume, SOME_DAY, Screen};
 use crate::services::{DateTime, Day, Event, Field, Leads, Lock, Moment, Record, Repeat, Times, weekday};
-use crate::strings::Strings;
+use crate::strings::ALARMS;
 use hand_ui::font::{HEAD, LARGE, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW_COMPACT;
 use hand_ui::{
@@ -964,8 +964,8 @@ const CATEGORY: u16 = 32;
 
 /// The alarms to choose from: those of the event, and as many of the usual
 /// ones as a list has room for.
-fn leads(s: &Strings, t: &Times) -> [u16; 7] {
-    let mut all = s.alarms.map(|a| a.0);
+fn leads(t: &Times) -> [u16; 7] {
+    let mut all = ALARMS;
     for m in t.alarms.as_slice() {
         if !all.contains(m)
             && let Some(i) = all.iter().rposition(|a| !t.alarms.as_slice().contains(a))
@@ -1079,7 +1079,7 @@ impl Screen for EventEdit {
         if pop_row(ui, 148, s.event_rows[3], &alarms) {
             let mut m = Menu::new();
             m.choice(s.no_alarm, ALARM, t.alarms.as_slice().is_empty());
-            for (minutes, i) in leads(s, &t).into_iter().zip(ALARM + 1..) {
+            for (minutes, i) in leads(&t).into_iter().zip(ALARM + 1..) {
                 m.choice(&s.alarm_text(&[minutes]), i, t.alarms.as_slice().contains(&minutes));
             }
             cx.choose(m);
@@ -1148,7 +1148,7 @@ impl Screen for EventEdit {
                     let before = t.alarms.as_slice().len();
                     match (c - ALARM).checked_sub(1) {
                         Some(i) => {
-                            if let Some(lead) = leads(s, t).get(usize::from(i)) {
+                            if let Some(lead) = leads(t).get(usize::from(i)) {
                                 room = t.alarms.toggle(*lead);
                                 at = (!t.all_day && t.repeat == Repeat::Never).then(|| before_by(t, *lead));
                             }

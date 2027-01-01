@@ -19,7 +19,7 @@ use crate::walks::{Sheets, Walks};
 use core::cell::{Cell, RefCell};
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_apps::services::*;
-use hand_apps::strings::EN;
+use hand_apps::strings::{EN, Strings, starts_with};
 use hand_fs::{BlockDevice, DirEntry, Error, File, Volume};
 use hand_map::draw::{Bitmap, Look, Part, draw_as};
 use hand_map::format::{EXTENT, HEADER_LEN, Header, Kind as MapKind, MAX_TILE, MAX_ZOOM, features};
@@ -258,6 +258,8 @@ pub enum Job {
     Names {
         what: Str<48>,
         near: World,
+        /// For what has no name.
+        words: &'static Strings,
     },
     /// What the network brought, or [`Done::Nothing`]. Look first for what the
     /// card has of it.
@@ -386,10 +388,11 @@ impl Painter {
         files: &mut impl Source,
         what: Str<48>,
         near: World,
+        words: &'static Strings,
     ) -> Done<'static> {
         let mut found = [None; FOUND];
         let mut of_a_kind = [None; OF_A_KIND];
-        if let (Some((kind, word)), Some(on)) = (kind_of(&what), on) {
+        if let (Some((kind, word)), Some(on)) = (kind_of(&what, words), on) {
             self.around(on, files, kind, word, near, &mut of_a_kind).await;
         }
         for i in 0..MAPS {
@@ -550,13 +553,15 @@ impl Painter {
 }
 
 /// What kind of place somebody looks for, and what one without a name is called.
-fn kind_of(what: &str) -> Option<(MapKind, &'static str)> {
+fn kind_of(what: &str, words: &Strings) -> Option<(MapKind, &'static str)> {
     use MapKind::*;
     const KINDS: [MapKind; 8] = [Fountain, Toilet, Health, Lodging, Food, Shop, Station, Peak];
     let what = what.trim();
-    let begins = |w: &str| w.get(..what.len()).is_some_and(|w| w.eq_ignore_ascii_case(what));
-    let words = &EN;
-    let i = words.near_kinds.iter().position(|k| k[0].split(' ').any(begins)).filter(|_| what.len() >= 3)?;
+    let i = words
+        .near_kinds
+        .iter()
+        .position(|k| k[0].split(' ').any(|w| starts_with(w, what)))
+        .filter(|_| what.len() >= 3)?;
     Some((KINDS[i], words.near_kinds[i][1]))
 }
 
@@ -787,6 +792,7 @@ pub struct Map<'m> {
     pub(crate) online: Online,
     look: Look,
     ms: u64,
+    words: &'static Strings,
 }
 
 impl<'m> Map<'m> {
@@ -810,6 +816,7 @@ impl<'m> Map<'m> {
             online: Online::new(),
             look: Look::Street,
             ms: 0,
+            words: &EN,
         }
     }
 
@@ -838,7 +845,7 @@ impl<'m> Map<'m> {
         let was_on = online.is_on();
         let c = cache.get_mut();
         let seen = c.wanted.map(|w| (w.zoom, w.x, w.y));
-        let new = online.exchange(line, how, seen, |p| maps.tile(p).is_none(), (ms, utc), &EN);
+        let new = online.exchange(line, how, seen, |p| maps.tile(p).is_none(), (ms, utc), self.words);
         if was_on && !online.is_on() {
             // Here too nothing is left of them.
             for s in &mut c.slots {
@@ -890,7 +897,7 @@ impl<'m> Map<'m> {
         let s = self.search.get_mut();
         if !s.done {
             let near = self.fix.map(|f| World::new(f.at)).or(self.place.map(|p| p.0)).unwrap_or_default();
-            return Some(Job::Names { what: s.what, near });
+            return Some(Job::Names { what: s.what, near, words: self.words });
         }
         let c = self.cache.get_mut();
         c.pictures.as_ref()?;
@@ -931,7 +938,7 @@ impl<'m> Map<'m> {
                 found.is_some_and(|f| self.cache.get_mut().put(*p, f.1))
             }
             Done::Developed(p, picture) => {
-                self.online.developed(*p, picture.is_some(), &EN, self.ms);
+                self.online.developed(*p, picture.is_some(), self.words, self.ms);
                 // What is wrong with it is there to be seen too.
                 let c = self.cache.get_mut();
                 // Its names are in the picture, in one size.
@@ -952,6 +959,11 @@ impl<'m> Map<'m> {
                 same
             }
         }
+    }
+
+    /// For what it says itself.
+    pub fn set_words(&mut self, words: &'static Strings) {
+        self.words = words;
     }
 
     /// Whom the maps on the card are drawn for.
@@ -1043,7 +1055,7 @@ impl Finder for Map<'_> {
             // The old results stay out: they belong to other words.
             *s = Search { what: what.into(), done: what.is_empty(), found: [None; FOUND] };
         }
-        let words = &EN;
+        let words = self.words;
         let between = |me: LatLon, to: LatLon| -> Str<40> {
             let metres = distance_mm(me, to) / 1000;
             let way = words.compass[(usize::from(bearing(me, to)) + 2250) / 4500 % 8];
@@ -1193,13 +1205,13 @@ impl Maps for Map<'_> {
     fn area(&self, i: usize) -> Option<MapArea> {
         let d = &self.downloads;
         if let Some(j) = self.new_one(i) {
-            let (loading, trouble) = (Some(j.percent), d.trouble(j, &EN));
+            let (loading, trouble) = (Some(j.percent), d.trouble(j, self.words));
             return Some(MapArea { name: j.title, loading, trouble, ..MapArea::default() });
         }
         let m = self.known().nth(i)?.1;
         let day = (m.header.data_time != 0).then_some((m.header.data_time / 86_400) as Day);
         let job = d.job_of(&m.file).filter(|_| !m.file.is_empty());
-        let (loading, trouble) = (job.map(|j| j.percent), job.map_or("", |j| d.trouble(j, &EN)));
+        let (loading, trouble) = (job.map(|j| j.percent), job.map_or("", |j| d.trouble(j, self.words)));
         Some(MapArea { name: m.name, bytes: m.bytes, day, loading, trouble, built_in: None })
     }
     fn area_place(&self, i: usize) -> Option<(World, u8)> {
@@ -1231,10 +1243,10 @@ impl Maps for Map<'_> {
         }
     }
     fn map_server(&self) -> MapServer {
-        self.downloads.server(&EN)
+        self.downloads.server(self.words)
     }
     fn set_map_server(&mut self, address: &str) -> Result<(), &'static str> {
-        self.downloads.set_server(address, &EN)
+        self.downloads.set_server(address, self.words)
     }
     fn map_source(&self, i: usize) -> Option<MapSource> {
         self.downloads.source(i)

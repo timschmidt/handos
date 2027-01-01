@@ -2,7 +2,7 @@
 //! take it for a part of HandOS. The owner's own apps may be called anything:
 //! they have a diamond in the title.
 
-use crate::strings::Strings;
+use crate::strings::{EN, Strings};
 use hand_ui::font::UI_BOLD;
 
 /// Words that speak for the system, also in the middle of a name. The names of
@@ -55,7 +55,7 @@ fn words(name: &str) -> impl Iterator<Item = &str> + Clone {
 /// Whether it looks like the name of an app or a page of HandOS. Case, spaces,
 /// signs, accents, a number at an end and a last "s" do not count.
 fn is_ours(name: &str, s: &Strings) -> bool {
-    let whole = || s.apps.iter().chain(&PAGES).copied();
+    let whole = || s.apps.iter().chain(&EN.apps).chain(&PAGES).copied();
     let without_number = name.trim_matches(|c: char| !c.is_alphabetic());
     let is = |ours: &str, theirs: &str| bare(shape(theirs)).eq(bare(shape(ours)));
     whole().chain(WORDS).any(|ours| is(ours, name) || is(ours, without_number))
@@ -127,7 +127,6 @@ fn letter(c: char) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::strings::EN;
 
     #[test]
     fn every_letter_with_an_accent_has_a_plain_one() {

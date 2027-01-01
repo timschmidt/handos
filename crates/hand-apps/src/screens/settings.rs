@@ -9,7 +9,7 @@ use crate::services::{
     Action, CardUse, DateTime, Day, ERASE_AFTER, Feature, Flag, Info, Level, LockStyle, Moment, Part, Pref, Request,
     Space, UpdateState, is_missed, movement,
 };
-use crate::strings::{Item, Strings, size};
+use crate::strings::{Item, Strings, plain, size};
 use crate::zones;
 use hand_pim::zone::Zone;
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI, UI_BOLD};
@@ -142,7 +142,7 @@ pub fn find(cx: &Cx<'_>, what: &str, most: usize, hit: &mut dyn FnMut(u32, &str,
     }
 }
 
-/// Words without regard to case, and to what stands between letters.
+/// Words without regard to case, accents, and what stands between letters.
 #[derive(Clone, Copy)]
 struct Plain<'a>(&'a str);
 
@@ -155,7 +155,7 @@ impl<'a> Plain<'a> {
     }
 
     fn letters(text: &str) -> impl Iterator<Item = char> {
-        text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase)
+        plain(text).filter(|c| c.is_alphanumeric())
     }
 
     /// Whether `text` begins with this.
@@ -295,13 +295,7 @@ fn rows(s: &'static Strings, page: u32) -> (&'static [Item], &'static [What]) {
         }
         LANGUAGE => (
             &s.language,
-            &[
-                // One language so far: it can be seen, not changed.
-                Open(Id::SettingsPage, LANGUAGE),
-                Choice(Pref::Units),
-                Choice(Pref::DecimalSign),
-                Choice(Pref::Region),
-            ],
+            &[Choice(Pref::Language), Choice(Pref::Units), Choice(Pref::DecimalSign), Choice(Pref::Region)],
         ),
         ACCESS => (
             &s.access,
@@ -405,12 +399,13 @@ impl SettingsPage {
                     let info = cx.sys.info(Info::ClockSet);
                     let base = match p {
                         Pref::TimeFrom => base.second(&info),
+                        Pref::Language if cx.sys.pref(Pref::Speech) != 0 => base.second(cx.s.language_speaks),
                         Pref::Recordings => base.second(cx.s.record_sizes.get(on).copied().unwrap_or("")),
                         _ => base,
                     };
-                    if ui.row(r, &base.value(item.options.get(on).copied().unwrap_or(""))).clicked {
+                    if ui.row(r, &base.value(item.options().get(on).copied().unwrap_or(""))).clicked {
                         self.row = i;
-                        choose(cx, 0, item.options, Some(on));
+                        choose(cx, 0, item.options(), Some(on));
                     }
                 }
                 What::Date => {
@@ -444,9 +439,6 @@ impl SettingsPage {
                     if ui.row(r, &base.chevron()).clicked {
                         cx.sys.act(a);
                     }
-                }
-                What::Open(Id::SettingsPage, _) => {
-                    _ = ui.row(r, &base.value(item.options.first().copied().unwrap_or("")));
                 }
                 What::Open(id, arg) => {
                     let how = cx.sys.info(Info::Lock);

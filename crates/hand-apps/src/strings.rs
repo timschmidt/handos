@@ -1,5 +1,6 @@
-//! Every word the screens show. A language is one [`Strings`] value, so a
-//! missing translation does not compile.
+//! Every word the screens show, in English. One line in the list below is all
+//! that a new one needs. Other languages are in `languages/`, and what is not
+//! translated there yet stays English: `cargo xtask words` tells.
 
 use crate::services::{DateTime, Day, Moment, Repeat, Spot, Unit, Until, place_in_month, weekday};
 use core::fmt::Write;
@@ -7,27 +8,54 @@ use hand_ui::Str;
 
 macro_rules! strings {
     ($($name:ident: $ty:ty = $en:expr,)*) => {
-        /// The words of one language.
-        #[derive(Debug)]
-        #[allow(missing_docs)]
-        pub struct Strings { $(pub $name: $ty,)* }
+        hand_words::words! {
+            /// The words of one language.
+            #[derive(Debug)]
+            #[allow(missing_docs)]
+            pub struct Strings { $(pub $name: $ty,)* }
+        }
 
         /// English, the packet's language.
         pub static EN: Strings = Strings { $($name: $en,)* };
     };
 }
 
-/// The words of a settings row. `options` are the values of a choice; a row
-/// without any is a switch, a slider or a page of its own.
-#[derive(Debug)]
-pub struct Item {
-    pub name: &'static str,
-    pub note: &'static str,
-    pub options: &'static [&'static str],
+hand_words::words! {
+    /// The words of a settings row.
+    #[derive(Debug)]
+    pub struct Item {
+        pub name: &'static str,
+        pub note: &'static str,
+        pub values: [&'static str; OPTIONS],
+    }
 }
 
-const fn item(name: &'static str, note: &'static str, options: &'static [&'static str]) -> Item {
-    Item { name, note, options }
+/// The most that a row lets choose from. The tool that reads this file,
+/// `hand-languages`, knows the number too.
+const OPTIONS: usize = 6;
+
+const fn item(name: &'static str, note: &'static str, options: &[&'static str]) -> Item {
+    let mut values = [""; OPTIONS];
+    let (some, _) = values.split_at_mut(options.len());
+    some.copy_from_slice(options);
+    Item { name, note, values }
+}
+
+impl Item {
+    /// The values of a choice; a row without any is a switch, a slider or a
+    /// page of its own.
+    #[must_use]
+    pub fn options(&'static self) -> &'static [&'static str] {
+        let n = self.values.iter().position(|v| v.is_empty()).unwrap_or(OPTIONS);
+        self.values.get(..n).unwrap_or(&[])
+    }
+}
+
+/// There is one of each language, so nobody has to read them.
+impl PartialEq for Strings {
+    fn eq(&self, other: &Self) -> bool {
+        core::ptr::eq(self, other)
+    }
 }
 
 /// Words about the card reader, which a firmware without it leaves out.
@@ -35,13 +63,15 @@ const fn usb(words: &'static str) -> &'static str {
     if cfg!(feature = "card-reader") { words } else { "" }
 }
 
-/// A game's page of help.
-#[derive(Debug)]
-pub struct Guide {
-    pub rules: &'static str,
-    /// Key caps and what they do.
-    pub keys: &'static [(&'static [&'static str], &'static str)],
-    pub touch: &'static str,
+hand_words::words! {
+    /// A game's page of help.
+    #[derive(Debug)]
+    pub struct Guide {
+        pub rules: &'static str,
+        /// Key caps and what they do: "S F: Left, right". Empty ones at the end.
+        pub keys: [&'static str; 6],
+        pub touch: &'static str,
+    }
 }
 
 strings! {
@@ -966,18 +996,25 @@ strings! {
     zone_world: &'static str = "The same all over the world",
     zone_tip: &'static str = "Try the country, or a large city near you.",
     zone_use: &'static str = "Use",
+    // "UTC+1, summer +2"
+    summer: &'static str = "summer",
     later: &'static str = "Later",
     language_title: &'static str = "Language",
     language: [Item; 4] = [
-        item("Language", "", &["English"]),
+        // Each calls itself so, in all languages. The order of `LANGUAGES`
+        item("Language", "", &["English", "Deutsch", "Français"]),
         item("Units", "", &["km, °C", "miles, °C", "miles, °F"]),
         item("Decimal sign", "", &["1.5", "1,5"]),
         item("Radio region", "Sets the LoRa rules", &["Europe 868", "N. America 915", "Australia 915", "Receive only"]),
     ],
+    language_speaks: &'static str = "English while it speaks",
+    language_later: &'static str = "From the next start on",
+    // Said in English
+    language_missing: &'static str = "Its words are not there. Install the last update again",
     access: [Item; 6] = [
         item("Large text", "Six rows instead of eight", &[]),
         item("Less movement", "No slides, whole pages, 15 fps", &[]),
-        item("Speak the screen", "The focused item, then the rest", &[]),
+        item("Speak the screen", "The focused item first. In English", &[]),
         item("Speech volume", "Also while silent", &[]),
         item("Speech rate", "", &[]),
         item("Hold time", "", &["0.3 s", "0.5 s", "0.8 s", "1.2 s"]),
@@ -1175,7 +1212,8 @@ strings! {
     repeat_units: [[&'static str; 2]; 4] = [["day", "days"], ["week", "weeks"], ["month", "months"], ["year", "years"]],
     repeat_ends: [&'static str; 3] = ["Never", "On a day…", "After so many times"],
     repeat_ends_short: [&'static str; 3] = ["Never", "On a day", "After so many times"],
-    repeat_every: &'static str = "Every",
+    // Of 2 days, weeks, months, years
+    repeat_every: [&'static str; 4] = ["Every", "Every", "Every", "Every"],
     repeat_on: &'static str = "on",
     repeat_on_the: &'static str = "on the",
     repeat_of: &'static str = "of",
@@ -1186,14 +1224,15 @@ strings! {
     repeat_begins: &'static str = "It begins on",
     repeat_short: &'static str = "Not every month has this day. Those without it are left out.",
     ends_too_early: &'static str = "It begins after that day",
-    alarms: [(u16, &'static str); 7] = [
-        (0, "When it starts"),
-        (5, "5 min before"),
-        (15, "15 min before"),
-        (30, "30 min before"),
-        (60, "1 h before"),
-        (1440, "1 day before"),
-        (10080, "1 week before"),
+    // As `ALARMS`
+    alarms: [&'static str; 7] = [
+        "When it starts",
+        "5 min before",
+        "15 min before",
+        "30 min before",
+        "1 h before",
+        "1 day before",
+        "1 week before",
     ],
     starts_at: &'static str = "Starts at",
     // What to open of an event that repeats. A day follows, but for the first.
@@ -1247,7 +1286,9 @@ strings! {
     share_private_why: &'static str = "On the card it is not encrypted. Whoever has the card can read it.",
     contact_saved: &'static str = "Saved in the folder Contacts",
     heard: &'static str = "heard",
-    ago: &'static str = "ago",
+    ago: &'static str = "{} ago",
+    // With a number before it, in `ago`
+    days_ago: [&'static str; 2] = ["day", "days"],
     hops: [&'static str; 3] = ["direct", "1 hop", "hops"],
     new_contact: &'static str = "New contact",
     contact_deleted: &'static str = "Contact deleted",
@@ -1968,6 +2009,14 @@ strings! {
     lock_picture_failed: &'static str = "The picture could not be kept",
     lock_picture_gone: &'static str = "Gone from the lock screen",
 
+    // With weekday, day and month: "Thursday 24 December", "Thu 24 Dec", "24 Dec"
+    date_forms: [&'static str; 3] = ["{w} {d} {m}", "{w} {d} {m}", "{d} {m}"],
+    // The day on the 1st of a month: French says "1er"
+    first_of_month: &'static str = "1",
+    // "one" in a language that says "0 day" and not "0 days"
+    none_is: &'static str = "many",
+    // "large" in a language that writes all nouns with a capital letter
+    nouns_are: &'static str = "small",
     weekdays: [&'static str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     weekdays_short: [&'static str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
     weekday_letters: [&'static str; 7] = ["M", "T", "W", "T", "F", "S", "S"],
@@ -2070,6 +2119,16 @@ strings! {
 
     // Rune: reference
     reference_parts: [&'static str; 3] = ["HandOS", "Language", "Standard"],
+    // Why no app of one's own can start
+    no_rune: [&'static str; 7] = [
+        "Rune is not installed",
+        "Rune is damaged. Install it again",
+        "Install Rune again: its signature is not right",
+        "Rune was left out of this start",
+        "Rune is being updated. Try again soon",
+        "Rune and HandOS are not of the same version",
+        "Rune does not fit into the memory",
+    ],
     no_reference: &'static str =
         "The reference comes with Rune, and there is none for this version. An update brings it.",
     search_pages: &'static str = "Search all pages",
@@ -2311,32 +2370,36 @@ strings! {
         ("Smoke", "Shows the wind"),
     ],
     // The rows of `hand_games::shelf::Rules` for each game.
-    game_rules: [&'static [Item]; 5] = [
-        &[
+    game_rules: [[Item; 5]; 5] = [
+        [
             item("Board", "", &["4 × 4", "5 × 5", "6 × 6"]),
             item("Goal", "The tile to reach", &["2048", "4096", "8192", "No goal"]),
             item("Taking back", "The last moves, one by one", &["No undo", "1 undo", "2 undos", "3 undos"]),
+            item("", "", &[]),
+            item("", "", &[]),
         ],
-        &[
+        [
             item("Cards at a time", "", &["One", "Three"]),
             item("Through the stock", "", &["No limit", "3 times", "Once"]),
             item("Counted", "", &["Points", "Time"]),
             item("Deals", "Checked: a way to win was found", &["Checked", "Any"]),
             item("Safe cards", "Go to their piles by themselves", &["On", "Off"]),
         ],
-        &[
+        [
             item("Goal", "", &["Endless", "40 lines", "2 minutes"]),
             item("First level", "How fast they fall", &["1", "3", "5", "8", "11"]),
             item("One aside", "Keep a piece for later", &["Hold", "No hold"]),
+            item("", "", &[]),
+            item("", "", &[]),
         ],
-        &[
+        [
             item("Ball", "", &["Slow", "Normal", "Fast"]),
             item("Paddle", "", &["Wide", "Medium", "Narrow"]),
             item("Lives", "", &["3 lives", "5 lives", "7 lives"]),
             item("What falls", "Some bricks drop a help", &["Extras", "No extras"]),
             item("Keys", "How fast they move the paddle", &["Slow", "Normal", "Fast"]),
         ],
-        &[
+        [
             item("Against", "", &["Novice", "Easy", "Hard", "Expert", "A person"]),
             item("Length", "", &["1 round", "3 rounds", "5 rounds"]),
             item("Wind", "", &["No wind", "Light wind", "Strong wind"]),
@@ -2348,48 +2411,30 @@ strings! {
         Guide {
             rules: "Slide all tiles at once. Two of the same number become one of twice as much. The game ends when \
                     nothing can move.",
-            keys: &[(&["S", "F"], "Left, right"), (&["E", "D"], "Up, down"), (&["U"], "Take back a move")],
+            keys: ["S F: Left, right", "E D: Up, down", "U: Take back a move", "", "", ""],
             touch: "Slide a finger the way the tiles should go.",
         },
         Guide {
             rules: "Build the four piles from ace to king. Columns go down in turns of black and red; red is \
                     outlined.",
-            keys: &[
-                (&["S", "F", "E", "D"], "Choose a card"),
-                (&["Enter"], "Pick up, put down"),
-                (&["Space"], "Turn the stock"),
-                (&["C"], "Collect all that can go up"),
-                (&["U"], "Take back a move"),
-            ],
+            keys: ["S F E D: Choose a card", "Enter: Pick up, put down", "Space: Turn the stock", "C: Collect all that can go up", "U: Take back a move", ""],
             touch: "Tap a card to send it where it fits, or drag it from pile to pile.",
         },
         Guide {
             rules: "Fill whole rows with the falling pieces; they go. The game ends when the pile reaches the top.",
-            keys: &[
-                (&["S", "F"], "Left, right"),
-                (&["E"], "Turn"),
-                (&["D"], "Faster while held"),
-                (&["Space"], "Drop at once"),
-                (&["W"], "Hold for later"),
-                (&["P"], "Pause"),
-            ],
+            keys: ["S F: Left, right", "E: Turn", "D: Faster while held", "Space: Drop at once", "W: Hold for later", "P: Pause"],
             touch: "Slide to move, tap to turn, flick down to drop and up to hold.",
         },
         Guide {
             rules: "Keep the ball in play and break all bricks. Dark ones take more hits, hatched ones never break. \
                     Catch what falls: Wide, Slow, 3 balls, Catch, + a life.",
-            keys: &[(&["S", "F"], "Move the paddle"), (&["Enter"], "Launch the ball"), (&["P"], "Pause")],
+            keys: ["S F: Move the paddle", "Enter: Launch the ball", "P: Pause", "", "", ""],
             touch: "The paddle follows the finger, wherever it is. Tap to launch.",
         },
         Guide {
             rules: "Hit the other tank. The wind carries the shell; the arrow shows where to and how much. Between \
                     rounds a shop sells weapons.",
-            keys: &[
-                (&["E", "D"], "Turn the barrel"),
-                (&["S", "F"], "Less, more power"),
-                (&["Enter"], "Fire"),
-                (&["W"], "Choose a weapon"),
-            ],
+            keys: ["E D: Turn the barrel", "S F: Less, more power", "Enter: Fire", "W: Choose a weapon", "", ""],
             touch: "The barrel points at the finger. Further away is stronger.",
         },
     ],
@@ -2399,19 +2444,68 @@ fn pick(list: &[&'static str], i: u8) -> &'static str {
     list.get(usize::from(i)).copied().unwrap_or("")
 }
 
+/// What `Strings::alarms` can be chosen for, in minutes before an event.
+pub const ALARMS: [u16; 7] = [0, 5, 15, 30, 60, 1440, 10080];
+
+/// The letters of a text for looking something up: without case and accents,
+/// so that "uber" and "ÜBER" find "Über". Signs become spaces.
+pub fn plain(text: &str) -> impl Iterator<Item = char> {
+    text.chars().flat_map(|c| {
+        // No letter becomes more than two.
+        let (mut all, mut n) = ([None; 3], 0);
+        hand_map::names::fold(c, |c| {
+            if let Some(to) = all.get_mut(n) {
+                *to = Some(c);
+                n += 1;
+            }
+        });
+        all.into_iter().flatten()
+    })
+}
+
+/// Whether a name begins with what somebody has typed, see [`plain`].
+#[must_use]
+pub fn starts_with(name: &str, typed: &str) -> bool {
+    let mut n = plain(name);
+    plain(typed).all(|c| n.next() == Some(c))
+}
+
 impl Strings {
+    /// The settings of a game, by its number.
+    #[must_use]
+    pub fn rules(&'static self, game: usize) -> &'static [Item] {
+        let all = self.game_rules.get(game).map_or(&[][..], |g| g);
+        all.get(..all.iter().position(|i| i.name.is_empty()).unwrap_or(all.len())).unwrap_or(all)
+    }
+
+    /// A form of `date_forms` with its parts.
+    fn date<const N: usize>(&self, form: usize, t: &DateTime, weekdays: &[&str; 7], months: &[&str; 12]) -> Str<N> {
+        let mut s = Str::new();
+        let mut parts = pick(&self.date_forms, form as u8).split('{');
+        s.push_str(parts.next().unwrap_or(""));
+        for p in parts {
+            let (what, after) = p.split_once('}').unwrap_or((p, ""));
+            _ = match what {
+                "w" => write!(s, "{}", weekdays.get(usize::from(t.weekday)).unwrap_or(&"")),
+                "m" => write!(s, "{}", months.get(usize::from(t.month).wrapping_sub(1)).unwrap_or(&"")),
+                _ if t.day == 1 => write!(s, "{}", self.first_of_month),
+                _ => write!(s, "{}", t.day),
+            };
+            s.push_str(after);
+        }
+        s
+    }
+
     /// "Thursday 24 December"
     #[must_use]
     pub fn long_date(&self, t: &DateTime) -> Str<40> {
-        let month = pick(&self.months, t.month.wrapping_sub(1));
-        hand_ui::text!("{} {} {month}", pick(&self.weekdays, t.weekday), t.day)
+        self.date(0, t, &self.weekdays, &self.months)
     }
 
     /// "Thu 24 Dec"
     #[must_use]
     pub fn short_date(&self, t: &DateTime) -> Str<24> {
-        let month = pick(&self.months_short, t.month.wrapping_sub(1));
-        hand_ui::text!("{} {} {month}", self.weekday(t.weekday), t.day)
+        self.date(1, t, &self.weekdays_short, &self.months_short)
     }
 
     /// "Thu"
@@ -2429,8 +2523,7 @@ impl Strings {
     /// "12 Dec"
     #[must_use]
     pub fn day_month(&self, d: Day) -> Str<16> {
-        let t = DateTime::at(Moment { day: d, minute: 0 });
-        hand_ui::text!("{} {}", t.day, pick(&self.months_short, t.month.wrapping_sub(1)))
+        self.date(2, &DateTime::at(Moment { day: d, minute: 0 }), &self.weekdays_short, &self.months_short)
     }
 
     /// "December 2026"
@@ -2461,15 +2554,28 @@ impl Strings {
         }
     }
 
+    /// "14 min ago", "3 days ago"
+    #[must_use]
+    pub fn ago(&self, minutes: u32) -> Str<32> {
+        let days = minutes / 1440;
+        let age: Str<24> = match days {
+            0 => self.age(minutes).as_str().into(),
+            _ => hand_ui::text!("{days} {}", self.days_ago[usize::from(days != 1)]),
+        };
+        let (before, after) = self.ago.split_once("{}").unwrap_or_default();
+        hand_ui::text!("{before}{age}{after}")
+    }
+
     /// "Never" or how often something comes back that begins on `first`:
     /// "Every 2 weeks on Mon, Thu, until 28 Feb 2027".
     #[must_use]
     pub fn repeat(&self, r: Repeat, first: Day) -> Str<96> {
         let Repeat::Own(c) = r else { return self.repeats.get(r.line()).copied().unwrap_or("").into() };
-        let [one, many] = self.repeat_units[c.unit as usize];
+        let unit = c.unit as usize;
         let mut s: Str<96> = match c.every {
-            0 | 1 => hand_ui::text!("{} {one}", self.repeat_every),
-            n => hand_ui::text!("{} {n} {many}", self.repeat_every),
+            // "Every day", "Every week", "Every month", "Every year"
+            0 | 1 => self.repeats[[1, 3, 5, 6][unit]].into(),
+            n => hand_ui::text!("{} {n} {}", self.repeat_every[unit], self.repeat_units[unit][1]),
         };
         if c.days != 0 {
             let mut sep = self.repeat_on;
@@ -2519,9 +2625,9 @@ impl Strings {
             return self.no_alarm.into();
         }
         if let [m] = all
-            && let Some((_, s)) = self.alarms.iter().find(|x| x.0 == *m)
+            && let Some((_, s)) = ALARMS.iter().zip(self.alarms).find(|x| x.0 == m)
         {
-            return (*s).into();
+            return s.into();
         }
         let mut s = Str::new();
         for (i, m) in all.iter().enumerate() {
@@ -2536,15 +2642,24 @@ impl Strings {
     }
 
     /// "1 try left", "5 people": the first form for one, else with a number.
+    /// Some languages say "0 day".
     #[must_use]
     pub fn count(&self, n: usize, forms: [&'static str; 2]) -> Str<24> {
-        if n == 1 { forms[0].into() } else { hand_ui::text!("{n} {}", forms[1]) }
+        match n {
+            1 => forms[0].into(),
+            0 if self.none_is == "one" => match forms[0].split_once('1') {
+                Some((before, after)) => hand_ui::text!("{before}0{after}"),
+                None => hand_ui::text!("0 {}", forms[1]),
+            },
+            _ => hand_ui::text!("{n} {}", forms[1]),
+        }
     }
 
     /// "1 day", "12 days"
     #[must_use]
     pub fn days(&self, n: u32) -> Str<16> {
-        hand_ui::text!("{n} {}", if n == 1 { self.day_word } else { self.days_word })
+        let one = n == 1 || (n == 0 && self.none_is == "one");
+        hand_ui::text!("{n} {}", if one { self.day_word } else { self.days_word })
     }
 
     /// "49 min", "5 h", "5 days 4 h"

@@ -459,7 +459,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - R.4 to R.6 are built in the simulator first. R.3 must come before the first release, because the flash layout cannot change later without erasing the device. The sizes were looked at once more on 2026-12-31, and 384 KB moved from Rune's place to the slots.
 
 ### M9 Refinement
-- **9.1 (M)** Power tuning against measurements. **9.2 (M)** Speed tuning. **9.3 (M)** Large text, screen reader, reduced motion: built, for somebody with weak eyes and somebody who listens to try. **9.4 (S)** German and French as a test of translation. **9.5 (M)** A second week of daily use, then fixes.
+- **9.1 (M)** Power tuning against measurements. **9.2 (M)** Speed tuning. **9.3 (M)** Large text, screen reader, reduced motion: built, for somebody with weak eyes and somebody who listens to try. **9.4 (S)** German and French as a test of translation: built, for somebody who speaks them to read. **9.5 (M)** A second week of daily use, then fixes.
 
 ### M10 Release 1.0
 - **10.1 (L)** Coverage, long fuzzing, 72 h soak: `cargo xtask coverage`, `cuts` and `soak` are there, and a soak goes on after a stop; the 72 hours themselves are still to come. **10.2 (M)** Security review by someone who did not write the code. **10.3 (M)** User guide, site with the simulator, browser installer. **10.4 (S)** Licence and attribution check. **10.5 (S)** Signed release after your approval.

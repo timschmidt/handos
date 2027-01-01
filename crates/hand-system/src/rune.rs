@@ -49,7 +49,7 @@ use embedded_storage_async::nor_flash::NorFlash;
 use hand::{Around, Hand, Web, Wish};
 use hand_apps::bench::{self, Bench, Start};
 use hand_apps::services::*;
-use hand_apps::strings::Strings;
+use hand_apps::strings::{EN, Strings};
 use hand_apps::workshop::title_in;
 use hand_apps::{Id, MapForRune};
 use hand_rune_abi::calls::Permissions;
@@ -1014,7 +1014,7 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
     }
     fn take_sample(&mut self, i: usize) -> Option<u32> {
         let sample = hand_samples::SAMPLES.get(i)?;
-        let Self { rune, organiser, reader, words, .. } = self;
+        let Self { rune, organiser, reader, .. } = self;
         let text = sample.text(reader.room()?)?;
         let p = package::read_folder(sample.head.as_bytes(), Some(sample.icon), text.as_bytes()).ok()?;
         let m = &p.manifest;
@@ -1027,7 +1027,7 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
             }
             name = text!("{} {n}", m.name.as_str());
         }
-        let category = words.categories.iter().position(|c| *c == m.category.as_str()).unwrap_or(3) as u8;
+        let category = EN.categories.iter().position(|c| *c == m.category.as_str()).unwrap_or(3) as u8;
         let mut new = Project { uses: m.uses, ..Project::new(&name) };
         new.head = Program { foreign: false, in_launcher: true, icon: p.icon, category, ..new.head };
         new.list_uses();

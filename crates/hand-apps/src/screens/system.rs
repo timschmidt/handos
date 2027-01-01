@@ -2,6 +2,7 @@
 
 use super::Id;
 use super::launcher;
+use super::parts::choose;
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
 use crate::services::{Action, Damage, Feature, LockStyle, MODEL_4G, MODEL_AUDIO, Part, Pref, Request};
 use crate::strings::Strings;
@@ -276,7 +277,7 @@ impl Screen for Setup {
             }
         } else if self.step == ZONE {
             let place = Place::chosen(cx.sys.pref(Pref::Zone));
-            let (city, hours) = place.map_or((s.not_set.into(), Str::new()), |p| (p.city(), p.hours()));
+            let (city, hours) = place.map_or((s.not_set.into(), Str::new()), |p| (p.city(), p.hours(s.summer)));
             let row = Row::new(&city).second(place.map_or(s.zone_none, Place::country)).corner(&hours).bold();
             if place.is_none() {
                 // Then Enter goes there, and not on.
@@ -293,6 +294,12 @@ impl Screen for Setup {
 
         let mut bar = ui.bar();
         let back = self.step > 0 && bar.left(s.back);
+        // Where there is nothing to go back to.
+        let language = s.language[0].options();
+        let now = cx.sys.pref(Pref::Language) as usize;
+        if self.step == 0 && bar.left(language.get(now).copied().unwrap_or("")) {
+            choose(cx, 0, language, Some(now));
+        }
         let mut next = Button::new(if self.step == PIN { s.done } else { s.next }).width(64);
         if self.picked(s).is_none_or(|p| p.is_some()) {
             next = next.enter();
@@ -325,6 +332,13 @@ impl Screen for Setup {
         self.at = self.first(s);
         self.edit = Edit::at_end(if self.step == NAME { &self.name } else { &self.pin });
         ui.refocus();
+        Nav::Stay
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Chosen(v) = m {
+            cx.sys.set_pref(Pref::Language, v.into());
+        }
         Nav::Stay
     }
 

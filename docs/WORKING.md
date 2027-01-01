@@ -51,6 +51,22 @@ cargo xtask web test     # through the page in Chromium, and with `firefox` in F
 - `cargo xtask web test --update` makes the golden pictures anew. Look at each before you commit it.
 - What a browser cannot do is hidden in `equip` of `crates/hand-web/src/device.rs`, by the same fields of `Bare` as on the device.
 
+## Words and languages
+
+Every word of a screen is a line in `crates/hand-apps/src/strings.rs`, in English. To add one, add its line there and read it as `s.name`, or as `sys.words().name` in a service. Never name `EN` for what an owner reads: that stays English for everybody.
+
+The other languages are `languages/de.po` and `languages/fr.po`, in the form of gettext, with a glossary beside each. A word that they lack stays English on the screen and stops nothing. `cargo xtask words --check`, which the gate runs in `made-files`, lists such words as warnings. It fails only for a translation that cannot stand for its text, such as one that lacks a `{}`.
+
+To translate:
+
+1. `cargo xtask words` brings both files to the words of the source and lists what is new or has changed. What has changed is marked `fuzzy` and stays English until somebody has looked at it and taken the mark away.
+2. Write the `msgstr`. Keep to the glossary, and to its length: there is room for the English and a little more.
+3. `cargo test -p hand-apps --test languages` draws all pages in all languages, in normal and large text, and lists each text that is cut off, covered or out of the picture, with the pixels that it has.
+   `cargo test -p hand-sim --test languages` opens all pages in German with the real services and finds English that is written into the program.
+4. `HAND_PICTURES=DIR cargo test -p hand-apps --test languages pictures` draws them for you to look at.
+
+The tables are made at each build. `tools/rune_image.py` puts them into the Rune image; the firmware unpacks one into 96 KB at the end of Rune's window, only if it is chosen. A table knows the English words that it was made from, and a firmware with others refuses it: so a new firmware is English until its second part is installed. For a new language: a file, its two letters in `hand-languages` and in `LANGUAGES` of `hand-apps` and its name in the setting. The image takes it up by itself.
+
 ## Firmware
 
 - **Look at the glass after each installation**, with a camera or by eye. `shot` shows what the interface has drawn, not what the panel shows; the panel once lost bytes, nobody knows for how long, while every number was right.
@@ -105,7 +121,7 @@ python3 tools/install.py $B/handos --rune rune.bin
     - Each of the 96 conversations keeps a copy of its last message. Only what the list shows of it gives some 18 KB; a screen reader would then read less of it.
     - The stack of the network has 96 KB. `check_stack.py` sees 35 of a way, but not what rustls calls through a table: with the keys against quantum computers https takes 65, added up by hand. First measure that on a unit, then less.
   - The three large buffers of `hand_pim::calendar::Scratch` rest between two calls. The vault opens its entries there (`Organiser::rewrite_sealed`), and a guard wipes them. Nobody else needs buffers of their own for the length of one call.
-- **Plain data that HandOS can do without for a while** goes beside Rune in flash, as a piece of its image: the faces of books, the lexicon. A line in `tools/rune_image.py` and one in `crates/hand-system/src/pieces.rs`; the rules are in [RUNE-ABI](RUNE-ABI.md).
+- **Plain data that HandOS can do without for a while** goes beside Rune in flash, as a piece of its image: the faces of books, the lexicon, the languages. A line in `tools/rune_image.py` and one in `crates/hand-system/src/pieces.rs`; the rules are in [RUNE-ABI](RUNE-ABI.md).
 - **The flash slot must keep 200 KB free in a release:** the slots cannot grow after the first one. What is not built as a release has the console too, some 70 KB, and must keep 130. The gate fails below that. `check_size.py … all` tells how much each crate takes. What helps:
   - A large variable begins as zeros and is filled at the start; anything else lies in the image as a whole. `check_size.py` finds those.
   - Every crate of ours stands in `fw/Cargo.toml` and says whether its sums are checked. The checks take some 30 bytes for each sum. They stay where a crate reckons with sizes or data from outside.

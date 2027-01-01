@@ -610,6 +610,11 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         finish(Store::<F>::format(flash, work))
     }
 
+    /// For what it says itself.
+    pub(crate) fn set_words(&mut self, words: &'static Strings) {
+        self.0.get_mut().words = words;
+    }
+
     /// Read the store. `random` must fill its argument from the hardware
     /// generator; private records depend on it.
     ///

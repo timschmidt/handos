@@ -1,0 +1,28 @@
+[package]
+name = "hand-languages"
+description = "The translations of HandOS, and what makes tables of them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# What makes the tables, for `cargo xtask`. The rest only has them.
+make = ["dep:flate2"]
+
+[dependencies]
+hand-words = { path = "../hand-words" }
+flate2 = { version = "1", optional = true }
+
+[build-dependencies]
+hand-words = { path = "../hand-words" }
+flate2 = "1"
+
+[dev-dependencies]
+hand-apps = { path = "../hand-apps" }
+# So that the tests see it.
+hand-languages = { path = ".", features = ["make"] }
+
+[lints]
+workspace = true

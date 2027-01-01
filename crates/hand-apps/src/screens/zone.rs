@@ -126,8 +126,8 @@ impl Screen for Zone {
                 name = big.into();
             }
             let there = if self.city { has_city(cx, p) } else { p.pref() == now };
-            let mark = there.then_some(&icons::CHECK);
-            draw_row(c, r, &Row::new(&name).second(&country).corner(&p.hours()).mark(mark), on || sel == Some(i));
+            let (mark, hours) = (there.then_some(&icons::CHECK), p.hours(s.summer));
+            draw_row(c, r, &Row::new(&name).second(&country).corner(&hours).mark(mark), on || sel == Some(i));
         });
         self.list = list;
         if count == 0 {

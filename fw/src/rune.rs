@@ -32,12 +32,15 @@ use esp_radio_rtos_driver::{
     semaphore::{SemaphoreHandle, SemaphoreKind},
 };
 use esp_rtos::{CurrentThreadHandle, thread};
-use hand_apps::services::Reference;
+use hand_apps::{
+    services::{LANGUAGES, Reference},
+    strings::{EN, Strings},
+};
 use hand_rune_abi::{
     image::{Header, Start},
     link::Link,
 };
-use hand_system::pieces::Pieces;
+use hand_system::{pieces::Pieces, tongue};
 use hand_update::{Device, Error, Known, ROOM};
 
 /// The window, at the end of the PSRAM. The address is that of fw-rune/link.x.
@@ -62,6 +65,19 @@ struct Top {
     stack: thread::Stack<STACK>,
 }
 const TOP: usize = RAM + RAM_BYTES - size_of::<Top>();
+
+/// The words of a language are at the end of the window, and [`Top`] is in
+/// front of them. So whoever keeps English has lost nothing; with another
+/// language Rune's heap is smaller, and still as large as Rune asks for.
+static HAS_WORDS: AtomicBool = AtomicBool::new(false);
+
+/// Where the words begin, or would. They stay until the device starts again.
+const WORDS: usize = RAM + RAM_BYTES - tongue::ROOM;
+
+/// Where [`Top`] is. It changes only while nothing of Rune runs.
+fn top() -> usize {
+    TOP - if HAS_WORDS.load(Ordering::Relaxed) { tongue::ROOM } else { 0 }
+}
 
 /// The first bytes of the partition. After the header that both sides know:
 /// the length of the file, without the hash behind it, and what its own
@@ -156,6 +172,36 @@ pub fn pieces() -> Pieces {
     pieces
 }
 
+/// The words of a language, by its place in the setting, out of the image into
+/// the window. Only the interface calls this, and only while Rune is not wanted:
+/// before its first start, or after [`end`] and before the next one. `None` if
+/// there is no good table of these very words, or if one language is there
+/// already.
+pub fn words(language: usize) -> Option<&'static Strings> {
+    let code = LANGUAGES.get(language.checked_sub(1)?)?;
+    if should_rest() || state() == State::On || HAS_WORDS.load(Ordering::Relaxed) {
+        return None;
+    }
+    let start = Instant::now();
+    let table = hand_system::pieces::words(lasting()?, code)?;
+    CLEAN.store(false, Ordering::Relaxed);
+    // SAFETY: both are inside the window, apart from each other, and nobody
+    // uses it now. The first is never given out again. They are bytes, which
+    // need no value.
+    let (room, scratch) = unsafe {
+        (
+            slice::from_raw_parts_mut(WORDS as *mut u8, tongue::ROOM),
+            slice::from_raw_parts_mut(RAM as *mut u8, hand_words::SCRATCH),
+        )
+    };
+    // Rune can read here, and what the start left is not for it.
+    room.fill(0);
+    let words = hand_words::load(table, &EN, room, scratch);
+    HAS_WORDS.store(words.is_ok(), Ordering::Relaxed);
+    println!("hand_rune words: {code} {:?} ms={}", words.as_ref().err(), start.elapsed().as_millis());
+    words.ok()
+}
+
 /// The image for those who keep something that points into it: the interface
 /// and the voice. Nobody else, as [`rest`] asks these two to let go of it.
 fn lasting() -> Option<&'static [u8]> {
@@ -223,7 +269,7 @@ async fn known(device: Device<'static>) -> Result<Option<Known>, State> {
     CLEAN.store(false, Ordering::Relaxed);
     // SAFETY: inside the window, aligned, and nobody else uses it: see above.
     // It consists of bytes that need no value.
-    let place = unsafe { &mut *(TOP as *mut Checking) };
+    let place = unsafe { &mut *(top() as *mut Checking) };
     device.read_known(&mut flash::Whole, &mut place.record).await.map_err(|_| State::Missing)?;
     let start = Instant::now();
     memory::paint("rune", &mut place.stack);
@@ -249,7 +295,8 @@ async fn check() -> Result<&'static File, State> {
     if !file.head.fits() {
         return Err(State::Version);
     }
-    if file.head.stack as usize > STACK || (file.ram as usize).saturating_add(file.head.heap as usize) > TOP - RAM - 64
+    if file.head.stack as usize > STACK
+        || (file.ram as usize).saturating_add(file.head.heap as usize) > top() - RAM - 64
     {
         return Err(State::Size);
     }
@@ -327,7 +374,8 @@ fn launch(file: &'static File, ring: &'static [AtomicU32]) {
     let heap = (RAM + file.ram as usize).next_multiple_of(16);
     // SAFETY: the window belongs to Rune, and `end` has made sure that no
     // thread uses it. Both parts are written before they are used.
-    let top = unsafe { &mut *(TOP as *mut Top) };
+    let at = self::top();
+    let top = unsafe { &mut *(at as *mut Top) };
     CLEAN.store(false, Ordering::Relaxed);
     memory::paint("rune", &mut top.stack);
     top.start = Start {
@@ -335,7 +383,7 @@ fn launch(file: &'static File, ring: &'static [AtomicU32]) {
         link_words: ring.len() as u32,
         link: ring.as_ptr(),
         heap: heap as *mut u8,
-        heap_bytes: (TOP - heap) as u32,
+        heap_bytes: (at - heap) as u32,
         now,
         clock,
         wait,
@@ -353,7 +401,7 @@ fn launch(file: &'static File, ring: &'static [AtomicU32]) {
             THREAD.store(threads::current_task().as_ptr() as usize, Ordering::Release);
             // SAFETY: written above, at the beginning of `Top`, and left
             // alone until this thread has ended.
-            entry(unsafe { &*(TOP as *const Start) })
+            entry(unsafe { &*(at as *const Start) })
         })
         .detach();
 }
@@ -412,9 +460,10 @@ pub async fn end() {
         return;
     }
     // In parts: all of it would hold up core 0 for a tenth of a second.
-    for at in (RAM..RAM + RAM_BYTES).step_by(64 * 1024) {
-        // SAFETY: the window, which nobody uses now.
-        unsafe { core::ptr::write_bytes(at as *mut u8, 0, 64 * 1024) };
+    let end = if HAS_WORDS.load(Ordering::Relaxed) { WORDS } else { RAM + RAM_BYTES };
+    for at in (RAM..end).step_by(32 * 1024) {
+        // SAFETY: the window but for the words, which nobody uses now.
+        unsafe { core::ptr::write_bytes(at as *mut u8, 0, 32 * 1024) };
         yield_now().await;
     }
     CLEAN.store(true, Ordering::Relaxed);

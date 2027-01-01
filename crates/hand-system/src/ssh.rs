@@ -21,7 +21,7 @@ use embassy_sync::blocking_mutex::{Mutex, raw::RawMutex};
 use embassy_sync::signal::Signal;
 use embedded_io_async::{Error as _, ErrorKind, ErrorType, Read, Write};
 use hand_apps::services::{Exchange, Link};
-use hand_apps::strings::Strings;
+use hand_apps::strings::{EN, Strings};
 use hand_ssh::key::PrivateKey;
 use hand_ssh::known::{KnownHost, Verdict};
 use hand_ssh::link::{Link as Tunnel, LinkRead, LinkWrite};
@@ -181,6 +181,7 @@ struct State {
     /// another host.
     learned: Option<Learned>,
     exchange: Option<(Place, Exchange)>,
+    words: &'static Strings,
 }
 
 impl State {
@@ -231,8 +232,14 @@ impl<M: RawMutex> Line<M> {
             at_jump: false,
             learned: None,
             exchange: None,
+            words: &EN,
         };
         Self { state: Mutex::new(RefCell::new(state)), poke: Signal::new(), news: Signal::new() }
+    }
+
+    /// The language for what the next connection has to tell.
+    pub(crate) fn set_words(&self, words: &'static Strings) {
+        self.with(|s| s.words = words);
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
@@ -482,7 +489,6 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
     time: &T,
     mut random: Dice<'_>,
     buffers: &mut Buffers,
-    words: &Strings,
 ) -> ! {
     loop {
         let t = line
@@ -493,6 +499,7 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
             })
             .await;
         line.tell(Link::Connecting);
+        let words = line.with(|s| s.words);
         let end = if let Some(probe) = t.probe {
             match select(ask_net(line, &mut *dial, time, words, &t, probe), line.wait(|s| s.leave.then_some(()))).await
             {

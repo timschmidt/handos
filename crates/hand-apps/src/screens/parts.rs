@@ -3,7 +3,7 @@
 use crate::screen::{Cx, Resume};
 use crate::services::{Level, Part, Pref};
 use crate::strings::Strings;
-use hand_ui::font::{NUM26, SMALL_BOLD};
+use hand_ui::font::{NUM26, SMALL, SMALL_BOLD, UI};
 use hand_ui::{BAR_TOP, Button, Edit, Image, Ink, Key, ListState, Menu, Rect, Str, Ui, icons};
 
 /// A label at the left and a pop-up trigger with the present value; 28
@@ -100,7 +100,10 @@ pub fn pad_key(ui: &mut Ui<'_>, r: Rect, face: &Face<'_>) -> bool {
     let x = r.x + r.w / 2;
     match face {
         Face::Digit(s) => ui.c.text_centre(x, r.y + 11, s, &NUM26, ink),
-        Face::Word(s) => ui.c.label_centre(x, r.y + (r.h - 9) / 2, r.w - 8, s, &hand_ui::font::UI, ink),
+        Face::Word(s) => {
+            let font = if UI.width(s) > r.w - 8 { &SMALL } else { &UI };
+            ui.c.label_centre(x, r.y + (r.h - font.cap) / 2, r.w - 8, s, font, ink);
+        }
         Face::Icon(im) => ui.c.image(x - 8, r.y + (r.h - 16) / 2, im, ink),
     }
     hit.clicked

@@ -4,6 +4,14 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2027-01-01
 
+- **The screens speak German and French.** **Settings**, **Language & region**, **Language**, and a button on the first page of the first start. Everything changes at once, without a restart; the guide and what Rune says about programs stay English.
+  - A language is data: `languages/de.po` and `languages/fr.po`, with a glossary beside each. A tool makes two packed tables of them (23 KB each) for the Rune image, which is 2,532,680 bytes now, 97 % of its place. In the firmware the whole of it takes 10 KB.
+  - English costs no memory. Another language takes 96 KB of the PSRAM that Rune has, never of HandOS, and Rune still has the 2 MB it asks for. Only one fits: going from German to French says that it comes with the next start, while English is always there.
+  - A table knows the English words it was made from. A firmware with others refuses it and is English, so after an update it is English until the second part is in. A single text that a language lacks is English too; `cargo xtask words --check` lists those.
+  - The voice can only speak English, so with **Speak the screen** the screens are English as well.
+  - Accents: **alt** and the space bar change the letter before the caret: u, ü, ù, û. Somebody who searches needs none of them.
+  - Checked on the PC: a test draws every picture of the packet and the two pages with the choice, in both languages and in normal and large text, some 1,200 pictures, and lists what is cut off, covered or out of the picture. Some 150 of them were looked at. Another test opens all pages with the real services and looks for English that is written into the program. Damaged, shortened and stale tables are refused.
+  - Not known: how long the unpacking takes on a unit (the console says `hand_rune words:` with the time), and how the words read to people who grew up with them.
 - **The letters of books and the lexicon of speech lie beside Rune in flash now,** and the firmware has room again: 94 KB in the build with the console and in a release, which leaves 333 KB of its slot.
   - The image has a list of such pieces, each with a name and a checksum: see [RUNE-ABI](RUNE-ABI.md), version 3.4. It grew by 98 KB to 2,487,124 bytes, 95 % of its place.
   - Without them nothing stops. While the image is missing, damaged, older or just being written, books have the letters of the interface, the voice goes by its rules, and both take the pieces up again once they are there. An update waits until the voice and the reader have let go, for five seconds at most; if one of them does not, nothing is written.
