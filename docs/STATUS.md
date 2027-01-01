@@ -4,6 +4,11 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **Opening a book of 10 MB was measured again, and there is little left to cut.** Counted in the simulator, from the tap to the first page; the milliseconds are the card's alone, guessed from 0.6 ms for a sector read and about 1 ms for one written.
+  - Text: 20 sectors read and 264 written the first time, some 0.6 s. Again it is 16 and 21, or 13 and none once all of it is made, some 15 to 50 ms. An EPUB of 9 MB with 300 pictures: 73 and 278, then 72 and 35. Where one left the book makes no difference.
+  - Of the 264, 256 are the empty folders for what is made of books, which only the first book on a card needs. The file system writes them sector by sector; in one go they would take far less. Left as it is.
+  - So what the unit took on earlier days, 0.7 to 0.8 s again and less than 3 s at first, is for the most part not the card: drawing, the panel and waiting for a turn. That was not measured.
+  - A test now holds these numbers down.
 - **The screen reader says what a finger brings into sight.** Until now it was silent there, as it speaks of the focus, and a finger has none. Guide: [If you cannot see the screen well](guide/keys-and-touch.md#if-you-cannot-see-the-screen-well).
   - Of a list, Home and the pictures: "Calendar to Settings, top". Of a conversation, a page of a Rune app, the reference, a licence and a book: only what was not there before. With keys it says the focus as ever, and what moves by itself, such as an arriving message, stays unsaid.
   - Tested by swipes on the made-up data, and with a real book file. Nobody has listened to it on the unit. In code and in a terminal a finger that looks back is still silent.
