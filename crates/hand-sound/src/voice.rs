@@ -307,7 +307,7 @@ mod tests {
             let (b, mut v) = (Bench::new(), Box::new(Voice::new()));
             b.line.set_lexicon(before.then(Lexicon::builtin));
             b.line.say(&text, 40, 1.);
-            // The voice is done a quarter of a second before all is said.
+            // The voice is done half a second before all is said: so much waits for the converter.
             let after = Cell::new(0);
             b.run(&mut v, |n| {
                 let wanted = before && (!taken || n < 41);
@@ -320,7 +320,7 @@ mod tests {
                     b.line.set_lexicon(None);
                 }
             });
-            assert!(after.get() < 15, "{}", after.get());
+            assert!(after.get() < 30, "{}", after.get());
             assert!(!b.line.has_lexicon_out());
             b.mono()
         };

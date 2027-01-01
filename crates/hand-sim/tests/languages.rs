@@ -82,7 +82,7 @@ fn an_app_keeps_its_category_in_another_language() {
         let mut s = boot(&Disk::new());
         s.stage.sys.set_pref(Pref::Language, language as i32);
         s.wait(200);
-        let all: Vec<_> = (0..5).map(|i| s.stage.sys.take_sample(i).unwrap()).collect();
+        let all: Vec<_> = (0..).map_while(|i| s.stage.sys.take_sample(i)).collect();
         all.into_iter().map(|id| s.stage.sys.program_by(id).unwrap().category).collect::<Vec<_>>()
     };
     assert!(category(0).iter().any(|c| *c != 3), "what has no category is a tool, so these say nothing");
