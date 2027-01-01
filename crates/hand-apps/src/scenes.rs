@@ -50,7 +50,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 251] = [
+pub static SCENES: [(&str, Scene); 252] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -221,6 +221,12 @@ pub static SCENES: [(&str, Scene); 251] = [
     ("17o-vpn-no-files", |s| {
         s.sys.comms.vpn_files = &[];
         s.open(Id::VpnFiles, 0);
+    }),
+    ("17p-wifi-sign-in", |s| {
+        s.sys.portal = true;
+        s.open(Id::Wifi, 0);
+        s.tap(80, 104);
+        s.shell.notify(&mut s.sys, Notice::Changed, s.now);
     }),
     ("18-alarm", |s| {
         s.home();

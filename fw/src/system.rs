@@ -333,6 +333,10 @@ pub fn start() -> System {
     all.updates = Updates::new(update::TRUST);
     if parts::has(parts::NET) {
         let place = small(small::NETWORKS).filter(|_| on_flash).unwrap_or_else(|| Place::memory(kept::SIZE));
+        let address = esp_hal::efuse::interface_mac_address(esp_hal::efuse::InterfaceMacAddress::Station);
+        if let Some(a) = address.as_bytes().first_chunk() {
+            all.set_wifi_address(*a);
+        }
         if all.open_networks(place).is_err() {
             broken("networks", ());
         }

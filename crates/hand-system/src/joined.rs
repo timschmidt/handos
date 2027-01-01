@@ -749,6 +749,16 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         done
     }
 
+    /// What networks know this device by.
+    pub fn set_wifi_address(&mut self, address: [u8; 6]) {
+        self.nets.address = Some(address);
+    }
+
+    /// The test of a network asks for this page. For tests of the test.
+    pub fn set_test_page(&mut self, url: &'static str) {
+        self.nets.page = url;
+    }
+
     /// Carries orders to the radio of Wi-Fi and its answers back. Call it after
     /// each event, and at [`Joined::nets_due`]. `watched`: the list of networks
     /// is on the screen. True if the screen may show something else now.
@@ -811,6 +821,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         let offline = (!online).then_some(why);
         let utc = if self.rest.knows_time() { self.organiser.utc() } else { 0 };
         let wants = self.rest.pref(Pref::OnlineMap) != 0;
+        let new = new | self.nets.ask_outside(line, online);
         let new = new | self.map.exchange(line, (wants, offline), (self.ms, utc));
         self.map.downloads.exchange(line, online, self.ms) | new
     }
@@ -1251,6 +1262,12 @@ forward!(rest: Radios {
     }
     fn forget(&mut self, i: usize) {
         if self.nets.is_open() { self.nets.forget(i) } else { self.rest.forget(i) }
+    }
+    fn test_network(&mut self) {
+        self.nets.test();
+    }
+    fn wifi_address(&self) -> Str<17> {
+        self.nets.address()
     }
     fn keyboards(&self) -> usize {
         self.keyboards.count()

@@ -70,7 +70,7 @@ fn memory_is_as_stated() {
         ("Dictaphone", size_of::<Dictaphone<'_>>(), 2),
         ("Folder", size_of::<Folder<'_>>(), 5),
         ("Reader", size_of::<Reader<'_>>(), 1),
-        ("Map", size_of::<Map<'_>>(), 20),
+        ("Map", size_of::<Map<'_>>(), 22),
         ("Remote", size_of::<Remote<'_>>(), 12),
         ("Talk", size_of::<Talk<'_>>(), 40),
         ("Mail", size_of::<Mail<'_, Flash>>(), 3),

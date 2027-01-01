@@ -38,6 +38,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - sleeping by itself on battery: it was tried for some minutes on a cable. Whether a key, a finger and the side key wake it at once, nobody has tried yet
 - **Battery saver**: whether it comes in time shows only when a battery runs low
 - recording a track, and your position on a map
+- **Test network** on the page **Wi-Fi**: it has not met a hotel's network yet
 - the map from the Internet: it was seen in the simulator, with a server on the same computer
 
 ## Not on this device
@@ -48,6 +49,7 @@ These are in the firmware and work in the simulator. On the device they have not
 
 - Charging the battery. It stays off until the reading of the battery's temperature has been confirmed.
 - Bluetooth, in the usual firmware. One that is built with it knows [keyboards](keyboards.md); on the device that was tried with a computer that played one, not with a real one. Phones, headphones and everything else are in none.
+- A web browser, so no sign-in on the web page of a [Wi-Fi network](wifi.md#a-network-that-leads-to-a-web-page).
 - A VPN over anything but Wi-Fi, more than one at a time, and any other kind than WireGuard.
 - Mobile data, and in the usual firmware everything else that needs a SIM card.
 

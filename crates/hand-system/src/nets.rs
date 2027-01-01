@@ -14,9 +14,11 @@
 //! The radio driver cannot do WPA3 yet. Networks with nothing else are listed
 //! and cannot be joined; one that offers WPA2 as well is joined with that.
 
+use crate::fetch;
 use crate::keeper::Dice;
 use crate::kept::{Drawer, Error};
 use core::cmp::Reverse;
+use core::fmt::Write as _;
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embassy_sync::channel::{Channel, TrySendError};
 use embedded_storage_async::nor_flash::NorFlash;
@@ -26,6 +28,10 @@ use hand_net::wifi::{Choice, Failure, MAX_SAVED, Network, Offers, Protection, Sa
 pub use hand_net::wifi::{Password, Seen, Ssid};
 use hand_ui::Str;
 use hand_vault::keys::Sealer;
+
+/// A page of the project, which nobody can encrypt the way to: a network with
+/// a sign-in answers in its place. Only the owner has it asked for.
+const PAGE: &str = "http://timschmidt.github.io/handos/";
 
 /// As many as one list of what is around holds: the strongest.
 pub const FOUND: usize = 24;
@@ -104,7 +110,7 @@ impl<M: RawMutex> Default for Line<M> {
 /// `Strings::wifi_says`, in its order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Word {
-    Connected,
+    Untested,
     Joining,
     Saved,
     Open,
@@ -121,6 +127,21 @@ enum Word {
     NoNetwork,
     ConnectedWpa2,
     UsesWpa2,
+    Testing,
+    Works,
+    SignIn,
+    NoInternet,
+}
+
+/// What is behind the network that is joined, as far as anybody asked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Outside {
+    Unknown,
+    /// The owner wants to know.
+    Wanted,
+    /// The question is on its way.
+    Asked(u32),
+    Known(Word),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -200,6 +221,13 @@ pub struct Nets<F: NorFlash> {
     joined: Option<Network>,
     since: u64,
     trouble: Option<(Ssid, Option<Protection>, Word)>,
+    outside: Outside,
+    /// Of the last question to the outside.
+    asked: u32,
+    /// The page that is asked for. See [`hand_net::portal`].
+    pub(crate) page: &'static str,
+    /// Of this radio.
+    pub(crate) address: Option<[u8; 6]>,
     look_at: u64,
     due: Option<u64>,
     /// So many lists had nothing for us.
@@ -229,6 +257,10 @@ impl<F: NorFlash> Nets<F> {
             joined: None,
             since: 0,
             trouble: None,
+            outside: Outside::Unknown,
+            asked: 0,
+            page: PAGE,
+            address: None,
             look_at: 0,
             due: None,
             vain: 0,
@@ -367,7 +399,59 @@ impl<F: NorFlash> Nets<F> {
         {
             self.out = Some(o.what);
         }
+        if self.joined.is_none() {
+            self.outside = Outside::Unknown;
+        }
         core::mem::take(&mut self.changed)
+    }
+
+    /// The owner wants to know where the network leads.
+    pub(crate) fn test(&mut self) {
+        if self.joined.is_some() && !matches!(self.outside, Outside::Asked(_)) {
+            (self.outside, self.changed) = (Outside::Wanted, true);
+        }
+    }
+
+    /// Carries that question to the task on the network, and the answer back.
+    /// `online`: there is a network that can be used. True if the screen may
+    /// show something else now.
+    pub(crate) fn ask_outside<M: RawMutex>(&mut self, line: &fetch::Line<M>, online: bool) -> bool {
+        let before = self.outside;
+        if let Some((n, r)) = line.test_news()
+            && self.outside == Outside::Asked(n)
+        {
+            self.outside = Outside::Known(match r {
+                Ok(true) => Word::Works,
+                Ok(false) => Word::SignIn,
+                Err(_) => Word::NoInternet,
+            });
+        }
+        if self.outside == Outside::Wanted {
+            self.asked = self.asked.wrapping_add(1);
+            self.outside = if online {
+                line.order_test(self.asked, self.page);
+                Outside::Asked(self.asked)
+            } else {
+                Outside::Known(Word::NoInternet)
+            };
+        }
+        before != self.outside
+    }
+
+    fn outside(&self) -> Option<Word> {
+        match self.outside {
+            Outside::Unknown => None,
+            Outside::Wanted | Outside::Asked(_) => Some(Word::Testing),
+            Outside::Known(w) => Some(w),
+        }
+    }
+
+    pub(crate) fn address(&self) -> Str<17> {
+        let mut out = Str::new();
+        for (i, b) in self.address.iter().flatten().enumerate() {
+            _ = write!(out, "{}{b:02X}", if i == 0 { "" } else { ":" });
+        }
+        out
     }
 
     fn wait_longer(&mut self) {
@@ -407,6 +491,7 @@ impl<F: NorFlash> Nets<F> {
             }
             News::Joined => {
                 let Some(n) = self.trying.take() else { return };
+                self.outside = Outside::Unknown;
                 (self.joined, self.since, self.trouble) = (Some(n), self.ms, None);
                 (self.look_at, self.vain) = (self.ms + LIST_MS, 0);
                 // Only now is it known that the password is right. Without a
@@ -539,8 +624,10 @@ impl<F: NorFlash> Nets<F> {
         let saved = self.place_of(&n).is_some_and(|p| !self.saved.needs_password(p));
         let trouble = self.trouble.filter(|t| t.0 == n.ssid && t.1 == way(n.offers)).map(|t| t.2);
         let word = match trouble {
+            _ if connected && let Some(w) = self.outside() => w,
             _ if connected && way(n.offers) == Some(Protection::Wpa2) => Word::ConnectedWpa2,
-            _ if connected => Word::Connected,
+            // Those that anybody can join often want a sign-in.
+            _ if connected => Word::Untested,
             _ if self.is(&n, self.trying.as_ref()) => Word::Joining,
             Some(t) => t,
             None if saved => Word::Saved,
@@ -562,12 +649,14 @@ impl<F: NorFlash> Nets<F> {
             locked: way(n.offers) == Some(Protection::Wpa2),
             connected,
             saved,
+            wants_sign_in: connected && self.outside() == Some(Word::SignIn),
         })
     }
 
     /// For the page of all radios, while Wi-Fi is on.
     pub(crate) fn detail(&self, words: &Strings) -> Str<48> {
         let word = match (&self.joined, &self.trying, self.doing) {
+            (Some(_), ..) if let Outside::Known(w @ (Word::SignIn | Word::NoInternet)) = self.outside => w,
             (Some(n), ..) => return name(&n.ssid).as_str().into(),
             (None, Some(_), _) => Word::Joining,
             (None, None, Doing::Looking) => Word::Looking,

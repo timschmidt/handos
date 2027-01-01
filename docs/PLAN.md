@@ -336,7 +336,7 @@ Asked for by the owner on 2026-12-31, after openssh.org/pq.html. Whoever records
 
 ## Connectivity and sync
 
-- **Wi-Fi:** WPA2; WPA3 as soon as the radio's driver has it (esp-radio 1.0.0-rc.0 does not). Until then a network that offers both is joined with WPA2, and the list says so of one that wants WPA3 only. Saved networks, hotspot sign-in page shown as an address to open elsewhere, own access point for setup and file transfer.
+- **Wi-Fi:** WPA2; WPA3 as soon as the radio's driver has it (esp-radio 1.0.0-rc.0 does not). Until then a network that offers both is joined with WPA2, and the list says so of one that wants WPA3 only. Saved networks; a test, when the owner asks for it, that tells a network with a sign-in page, and what helps without a browser; own access point for setup and file transfer.
 - **BLE:** keyboards are built, behind the feature `bluetooth`, and tried on the unit with a PC that played one, not with a real one; phone companion and sync are not begun. **Cellular:** data on request with a monthly counter, SMS. Automatic choice prefers USB, then Wi-Fi, then cellular.
 - **WireGuard VPN** (5.8): built, and seen on the unit on 2026-12-31. A tunnel over Wi-Fi, later over mobile data, for all that HandOS itself does on the network: terminal, maps, time, Reticulum, apps.
   - One tunnel at a time, set up in Settings alone: from an ordinary `.conf` file on the card, which the page finds itself, or typed in the two parts and with the words of OpenWrt, whose routers are the likeliest servers. Without a private key the device makes its own. Both are sealed as the passwords of Wi-Fi are. The file is offered for deletion, and written over first.

@@ -11,7 +11,7 @@ Wi-Fi sets the clock, and lets your own apps fetch something from the web if you
 
 ![Wi-Fi](../../design/screens/17-wifi.png)
 
-The line of the network says how it went: **Connected**, **Wrong password**, **No address** and so on. Next time it joins by itself.
+The line of the network says how it went: **Connected, WPA2**, **Wrong password**, **No address** and so on. Next time it joins by itself.
 
 Finding networks, joining one with WPA2 and joining it again by itself were seen on the device, with one router.
 
@@ -19,7 +19,18 @@ Finding networks, joining one with WPA2 and joining it again by itself were seen
 
 - A network that offers WPA3 only. It shows **Needs WPA3**. Many routers can offer WPA2 beside it.
 - A network with the old WEP lock. It shows **Not safe: old**.
-- A network that wants a login on a web page, as in hotels: **Needs a login**. HandOS has no browser.
+- A network of a company or school that wants a name and a password: **Needs a login**.
+- A network that leads to a web page first, as in hotels. See below.
+
+## A network that leads to a web page
+
+In hotels, trains and cafés a network often lets nobody through before they have signed in on a web page. HandOS has no browser for that. To find out, tap the network that you have joined, or press `sym` `N` for **Test network**. Its line then says one of these:
+
+- **Internet works**.
+- **Wants a sign-in**. Use the hotspot of your phone instead. Or ask whoever runs the network to let the device in: HandOS shows the address that they need for it. Then press **Test again**.
+- **No Internet**. Nobody answers at all.
+
+The test asks for a page of this project on github.io, without encryption. So that server sees your internet address. HandOS makes this test only when you ask for it. If you use a [VPN](vpn.md), switch it off for the test: nothing goes past it, so the answer would be **No Internet**. All this was tried in the simulator, not yet in a hotel.
 
 ## Who can read along
 

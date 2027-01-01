@@ -280,6 +280,13 @@
   "grey": false
  },
  {
+  "id": "17p-wifi-sign-in",
+  "group": "System",
+  "note": "A network that leads to a web page first, as in hotels. The owner tapped it to test it. What helps without a browser, and the address that somebody may have to let in.",
+  "black": 0.176,
+  "grey": false
+ },
+ {
   "id": "18-alarm",
   "group": "System",
   "note": "An alarm. It wakes the device from standby, vibrates and, on the audio model, sounds. Any key snoozes; Stop needs a tap or S.",

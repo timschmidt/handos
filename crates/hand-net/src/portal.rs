@@ -1,9 +1,8 @@
 //! Whether a network leads to the internet, or to a sign-in page first.
 //!
 //! The device asks for a small known page without encryption. A network with a
-//! sign-in page answers in its place. The address is the owner's choice; none
-//! is built in, because every such request tells somebody where the device is.
-//! Without one the first https request shows only that nothing works.
+//! sign-in page answers in its place. Every such request tells somebody where
+//! the device is, so nobody sends one before the owner asks for it.
 
 use embassy_time::with_timeout;
 use embedded_nal_async::{Dns, TcpConnect};

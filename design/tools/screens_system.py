@@ -361,17 +361,28 @@ def vpn_row(c, state):
 
 @screen("17-wifi", "Joining a network. The password is visible as typed: the keyboard is small and the screen is private.")
 def wifi(c):
+    networks(c, "Connected")
+    x, y, w = ui.dialog(c, "Join ridge-hut", "Password", [("Cancel", {}), ("Join", {"default": True})], extra=30, y=150)
+    ui.field(c, x + 12, y - 2, w - 24, "cold-boots-7", True, 26)
+
+
+@screen("17p-wifi-sign-in", "A network that leads to a web page first, as in hotels. The owner tapped it to test it. What helps without a browser, and the address that somebody may have to let in.")
+def sign_in(c):
+    networks(c, "Wants a sign-in")
+    ui.dialog(c, "It wants a sign-in", "This network leads to a web page first, and HandOS has no browser. Use the hotspot of your phone, or ask whoever runs the network to let in 00:11:22:33:44:55.",
+              [("Cancel", {"default": True}), ("Test again", {})])
+
+
+def networks(c, state):
     ui.title(c, "Wi-Fi", back=True)
     ui.row(c, TOP, "Wi-Fi", toggle=True, bold=True)
     vpn_row(c, "Off")
-    for i, (a, b, n, lk) in enumerate((("Attic", "Connected", 4, 1), ("Harbour Guest", "Open", 3, 0), ("lindqvist-5", "Saved", 2, 1), ("Printer 4F", "WPA2", 2, 1), ("ridge-hut", "WPA3", 1, 1))):
+    for i, (a, b, n, lk) in enumerate((("Attic", state, 4, 1), ("Harbour Guest", "Open", 3, 0), ("lindqvist-5", "Saved", 2, 1), ("Printer 4F", "WPA2", 2, 1), ("ridge-hut", "WPA3", 1, 1))):
         y = TOP + 2 * ROW + 1 + i * ROW
         ui.row(c, y, a, b, bold=i == 0)
         c.icon(I.cells(n), 220, y + 10)
         if lk:
             c.icon(I.status("lock"), 203, y + 10)
-    x, y, w = ui.dialog(c, "Join ridge-hut", "Password", [("Cancel", {}), ("Join", {"default": True})], extra=30, y=150)
-    ui.field(c, x + 12, y - 2, w - 24, "cold-boots-7", True, 26)
 
 
 def no_wifi(c, on, head, why, icons=ui.STATE):

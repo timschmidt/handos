@@ -154,11 +154,18 @@ strings! {
     join: &'static str = "Join",
     password: &'static str = "Password",
     // In the order of `hand_system::nets`; at most 16 letters.
-    wifi_says: [&'static str; 17] = [
-        "Connected", "Joining…", "Saved", "Open", "WPA2", "Needs WPA3", "Not safe: old", "Needs a login",
+    wifi_says: [&'static str; 21] = [
+        "Connected, test?", "Joining…", "Saved", "Open", "WPA2", "Needs WPA3", "Not safe: old", "Needs a login",
         "Wrong password", "Not found", "No address", "Failed", "Forget it first", "Looking…", "No network",
-        "Connected, WPA2", "Uses WPA2",
+        "Connected, WPA2", "Uses WPA2", "Testing…", "Internet works", "Wants a sign-in",
+        "No Internet",
     ],
+    test_network: &'static str = "Test network",
+    sign_in_head: &'static str = "It wants a sign-in",
+    // Behind it stands the address of the device, and a full stop.
+    sign_in_ask: &'static str = "This network leads to a web page first, and HandOS has no browser. Use the hotspot of your phone, or ask whoever runs the network to let in ",
+    sign_in_device: &'static str = "this device",
+    test_again: &'static str = "Test again",
     password_short: &'static str = "8 characters or more",
     wifi_off: &'static str = "Wi-Fi is off",
     wifi_off_why: &'static str = "Switched on, it only listens\nuntil a network is joined.",

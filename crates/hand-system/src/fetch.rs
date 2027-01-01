@@ -35,6 +35,7 @@ use hand_fs::{BlockDevice, File, OpenMode, Volume};
 use hand_net::http::{Client, Get};
 use hand_net::maps::{self, Card, Failed, NOTE, Region};
 use hand_net::pick::{self, Memory, Wish};
+use hand_net::portal::{self, Probe, Verdict};
 use hand_net::tiles::{self, Purpose, Purpose::Keep};
 use hand_net::update;
 use hand_net::url::{MAX, Text, Url, is_nearby};
@@ -722,6 +723,10 @@ struct State {
     update_ends: Option<Option<Name>>,
     heard: Option<(u32, Heard)>,
     tile: Option<TileOrder>,
+    /// Where does this network lead? A number, and the page to ask for.
+    test: Option<(u32, &'static str)>,
+    /// True if it is the Internet, and false if somebody wants a sign-in.
+    test_news: Option<(u32, Result<bool, Error>)>,
     /// For how many seconds the server lets it be used. The picture itself is
     /// where the text of a program would be.
     tile_news: Option<(u32, Result<Option<u32>, Error>)>,
@@ -803,6 +808,8 @@ impl<M: RawMutex> Line<M> {
             update_ends: None,
             heard: None,
             tile: None,
+            test: None,
+            test_news: None,
             tile_news: None,
             picture: None,
         };
@@ -910,6 +917,17 @@ impl<M: RawMutex> Line<M> {
         self.with(|s| s.heard.take())
     }
 
+    // -- the side of the Wi-Fi ------------------------------------------------
+
+    pub(crate) fn order_test(&self, n: u32, page: &'static str) {
+        self.with(|s| (s.test, s.test_news) = (Some((n, page)), None));
+        self.poke.signal(());
+    }
+
+    pub(crate) fn test_news(&self) -> Option<(u32, Result<bool, Error>)> {
+        self.with(|s| s.test_news.take())
+    }
+
     // -- the side of the map --------------------------------------------------
 
     pub(crate) fn order_tile(&self, o: TileOrder) {
@@ -989,7 +1007,7 @@ fn is_room_free(s: &mut State) -> Option<()> {
 
 /// Something that goes before a map: the owner waits for it.
 fn goes_first(s: &mut State) -> Option<()> {
-    (is_asked(s).is_some() || s.tile.is_some() || s.update.is_some()).then_some(())
+    (is_asked(s).is_some() || s.test.is_some() || s.tile.is_some() || s.update.is_some()).then_some(())
 }
 
 /// The unfinished file, which stays open between two pieces.
@@ -1362,6 +1380,7 @@ async fn browse<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns>(line: &Line<M>, cli
 #[allow(clippy::large_enum_variant, reason = "there is one, for a moment")]
 enum Next {
     Web(u32),
+    Test(u32, &'static str),
     Tile(TileOrder),
     Update(Order),
     /// This file is not wanted any more.
@@ -1433,6 +1452,9 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
                 s.web = Web::Working(n);
                 return Some(Next::Web(n));
             }
+            if let Some((n, page)) = s.test.take() {
+                return Some(Next::Test(n, page));
+            }
             if let Some(o) = s.tile.take() {
                 return Some(Next::Tile(o));
             }
@@ -1475,6 +1497,15 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
                     _ = select(line.wait(is_asked), Timer::after(LINGER)).await;
                 }
             }
+            Next::Test(n, url) => {
+                let verdict = {
+                    let probe = Probe { url, page: b"" };
+                    let check = pin!(portal::check(client, &probe));
+                    Apart(check).await
+                };
+                line.with(|s| s.test_news = Some((n, verdict.map(|v| v == Verdict::Online))));
+                line.news.signal(());
+            }
             Next::Tile(o) => {
                 let done = {
                     let tile = pin!(tile(line, client, &o));
@@ -1484,7 +1515,7 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
                 line.news.signal(());
             }
             Next::Update(o) => {
-                let first = |s: &mut State| is_asked(s).or(s.tile.is_some().then_some(()));
+                let first = |s: &mut State| is_asked(s).or((s.test.is_some() || s.tile.is_some()).then_some(()));
                 if let Either::First(()) = select(seek(line, client, &o), stopped(line, update_left, first)).await {
                     update = None;
                 }
