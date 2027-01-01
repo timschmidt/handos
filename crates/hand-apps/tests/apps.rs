@@ -1805,6 +1805,41 @@ fn an_end_before_the_start_is_on_the_next_day() {
     assert_eq!(times(&mut s, "0900", "0900"), (540, 540 + 3 * 1440, false));
 }
 
+/// A holiday: in place of hours it has a number of days.
+#[test]
+fn an_event_of_whole_days_can_have_several() {
+    let mut s = Stage::new();
+    let id = s.sys.add(Record::Event, Moment { day: TODAY, minute: 600 });
+    s.open(Id::EventEdit, id);
+    let times = |s: &Stage| s.sys.times(id).map(|t| (t.from, t.to, t.all_day, t.days())).unwrap();
+    s.tap(100, 104);
+    s.keys(&[Key::Down, Key::Down, Key::Char(' '), Key::Enter]);
+    assert_eq!(times(&s), (600, 660, true, 1));
+    let days = |s: &mut Stage, n: &str| {
+        s.tap(100, 104);
+        s.type_text(n);
+        s.keys(&[Key::Enter]);
+    };
+    days(&mut s, "14");
+    assert_eq!(times(&s), (600, 660 + 13 * 1440, true, 14));
+    // Looked at again, it stays. Nonsense is refused, and the sheet stays open.
+    days(&mut s, "");
+    assert_eq!(times(&s).3, 14);
+    for wrong in ["0", "46", "99999999"] {
+        days(&mut s, wrong);
+        assert_eq!(s.shell.sheet(), Some(Id::PickTime), "{wrong}");
+        s.keys(&[Key::Leave]);
+        s.open(Id::EventEdit, id);
+        assert_eq!(times(&s).3, 14, "{wrong}");
+    }
+    days(&mut s, "45");
+    assert_eq!(times(&s).3, 45);
+    // With hours again it is as short as before.
+    s.tap(100, 104);
+    s.keys(&[Key::Down, Key::Char(' '), Key::Enter]);
+    assert_eq!(times(&s), (600, 660, false, 1));
+}
+
 /// Down and Up go through every line, however many a day has, and stop at
 /// the last one.
 #[test]

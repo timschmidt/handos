@@ -1,7 +1,7 @@
 //! Sheets that answer with a day (`22b`) or a time (`22c`).
 
 use crate::screen::{Cx, Nav, Reply, Screen};
-use crate::services::{DateTime, Day, Moment, Pref, day_number, weekday};
+use crate::services::{DateTime, Day, Moment, Pref, Times, day_number, weekday};
 use crate::strings::clock;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::{Button, Dialog, Edit, Ink, Key, Rect, Str, Ui, draw_check, icons, text};
@@ -136,6 +136,8 @@ const ONE: u32 = 1 << 23;
 const ALL_DAY: u32 = 1 << 22;
 /// Minutes, and no time of day.
 const LENGTH: u32 = 1 << 24;
+/// Where the days of an all-day event begin, less one.
+const DAYS: u32 = 25;
 
 /// The argument of [`PickTime`] for a single time.
 pub fn one_time(minute: u16) -> u32 {
@@ -148,8 +150,9 @@ pub fn a_length(minutes: u16) -> u32 {
 }
 
 /// The same for a start and an end, which may be on a later day.
-pub fn time_range(from: u16, to: u16, all_day: bool) -> u32 {
-    u32::from(from % 1440) | u32::from(to % 1440) << 11 | if all_day { ALL_DAY } else { 0 }
+pub fn time_range(t: &Times) -> u32 {
+    let days = if t.all_day { ALL_DAY | u32::from((t.days() - 1).min(Times::DAYS - 1)) << DAYS } else { 0 };
+    u32::from(t.from % 1440) | u32::from(t.to % 1440) << 11 | days
 }
 
 /// Reads "9", "930", "9:30", "21.05" as minutes since midnight.
@@ -194,11 +197,19 @@ pub struct PickTime {
     all_day: bool,
     /// Minutes between the two: the end follows the start.
     long: u16,
-    text: [Str<8>; 2],
-    edit: [Edit; 2],
+    /// The start, the end, and the days of one that is all day.
+    text: [Str<8>; 3],
+    edit: [Edit; 3],
 }
 
 impl PickTime {
+    /// In place of the start and the end.
+    fn days(&mut self, ui: &mut Ui<'_>, cx: &Cx<'_>, r: Rect) {
+        ui.c.label(r.x + 14, r.y + 6, 50, cx.s.day_count, &UI_BOLD, Ink::Black);
+        let field = Rect::new(r.x + 70, r.y - 2, 72, 26);
+        ui.autofocus().number_field(field, &mut self.edit[2], &mut self.text[2], "");
+    }
+
     fn length_view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         let d = Dialog { head: s.timer_word, room: 46, ..Dialog::default() };
@@ -229,11 +240,14 @@ impl Screen for PickTime {
             self.edit[0].select_all(&self.text[0]);
             return;
         }
+        self.text[2] = text!("{}", (arg >> DAYS) + 1);
         for (i, t) in self.text.iter_mut().enumerate() {
-            *t = clock((arg >> (11 * i) & 0x7FF) as u16 % 1440);
+            if i < 2 {
+                *t = clock((arg >> (11 * i) & 0x7FF) as u16 % 1440);
+            }
             self.edit[i].select_all(t);
         }
-        self.long = length(self.text.map(|t| read_time(&t)));
+        self.long = length([read_time(&self.text[0]), read_time(&self.text[1])]);
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
@@ -244,7 +258,12 @@ impl Screen for PickTime {
         let times = [read_time(&self.text[0]), read_time(&self.text[1])];
         let d = Dialog { head: s.time_word, room: if self.one { 24 } else { 84 }, ..Dialog::default() };
         let used = ui.dialog(&d, &[Button::new(s.cancel), Button::new(s.use_day).enter()], |ui, r| {
-            for (i, name) in [s.from, s.to].iter().enumerate().take(if self.one { 1 } else { 2 }) {
+            let fields = if self.one { 1 } else { 2 };
+            if self.all_day {
+                self.days(ui, cx, r);
+            }
+            let fields = if self.all_day { 0 } else { fields };
+            for (i, name) in [s.from, s.to].iter().enumerate().take(fields) {
                 let y = r.y + i as i32 * 32;
                 ui.c.label(
                     r.x + 14,
@@ -273,7 +292,9 @@ impl Screen for PickTime {
             if self.one {
                 return;
             }
-            if let [Some(_), Some(_)] = times {
+            if !self.all_day
+                && let [Some(_), Some(_)] = times
+            {
                 let long = length(times);
                 ui.c.label_right(r.right() - 14, r.y + 7, 60, &s.duration(long.into()), &SMALL, Ink::Black);
                 if times[1] < times[0] {
@@ -290,7 +311,15 @@ impl Screen for PickTime {
                 self.all_day = !self.all_day;
             }
         });
+        let days = self.text[2].trim().parse().ok().filter(|d| (1..=Times::DAYS).contains(d));
         match (used, times) {
+            (Some(1), [Some(from), Some(to)]) if self.all_day => match days {
+                Some(d) => Nav::Reply(Reply::Time { from, to: to % 1440 + 1440 * (d - 1), all_day: true }),
+                None => {
+                    cx.toast(s.bad_days);
+                    Nav::Stay
+                }
+            },
             (Some(1), [Some(from), to]) if self.one || to.is_some() => {
                 Nav::Reply(Reply::Time { from, to: to.unwrap_or(from), all_day: self.all_day })
             }

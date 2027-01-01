@@ -591,7 +591,7 @@ strings! {
     computer_removed: &'static str = "Computer removed",
     pair: &'static str = "Pair",
     pair_steps: [&'static str; 2] = ["Run this at the computer:", "and type this code there:"],
-    pair_command: &'static str = "handsync pair PORT FOLDER",
+    pair_command: &'static str = "handsync pair FOLDER",
     pair_note: &'static str =
         "It holds for one try, and only while this page is open. Do not tell it to anybody else.",
     pair_trying: &'static str = "A computer tries the code…",
@@ -1208,6 +1208,11 @@ strings! {
     no_alarm: &'static str = "None",
     before: &'static str = "before",
     all_day: &'static str = "All day",
+    // Before the last day of one that has several: "All day, to Wed 6 Jan".
+    till_day: &'static str = "to",
+    // On how many days it is, at most 45.
+    day_count: &'static str = "Days",
+    bad_days: &'static str = "From 1 to 45 days",
     all_day_short: &'static str = "All d.",
     send: &'static str = "Send",
     event_deleted: &'static str = "Event deleted",

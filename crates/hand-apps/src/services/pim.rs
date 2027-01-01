@@ -362,7 +362,8 @@ impl FromIterator<u16> for Leads {
 pub struct Times {
     pub day: Day,
     pub from: u16,
-    /// More than 24 hours if it ends on a later day.
+    /// More than 24 hours if it ends on a later day. Of an all-day event this
+    /// counts its days, see [`Times::days`].
     pub to: u16,
     pub all_day: bool,
     pub repeat: Repeat,
@@ -370,6 +371,15 @@ pub struct Times {
 }
 
 impl Times {
+    /// The most days that an all-day event can have here.
+    pub const DAYS: u16 = 45;
+
+    /// On how many days it is, from its first to its last.
+    #[must_use]
+    pub fn days(&self) -> u16 {
+        1 + self.to / 1440
+    }
+
     /// Puts it on another day, and its rule along.
     pub fn move_to(&mut self, day: Day) {
         (self.repeat, self.day) = self.repeat.moved(self.day, day);

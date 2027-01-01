@@ -51,7 +51,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 294] = [
+pub static SCENES: [(&str, Scene); 295] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -321,6 +321,13 @@ pub static SCENES: [(&str, Scene); 294] = [
         s.type_text("1500");
         s.keys(&[Key::Down]);
         s.type_text("1400");
+    }),
+    ("22f-days", |s| {
+        let t = s.sys.times(LUNCH).unwrap_or_default();
+        s.sys.set_times(LUNCH, Times { to: 1440 + 600, all_day: true, repeat: Repeat::Never, ..t });
+        s.open(Id::EventEdit, LUNCH);
+        s.tap(100, 104);
+        s.keys(&[Key::Right]);
     }),
     ("23-contacts", |s| {
         s.open(Id::Contacts, 0);

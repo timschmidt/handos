@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="screen" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>screen</title>
+<rect x="3" y="2" width="10" height="12" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<polyline points="6,5 10,5" stroke="currentColor" stroke-width="1"/>
+<polyline points="6,7 10,7" stroke="currentColor" stroke-width="1"/>
+<polyline points="6,12 10,12" stroke="currentColor" stroke-width="1"/>
+</svg>

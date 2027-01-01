@@ -707,6 +707,17 @@ def next_day(c):
     c.text(x + w - 14, y + 39, "next day", "small", align="r")
 
 
+@screen("22f-days", "An event of whole days has no times, but a number of days. The line of the event then names the last one.", PIM)
+def days(c):
+    import screens_apps as A
+    A.event_edit(c, "All day, to Fri 25 Dec")
+    x, y, w = ui.dialog(c, "Time", "", [("Cancel", {}), ("Use", {"default": True})], extra=84)
+    c.text(x + 14, y + 6, "Days", "uib")
+    ui.field(c, x + 70, y - 2, 72, "2", True, 26)
+    ui.checkbox(c, x + 14, y + 64, True)
+    c.text(x + 36, y + 66, "All day")
+
+
 @screen("22e-repeat", "A rule of one's own: how often, on which days, until when. Each change holds at once, and the sentence says all of it. For months and years the days give way to one line: the date, or the fourth or last of its weekday.", PIM)
 def repeat(c):
     ui.title(c, "Repeat", back=True)

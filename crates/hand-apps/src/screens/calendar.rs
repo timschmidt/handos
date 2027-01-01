@@ -987,7 +987,10 @@ pub struct EventEdit {
 /// "11:30 – 13:00", and the day of the end if that is a later one.
 fn range(cx: &Cx<'_>, t: &Times) -> Str<48> {
     if t.all_day {
-        return cx.s.all_day.into();
+        return match t.days() {
+            1 => cx.s.all_day.into(),
+            n => text!("{}, {} {}", cx.s.all_day, cx.s.till_day, cx.s.day(t.day + Day::from(n) - 1)),
+        };
     }
     let hours: Str<48> = text!("{} – {}", cx.clock(t.from), cx.clock(t.to % 1440));
     match Day::from(t.to / 1440) {
@@ -999,7 +1002,10 @@ fn range(cx: &Cx<'_>, t: &Times) -> Str<48> {
 
 /// The end as minutes from the start's midnight: one before the start is on
 /// the next day. What lasted for days still does.
-fn end_of(old: &Times, from: u16, to: u16) -> u16 {
+fn end_of(old: &Times, from: u16, to: u16, all_day: bool) -> u16 {
+    if all_day {
+        return to;
+    }
     let days = if old.all_day { 0 } else { old.to.saturating_sub(old.from) / 1440 };
     to.saturating_add(1440 * (days + u16::from(to < from)))
 }
@@ -1061,7 +1067,7 @@ impl Screen for EventEdit {
             nav = Nav::Go(Id::PickDay, t.day.cast_unsigned());
         }
         if pop_row(ui, 92, s.event_rows[1], &range(cx, &t)) {
-            nav = Nav::Go(Id::PickTime, time_range(t.from, t.to, t.all_day));
+            nav = Nav::Go(Id::PickTime, time_range(&t));
         }
         if pop_row(ui, 120, s.event_rows[2], &s.repeat(t.repeat, t.day)) {
             choose(cx, REPEAT, &s.repeats[..=Repeat::ALL.len()], Some(t.repeat.line()));
@@ -1129,7 +1135,7 @@ impl Screen for EventEdit {
             }
             Message::Reply(Reply::Day(day)) => self.change(cx, |t| t.move_to(day)),
             Message::Reply(Reply::Time { from, to, all_day }) => {
-                self.change(cx, |t| (t.from, t.to, t.all_day) = (from, end_of(t, from, to), all_day));
+                self.change(cx, |t| (t.from, t.to, t.all_day) = (from, end_of(t, from, to, all_day), all_day));
             }
             Message::Chosen(c) if c >= CATEGORY => match categories::chosen(Record::Event, CATEGORY, c) {
                 Ok(i) => cx.sys.set_category(Record::Event, self.id, i),

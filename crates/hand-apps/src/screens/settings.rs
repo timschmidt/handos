@@ -22,20 +22,20 @@ use hand_ui::{
 /// The icons, in the order of `Strings::pages`.
 static ICONS: [&Image; 15] = [
     &icons::LAYERS,
-    &icons::EDIT,
+    &icons::SCREEN,
     &icons::PLAY,
     &icons::KEYBOARD,
-    &icons::ALERT,
+    &icons::BATTERY,
     &icons::LOCK,
     &icons::FOLDER,
-    &icons::REPEAT,
-    &icons::SHARE,
+    &icons::CLOCK,
+    &icons::GLOBE,
     &icons::PERSON,
     &icons::DOWNLOAD,
     &icons::FILE,
     &icons::SHARE,
     &icons::SHIELD,
-    &icons::REPEAT,
+    &icons::BOX,
 ];
 
 /// A page without a name or words for [`find`] does not compile.

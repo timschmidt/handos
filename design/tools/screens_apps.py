@@ -167,11 +167,11 @@ def repeating(c):
 
 
 @screen("22-event-edit", "Editing an event. No Save button: closing keeps it. Undo is sym Z, or in the menu of a held word.", PIM)
-def event_edit(c):
+def event_edit(c, time="11:30 – 13:00"):
     ui.title(c, "Event", back=True)
     ui.field(c, 8, TOP + 8, 224, "Lunch with Priya", True, 28)
     y = TOP + 42
-    for a, v in (("When", "Thu 24 Dec"), ("Time", "11:30 – 13:00"), ("Repeat", "Never"), ("Alarm", "15 min before"), ("Place", "Café Lindqvist")):
+    for a, v in (("When", "Thu 24 Dec"), ("Time", time), ("Repeat", "Never"), ("Alarm", "15 min before"), ("Place", "Café Lindqvist")):
         c.text(8, y + 8, a, "smallb")
         ui.field(c, 70, y, 162, v, h=24) if a == "Place" else ui.popup(c, 70, y + 8, v)
         c.dots(8, y + 26, 224)
@@ -1512,7 +1512,7 @@ def computers(c):
 def pair(c):
     ui.title(c, "Pair", back=True)
     c.text(8, 34, "Run this at the computer:")
-    c.text(8, 54, "handsync pair PORT FOLDER", "term")
+    c.text(8, 54, "handsync pair FOLDER", "term")
     c.text(8, 80, "and type this code there:")
     c.text(113, 116, "482", "num48", align="r")
     c.text(127, 116, "913", "num48")

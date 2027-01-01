@@ -98,8 +98,8 @@ def row(c, y, text, sub=None, value=None, icon=None, sel=False, h=ROWL, chev=Fal
 @screen("l01-settings", "Large text: six rows a page. The second line has the size of a normal first one.", LARGE)
 def settings(c):
     ui.title(c, "Settings")
-    rows = [("Radios", "Wi-Fi, mesh on", "layers"), ("VPN", "Not set", "shield"), ("Display", "30 fps, normal", "edit"), ("Sound & haptics", "Volume 60 %", "play"),
-            ("Keys & touch", "English", "keyboard"), ("Power", "72 %, 5 days left", "alert")]
+    rows = [("Radios", "Wi-Fi, mesh on", "layers"), ("VPN", "Not set", "shield"), ("Display", "30 fps, normal", "screen"), ("Sound & haptics", "Volume 60 %", "play"),
+            ("Keys & touch", "English", "keyboard"), ("Power", "72 %, 5 days left", "battery")]
     for i, (a, b, ic) in enumerate(rows):
         row(c, TOP + i * ROWL, a, b, icon=ic, sel=i == 0, chev=True)
     ui.scrollbar(c, 0, 6, 15)

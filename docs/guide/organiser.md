@@ -8,7 +8,7 @@ For appointments, birthdays, and anything that comes back every week.
 
 ![A month](../../design/screens/21-calendar-month.png)
 
-To enter an event: `sym` `N` for **New event**, type what it is, then go down with the arrows to the day, the time and the rest. `⏎` opens each choice. **Repeat** offers everything from every day to every year, and [rules of your own](#what-comes-back). **Alarm** sets up to four reminders.
+To enter an event: `sym` `N` for **New event**, type what it is, then go down with the arrows to the day, the time and the rest. `⏎` opens each choice. For a holiday tick **All day** under **Time**, and type on how many days it is, 45 at most. **Repeat** offers everything from every day to every year, and [rules of your own](#what-comes-back). **Alarm** sets up to four reminders.
 
 ![An event](../../design/screens/22-event-edit.png)
 

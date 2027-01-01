@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="box" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>box</title>
+<rect x="2" y="3" width="12" height="3" rx="0" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<polygon points="3,6 3,13 13,13 13,6" fill="none" stroke="currentColor" stroke-width="1.5"/>
+<polyline points="6.5,9 9.5,9" stroke="currentColor" stroke-width="1.5"/>
+</svg>

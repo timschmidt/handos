@@ -145,6 +145,29 @@ fn an_event_stays_in_its_zone() {
     assert_eq!(at(&u), (1, 900));
 }
 
+/// Whole days are days of the calendar, in every zone.
+#[test]
+fn whole_days_are_kept_and_shown_on_each_of_them() {
+    let mut u = Unit::start(&Parts::new(), Some(NOW));
+    let day = u.stage.sys.now().moment().day;
+    let id = u.stage.sys.add(Record::Event, Moment { day: day + 1, minute: 600 });
+    let t = u.stage.sys.times(id).unwrap();
+    u.stage.sys.set_times(id, Times { to: t.to % 1440 + 2 * 1440, all_day: true, ..t });
+    for zone in ["new york", "tokyo", "london"] {
+        choose_in_settings(&mut u, zone);
+        let t = u.stage.sys.times(id).unwrap();
+        assert_eq!((t.day, t.days(), t.all_day), (day + 1, 3, true), "{zone}");
+        let on = [0, 1, 2, 3, 4].map(|n| u.stage.sys.event(day + n, 0).is_some_and(|e| e.all_day));
+        assert_eq!(on, [false, true, true, true, false], "{zone}");
+    }
+    // Another day, and the same number of them.
+    let mut t = u.stage.sys.times(id).unwrap();
+    t.move_to(day + 2);
+    u.stage.sys.set_times(id, t);
+    let t = u.stage.sys.times(id).unwrap();
+    assert_eq!((t.day, t.days()), (day + 2, 3));
+}
+
 #[test]
 fn a_position_proposes_the_places_near_it() {
     let mut u = Unit::start(&Parts::new(), Some(NOW));

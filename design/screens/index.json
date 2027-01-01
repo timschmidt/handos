@@ -420,6 +420,13 @@
   "grey": false
  },
  {
+  "id": "22f-days",
+  "group": "Organiser",
+  "note": "An event of whole days has no times, but a number of days. The line of the event then names the last one.",
+  "black": 0.167,
+  "grey": false
+ },
+ {
   "id": "23-contacts",
   "group": "Organiser",
   "note": "Contacts. Typing filters at once: the look-up line is always ready. A star marks a favourite, and the order stays that of the names. Right column: how to reach them.",
@@ -1095,7 +1102,7 @@
   "id": "64c-pair",
   "group": "Settings pages",
   "note": "Pairing. The code holds for one try, and only while this page is open and in front.",
-  "black": 0.093,
+  "black": 0.092,
   "grey": false
  },
  {
@@ -1753,7 +1760,7 @@
   "id": "l01-settings",
   "group": "Large text",
   "note": "Large text: six rows a page. The second line has the size of a normal first one.",
-  "black": 0.216,
+  "black": 0.217,
   "grey": false
  },
  {

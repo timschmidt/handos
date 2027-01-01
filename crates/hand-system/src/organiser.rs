@@ -1910,7 +1910,7 @@ fn times_of(e: &record::Event<'_>, here: &ZoneRule) -> Times {
     let alarms = e.alarms.as_slice().iter().map(|a| lead(*a)).collect();
     // An all-day event keeps no hours: these are for when it gets some.
     let (from, to) = if e.all_day {
-        (540, 600)
+        (540, 600 + 1440 * (e.length / DAY as u32).clamp(1, Times::DAYS.into()).saturating_sub(1) as u16)
     } else {
         (at.minute, at.minute.saturating_add(u16::try_from((end - start) / 60).unwrap_or(u16::MAX)))
     };
@@ -1924,8 +1924,10 @@ fn at_times<'a>(e: &record::Event<'a>, t: &Times, zone: Zone, here: &ZoneRule) -
     let moved = (t.day, t.from, t.to, t.all_day) != (old.day, old.from, old.to, old.all_day);
     if moved {
         if t.all_day {
-            let days = if e.all_day { e.length } else { DAY as u32 };
-            (new.all_day, new.length, new.start) = (true, days, Local { day: t.day, secs: 0 });
+            // One from elsewhere may be longer than can be chosen here.
+            let kept = e.all_day && t.days() == old.days();
+            let length = if kept { e.length } else { u32::from(t.days()) * DAY as u32 };
+            (new.all_day, new.length, new.start) = (true, length, Local { day: t.day, secs: 0 });
         } else {
             // An event from elsewhere stays in its zone.
             new.zone = if e.all_day { zone } else { e.zone };

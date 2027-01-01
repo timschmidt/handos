@@ -186,7 +186,7 @@ def settings(c):
     rows = [("Radios", "Wi-Fi, mesh on", "satellite"), ("VPN", "Not set", None), ("Display", "30 fps, normal", None), ("Sound & haptics", "Volume 60 %", None),
             ("Keys & touch", "English", None), ("Power", "72 %, 5 days left", None), ("Security", "PIN, 5 min", None),
             ("Storage", "SD 21 GB free", None)]
-    ic = ["layers", "shield", "edit", "play", "keyboard", "alert", "lock", "folder"]
+    ic = ["layers", "shield", "screen", "play", "keyboard", "battery", "lock", "folder"]
     for i, (a, b, _) in enumerate(rows):
         ui.row(c, TOP + i * ROW, a, b, icon=ic[i], sel=i == 0, chev=True)
     ui.scrollbar(c, 0, 8, 15)
