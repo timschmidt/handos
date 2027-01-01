@@ -2,7 +2,7 @@
 
 Rune apps run in an image of their own, on a thread of their own. This file says what crosses the border, and what each side may rely on. The code is in `crates/hand-rune-abi`, which both sides use; where this file and the code differ, one of them has a defect.
 
-**Version 3.3.** (1.0 counted instructions in RUN instead of milliseconds. 2.0 did not answer functions such as *buzz*, for which Rune now waits, and its *permit* did not name the function. 3.1 adds the names of parts at the end of a page; 3.0 on either side works with it, but then a field loses letters when a part comes or goes. 3.2 brings the reference in the image; HandOS starts a 3.1 image, but has no reference then, and an older HandOS does not look for it. 3.3 brings the program of the motion sensor in the image, under the same rules.) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
+**Version 3.4.** (1.0 counted instructions in RUN instead of milliseconds. 2.0 did not answer functions such as *buzz*, for which Rune now waits, and its *permit* did not name the function. 3.1 adds the names of parts at the end of a page; 3.0 on either side works with it, but then a field loses letters when a part comes or goes. 3.2 brings the reference in the image; HandOS starts a 3.1 image, but has no reference then, and an older HandOS does not look for it. 3.3 brings the program of the motion sensor in the image, under the same rules. 3.4 adds the functions 42, 43 and the permissions 14, 15; see "What is older or newer".) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
 
 ## Rules
 
@@ -128,7 +128,13 @@ Troubles: 0 compile error, 1 warning, 2 fault, 3 memory full, 4 endless, 5 too d
 
 Function 120, *permit*, asks for a permission: its number, a text such as an address, and the number of the function that wants it. The answer is `Ok(bool)`. Rune sends it before a function that needs a permission, so that the question comes at the first use. **HandOS checks again at the call itself**, and does not trust that Rune asked.
 
-**What HandOS cannot do yet.** `Services::can` says so for each function. The app then gets the refusal "This HandOS cannot do this yet", and the owner is not asked for a permission. A function that gives a `Result` gives `Err` with it; any other ends the handler, and the sentence is shown; in the console it is an error. Functions that only tell something, such as *buzz*, wait for the answer the first time in each run, and after that use the number 0.
+**What the owner does on a sheet.** *open*, *save*, *folder* (40 to 42), *record* (70) and *write* (90) need the permission and then a page of HandOS's own, which the program cannot see or cover. *read* (43) gives a file of the folder that was chosen last in this run. There is one of these at a time; a second one is refused. A refusal for another reason than the permission, such as a text that is too long, is shown to the owner, and *open*, *save*, *folder* and *write* give `None` or `false` as after Cancel. Whatever takes the page away (Cancel, the lock, a call, an alarm, Home) is the answer `None` or `false`; a recording ends then, and its name is the answer. The program never gets a path. Texts go through the buffer of the state, which is stored before; what the program saves meanwhile goes straight to flash.
+
+A recording lies in the folder `Recordings` of the card and belongs to the owner. The app's own folder has an entry with its name that points there: the byte 255, which no value begins with, and the seconds as `u32`.
+
+**What is older or newer.** A Rune of 3.3 calls 40, 41 and 90 without asking for the permission first: HandOS refuses them, and the program gets `None` or `false`. A HandOS of 3.3 does not know 42 and 43 and has no service for the others: the program gets the refusal below. Both ways it goes on.
+
+**What HandOS cannot do.** `Services::can` says so for each function: in the firmware of today those that need the owner, while only the `wake` of an app runs. The app then gets the refusal "This HandOS cannot do this yet", and the owner is not asked for a permission. A function that gives a `Result` gives `Err` with it; any other ends the handler, and the sentence is shown; in the console it is an error. Functions that only tell something, such as *buzz*, wait for the answer the first time in each run, and after that use the number 0.
 
 ## Pages
 
@@ -188,4 +194,4 @@ After `ended`, memory that the app used may still hold what it saw. HandOS does 
 
 ## What is not possible from an app
 
-There are no calls for the vault, keys, the PIN, raw radio, the charger or the firmware, and none that sends a message: *write* only prepares one for the owner. A test checks the list of functions for this.
+There are no calls for the vault, keys, the PIN, raw radio, the charger or the firmware, and none that sends a message: *write* only prepares one for the owner, who may change it and presses Send on HandOS's own page. A test checks the list of functions for this.

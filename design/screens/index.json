@@ -1865,7 +1865,7 @@
   "id": "r02b-samples",
   "group": "Rune",
   "note": "Samples. Whole apps that come with HandOS; each becomes an app of the owner's own.",
-  "black": 0.102,
+  "black": 0.114,
   "grey": false
  },
  {
@@ -2069,6 +2069,34 @@
   "group": "Rune",
   "note": "A file that is no app, or a damaged one. It says why, and nothing of it is on the device.",
   "black": 0.057,
+  "grey": false
+ },
+ {
+  "id": "r27-app-file",
+  "group": "Rune",
+  "note": "An app wants a file. The sheet is HandOS's own: the app sees nothing of the card, and gets the one text that is chosen here. Cancel gives it nothing.",
+  "black": 0.226,
+  "grey": false
+ },
+ {
+  "id": "r27b-app-saves",
+  "group": "Rune",
+  "note": "An app saves a file. It proposes a name; the owner says where, and may change it. Nothing is ever written over: a second one gets a number.",
+  "black": 0.185,
+  "grey": false
+ },
+ {
+  "id": "r28-app-records",
+  "group": "Rune",
+  "note": "An app records. The sheet stays as long as the microphone is on; whatever covers it, and the lock, ends the recording.",
+  "black": 0.205,
+  "grey": false
+ },
+ {
+  "id": "r29-app-message",
+  "group": "Rune",
+  "note": "An app has written a message. Only the owner sends it, to whom they like, after they have changed what they want. Enter alone makes a new line.",
+  "black": 0.166,
   "grey": false
  }
 ]

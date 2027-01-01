@@ -9,7 +9,7 @@ use hand_apps::{Id, Notice};
 use hand_rune_abi::bytes::Writer;
 use hand_rune_abi::link::Link;
 use hand_rune_abi::msg::{Compiled, Problem, Run, Trouble, from_rune, to_rune};
-use hand_ui::Key;
+use hand_ui::{Key, Press};
 use std::sync::atomic::AtomicU32;
 
 fn stage() -> Stage {
@@ -314,6 +314,92 @@ fn sideways_and_back() {
     assert!(source(&mut s).starts_with('x'));
     s.keys(&[Key::Command('Z'), Key::Command('W')]);
     assert!(*s.frame() == flat);
+}
+
+#[test]
+fn a_new_app_has_its_own_name_on_its_page() {
+    for (name, title) in [("Shopping", "ui::page(\"Shopping\""), ("My \"own\"", "ui::page(\"Habits\"")] {
+        let mut s = stage();
+        s.open(Id::Projects, 0);
+        s.keys(&[Key::Command('N')]);
+        if s.shell.screen() != Id::NewProject {
+            s.open(Id::NewProject, 0);
+        }
+        s.type_text(name);
+        s.keys(&[Key::Enter]);
+        assert_eq!((s.shell.screen(), line(&mut s)), (Id::Code, 1));
+        assert!(source(&mut s).contains(title), "{}", source(&mut s));
+        assert!(!s.says("Changed"));
+    }
+}
+
+#[test]
+fn digits_lead_to_a_line() {
+    let mut s = stage();
+    s.open(Id::Code, 1);
+    s.keys(&[Key::Command('G')]);
+    s.type_text("123");
+    assert!(s.says("Line 123"));
+    s.keys(&[Key::Backspace, Key::Enter]);
+    assert_eq!((s.shell.screen(), line(&mut s)), (Id::Code, 12));
+    // Further than the end is the end, and without digits it is as before.
+    s.keys(&[Key::Command('G')]);
+    s.type_text("99999");
+    s.keys(&[Key::Enter]);
+    let last = source(&mut s).split('\n').count();
+    assert_eq!((s.shell.screen(), line(&mut s)), (Id::Code, last));
+    s.keys(&[Key::Command('G')]);
+    s.type_text("1");
+    s.keys(&[Key::Backspace, Key::Backspace]);
+    assert_eq!((s.shell.screen(), line(&mut s)), (Id::Code, last));
+}
+
+#[test]
+fn what_was_undone_is_done_again() {
+    let mut s = stage();
+    s.open(Id::Code, 1);
+    s.type_text("x");
+    let with = source(&mut s);
+    s.keys(&[Key::Command('Z')]);
+    let without = source(&mut s);
+    assert_ne!(with, without);
+    s.keys(&[Key::Command('Y')]);
+    assert_eq!(source(&mut s), with);
+    s.keys(&[Key::Command('Y')]);
+    assert!(s.says("Nothing to redo"));
+    assert_eq!(source(&mut s), with);
+}
+
+#[test]
+fn find_goes_on_and_back() {
+    let mut s = stage();
+    s.open(Id::Code, 1);
+    let text = source(&mut s);
+    let hits: Vec<usize> = (0..).zip(text.split('\n')).filter(|l| l.1.contains("ui::")).map(|l| l.0).collect();
+    assert!(hits.len() > 2, "{hits:?}");
+    s.keys(&[Key::Command('F')]);
+    s.type_text("ui::");
+    s.keys(&[Key::Enter]);
+    let first = line(&mut s);
+    s.keys(&[Key::Enter]);
+    assert!(line(&mut s) > first);
+    let back = Press { shift: true, ..Key::Enter.into() };
+    s.shell.press(&mut s.sys, back, s.now + 50);
+    s.settle();
+    assert_eq!(line(&mut s), first);
+    assert_eq!(source(&mut s), text);
+    // F once more goes to the text, where the place is marked.
+    s.keys(&[Key::Command('F')]);
+    s.type_text("x");
+    assert_eq!(source(&mut s), text.replacen("ui::", "x", 1));
+    s.keys(&[Key::Command('Z')]);
+    // How many were replaced is said.
+    s.keys(&[Key::Command('F')]);
+    s.type_text("ui::");
+    s.tap(145, 303);
+    let count = text.matches("ui::").count();
+    assert!(s.says(&format!("{count} replaced")));
+    assert!(!source(&mut s).contains("ui::"));
 }
 
 /// Without the memory for a desk, all of these screens still open.

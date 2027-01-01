@@ -110,7 +110,7 @@ pub(crate) struct Shared<'a> {
     out: RefCell<Vec<u8>>,
     inbox: RefCell<Vec<u8>>,
     number: Cell<u32>,
-    replies: RefCell<Vec<(u32, Option<Vec<u8>>)>>,
+    replies: RefCell<Vec<(u32, Option<Vec<u8>>, Option<Waker>)>>,
     /// Events, and the page on which they happened, by its number.
     events: RefCell<VecDeque<(Vec<u8>, u32)>>,
     /// Pages sent, and the last one that is on the screen.
@@ -303,7 +303,7 @@ impl<'a> Shared<'a> {
         })
         .map_err(|_| crate::api::fail("That is too long to be sent"))?;
         if reply {
-            self.replies.borrow_mut().push((number, None));
+            self.replies.borrow_mut().push((number, None, None));
         }
         Ok(number)
     }
@@ -337,6 +337,18 @@ impl<'a> Shared<'a> {
         all.swap_remove(i).1
     }
 
+    /// The same for something that waits. `join` looks again only at those of
+    /// its futures that were woken, so the reply does that.
+    pub fn poll_reply(&self, number: u32, cx: &Cx<'_>) -> Poll<Vec<u8>> {
+        if let Some(reply) = self.take_reply(number) {
+            return Poll::Ready(reply);
+        }
+        if let Some(slot) = self.replies.borrow_mut().iter_mut().find(|s| s.0 == number) {
+            slot.2 = Some(cx.waker().clone());
+        }
+        Poll::Pending
+    }
+
     /// Sorts everything that has come. True if there was something.
     fn receive(&self) -> bool {
         let mut inbox = self.inbox.borrow_mut();
@@ -366,8 +378,13 @@ impl<'a> Shared<'a> {
                 }
                 to_rune::REPLY => {
                     let number = r.u32().unwrap_or(0);
+                    let mut waits = None;
                     if let Some(slot) = self.replies.borrow_mut().iter_mut().find(|s| s.0 == number) {
                         slot.1 = Some(r.rest().into());
+                        waits = slot.2.take();
+                    }
+                    if let Some(w) = waits {
+                        w.wake();
                     }
                 }
                 to_rune::SHOWN => self.on_screen.set(self.sent_pages.get()),
@@ -401,6 +418,11 @@ impl<'a> Shared<'a> {
 
     /// An error that ends the handler and is shown to the owner, not one that
     /// ends the app.
+    /// A line of the console: it changes and shows nothing.
+    pub fn only_reads(&self) -> bool {
+        self.only_reads
+    }
+
     pub fn refuse(&self, why: &str) -> VmError {
         *self.refusal.borrow_mut() = Some(why.into());
         env::condemn();

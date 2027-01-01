@@ -84,6 +84,8 @@ pub const PERMISSIONS: &[(&str, &str)] = &[
     ("clip", "read what you copied"),
     ("wake", "run at set times"),
     ("http", "use this web host"),
+    ("files", "ask for files of the card"),
+    ("messages", "write messages for you to send"),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

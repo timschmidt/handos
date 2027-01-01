@@ -1,5 +1,5 @@
 id: track
 name: Track
 category: Tools
-version: 1
-uses: gps
+version: 2
+uses: gps files

@@ -600,8 +600,13 @@ fn calls_have_their_numbers() {
         (Call::CalendarAll, 1),
         (Call::NotesRemove, 25),
         (Call::StoreWrite, 35),
+        (Call::FilesOpen, 40),
+        (Call::FilesSave, 41),
+        (Call::FilesFolder, 42),
+        (Call::FilesRead, 43),
         (Call::ClockWake, 53),
         (Call::GpsHere, 60),
+        (Call::MicRecord, 70),
         (Call::ClipSet, 72),
         (Call::HttpPost, 81),
         (Call::MessagesWrite, 90),
@@ -615,6 +620,9 @@ fn calls_have_their_numbers() {
     assert_eq!(Call::HttpGet.asks(), Some(Permission::Http));
     assert!(Call::HttpGet.waits() && !Call::ClipGet.waits());
     assert_eq!(Call::UiToast.asks(), None);
+    assert_eq!((Permission::Files as u8, Permission::Messages as u8), (14, 15));
+    assert_eq!((Call::FilesRead.asks(), Call::MicRecord.asks()), (Some(Permission::Files), Some(Permission::Mic)));
+    assert_eq!(Call::MessagesWrite.asks(), Some(Permission::Messages));
     for p in Permission::ALL {
         assert_eq!(Permission::named(p.name()), Some(p));
         assert_eq!(Permission::from_number(p as u8), Some(p));

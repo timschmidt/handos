@@ -291,7 +291,7 @@ Asked for by the owner on 2026-12-31, after openssh.org/pq.html. Whoever records
 - **Device:** position, motion, battery, clock and alarms, haptics, sound, microphone, clipboard.
 - **Maps and network:** show a place, draw markers and lines; web requests with checked certificates.
 - **Messages:** prepare one; the owner presses Send. No app sends by itself, and the radio's legal limits stay below everything.
-- **Storage:** its own folder and settings; other files through a picker.
+- **Storage:** its own folder and settings; other files through a picker, text of 32 KB at most.
 - **Never:** the Vault, keys, raw radio, charger, firmware.
 - **Apps from other people** run with the owner's keys wiped from memory: vault, private records and clipboard are closed first, and the PIN is asked for only after the app has ended. One line of the screen belongs to the system, so that an app cannot imitate the lock screen. Opening such an app's source and accepting it as your own lifts this. Details in `crates/hand-vault/THREATS.md`.
 - **Permissions** are named in the app, asked at first use and can be taken back in Settings.

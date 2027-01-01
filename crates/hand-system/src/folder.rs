@@ -193,6 +193,11 @@ impl<'m> Folder<'m> {
         }
     }
 
+    /// The folder on the card that is shown, once it was read.
+    pub(crate) fn shown_path(&self) -> Option<&Path> {
+        (self.on_card && self.state == FolderState::Ready).then_some(&self.path)
+    }
+
     /// The folder that is shown, and where in it row `i` is.
     #[must_use]
     pub fn place(&self, i: usize) -> Option<(&str, u32)> {

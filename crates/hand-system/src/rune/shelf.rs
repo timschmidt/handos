@@ -489,6 +489,13 @@ impl Shelf {
         }
     }
 
+    /// The state that a program has saved takes the place of the one before.
+    pub fn put_state<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>, id: u32, state: &[u8]) -> bool {
+        let old = self.of(id, What::State).next().map_or(0, |p| p.id);
+        let part = Part { id: old, len: state.len() as u32, at: org.utc(), ..Part::new(What::State, id) };
+        self.put(org, &part, |w| _ = w.raw(state)).is_some()
+    }
+
     /// Writes a part with what `body` puts behind its start; a new one if it
     /// has no id yet. Its id.
     pub fn put<F: NorFlash>(

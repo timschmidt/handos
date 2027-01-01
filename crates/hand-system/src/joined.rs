@@ -12,11 +12,11 @@ use crate::fetch;
 use crate::folder::Folder;
 use crate::gallery::Gallery;
 use crate::games::Saves;
+use crate::inside::Tell;
 use crate::keeper::{Keeper, strength};
 use crate::kept::{self, Drawer, HostStore, Loss};
 use crate::keyboards::{self, Keyboards};
 use crate::lend::{self, Lend};
-use crate::inside::Tell;
 use crate::listing::NextList;
 use crate::map::Map;
 use crate::nets::{self, Nets};
@@ -545,7 +545,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.lists_changed();
     }
 
-    fn lists_changed(&mut self) {
+    pub(crate) fn lists_changed(&mut self) {
         self.reader.look_again();
         self.gallery.look_again();
         self.dictaphone.look_again();
@@ -561,7 +561,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             Id::Pictures | Id::Picture => Some(User::Gallery),
             Id::Recorder => Some(User::Recordings),
             Id::Maps | Id::MapPlaces | Id::Track | Id::TrackShow => Some(User::Walks),
-            Id::Files | Id::Trash => Some(User::Folder),
+            Id::Files | Id::Trash | Id::AppAsks => Some(User::Folder),
             _ => None,
         };
         self.next_list.front = self.turns.front;
@@ -600,6 +600,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             self.card_failed = Some(why == Ended::CardFull);
         }
         self.dictaphone.set_progress(now);
+        if ended == Some(Ended::CardFailed) {
+            self.lose_tape();
+        }
+        self.tape_step();
     }
 
     /// The time for the name of a recording; of 1970 if nobody knows it, and

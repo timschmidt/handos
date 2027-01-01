@@ -3,7 +3,8 @@ Prepare a message. The owner sends it.
 Words: message, mesh, send, chat
 
 ## async messages::write(to: String, text: String) -> bool
-Opens a message ready to send, to a contact or a channel. Only the owner can press Send. True if it was sent.
+Shows a message, ready to send, to a person or a channel. The owner can change both, and only they can send it. If nobody has the name `to`, they choose somebody. True if it was sent.
+Asks: messages
 
 ```rune
 let text = "I am at the station.";

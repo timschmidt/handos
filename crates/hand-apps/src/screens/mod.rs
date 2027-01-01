@@ -3,6 +3,7 @@
 
 mod about;
 mod alarm;
+mod app_asks;
 mod backup;
 pub(crate) mod bench;
 mod books;
@@ -294,6 +295,8 @@ screens! {
     Received: rune_app::Received,
     /// The program that runs.
     RuneApp: rune_app::RuneApp,
+    /// Sheet: what it wants of the owner. Only the program opens it.
+    AppAsks: app_asks::AppAsks,
     /// Sheet: it does not answer.
     Busy: rune_app::Busy,
     Stopped: rune_app::Stopped,

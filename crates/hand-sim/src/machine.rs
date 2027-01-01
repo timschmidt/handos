@@ -1472,7 +1472,7 @@ impl<S: Machine> Sim<S> {
     /// Tells the system what time it is now, and lets it do what waits.
     pub fn beat(&mut self) {
         let s = &mut self.stage;
-        s.sys.look_at(s.shell.screen());
+        s.sys.look_at(s.shell.front());
         if let Some(t) = self.told.and_then(|told| s.sys.outside().new_time(told)) {
             let m = t.moment();
             self.start = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60 - (s.now / 1000) as i64;

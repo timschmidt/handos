@@ -84,6 +84,8 @@ const API: &[Line] = &[
     ("device::has(part: String) -> bool", Host(Call::DeviceHas)),
     ("async files::open() -> Option<Object>", Host(Call::FilesOpen)),
     ("async files::save(name: String, text: String) -> bool", Host(Call::FilesSave)),
+    ("async files::folder() -> Option<Object>", Host(Call::FilesFolder)),
+    ("async files::read(name: String) -> Result<String>", Host(Call::FilesRead)),
     ("async gps::here() -> Result<Place>", Host(Call::GpsHere)),
     ("gps::last() -> Option<Place>", Host(Call::GpsLast)),
     ("async http::get(url: String) -> Result<Object>", Host(Call::HttpGet)),
@@ -195,7 +197,7 @@ enum Gives {
     Result,
     /// A refusal of a permission becomes a `None`.
     Option,
-    /// Cancelled is false.
+    /// Cancelled is false, and so is a refusal of a permission.
     Bool,
     /// Anything else: a refusal ends the handler and is shown.
     Plain,
@@ -425,6 +427,7 @@ fn refused(s: &Shared<'_>, gives: Gives, why: &str) -> Result<Value, VmError> {
     match gives {
         Gives::Result => Ok(Value::try_from(Err::<Value, Value>(Value::try_from(why)?))?),
         Gives::Option if why == hand_rune_abi::host::REFUSED => Ok(Value::try_from(None::<Value>)?),
+        Gives::Bool if why == hand_rune_abi::host::REFUSED => Ok(false.into()),
         _ => Err(s.refuse(why)),
     }
 }
@@ -538,17 +541,30 @@ async fn wait_for(call: Call, gives: Gives, json: bool, sent: Vec<u8>) -> Result
     let number = env::shared(|s| s.send(call, true, count, |w| _ = w.raw(&sent))).ok_or_else(none)??;
     drop(sent);
     let reply = answer(number).await;
+    if matches!(call.asks(), Some(Permission::Files | Permission::Messages)) {
+        let r = &mut Reader::new(&reply);
+        if let (Some(Item::Err), Some(Item::Text(why))) = (r.item(), r.item())
+            && why != hand_rune_abi::host::CANNOT
+        {
+            return with(&|s| not_done(s, gives, why));
+        }
+    }
     with(&|s| finish(s, gives, json, &reply))
 }
 
-/// Waits for a reply. The engine looks at everything that waits whenever one
-/// arrives, so nobody has to be woken.
+/// What the owner would have done was not possible, as with a text that is too
+/// long. They read why, and the program goes on as after Cancel.
+fn not_done(s: &Shared<'_>, gives: Gives, why: &str) -> Result<Value, VmError> {
+    if matches!(gives, Gives::Option | Gives::Bool) && !s.only_reads() {
+        s.tell(Call::UiToast, 1, |w| _ = w.item(Item::Text(why)))?;
+        return refused(s, gives, hand_rune_abi::host::REFUSED);
+    }
+    refused(s, gives, why)
+}
+
+/// Waits for a reply. The engine looks at every handler whenever one arrives.
 async fn answer(number: u32) -> Vec<u8> {
-    poll_fn(|_| match env::shared(|s| s.take_reply(number)).flatten() {
-        Some(reply) => Poll::Ready(reply),
-        None => Poll::Pending,
-    })
-    .await
+    poll_fn(|cx| env::shared(|s| s.poll_reply(number, cx)).unwrap_or(Poll::Pending)).await
 }
 
 // -- time --

@@ -32,6 +32,7 @@
 //! until the vault and the private notes are closed, and while it runs no
 //! PIN is compared. Keep the device awake while [`Joined::is_waking`].
 
+mod asks;
 mod courier;
 mod hand;
 mod shelf;
@@ -40,6 +41,7 @@ use crate::bare::Rest;
 use crate::fetch;
 use crate::joined::Joined;
 use crate::organiser::Organiser;
+use asks::Asks;
 use core::cell::Cell;
 use core::sync::atomic::AtomicU32;
 use courier::{Courier, Errand};
@@ -56,7 +58,7 @@ use hand_rune_abi::host::{Origin, Phase};
 use hand_rune_abi::msg::{SOURCE_MAX, STATE_MAX, Trouble};
 use hand_rune_abi::package::{self, FILE_MAX};
 use hand_ui::tools::TEXT_ROOM;
-use hand_ui::{Str, text};
+use hand_ui::{Str, TextBuf, text};
 pub use shelf::Author;
 pub(crate) use shelf::name_in;
 use shelf::{Bell, LONGEST, Part, Project, Shelf, Source, What, hash};
@@ -127,6 +129,7 @@ struct Side {
     /// The first and the last change that is not in flash.
     state_since: Option<(u64, u64)>,
     later: [Option<(u32, Wish)>; LATER],
+    asks: Asks,
     web: Web,
     /// What programs may read. A copied password is never here.
     clip: Str<TEXT_ROOM>,
@@ -199,6 +202,21 @@ impl Side {
         self.state_since = Some((self.state_since.map_or(ms, |s| s.0), ms));
     }
 
+    /// Stores what the program has saved, if it is not in flash yet. False if
+    /// that is not possible now.
+    fn save_state<F: NorFlash>(&mut self, shelf: &mut Shelf, org: &mut Organiser<'_, F>, ms: u64) -> bool {
+        let (Some(_), id) = (self.state_since, self.state_of) else { return true };
+        self.state_since = None;
+        if shelf.get(id).is_none() {
+            return true;
+        }
+        let done = shelf.put_state(org, id, self.state.get(..self.state_len).unwrap_or(&[]));
+        if !done {
+            self.state_since = Some((ms, ms + RETRY_AFTER_MS));
+        }
+        done
+    }
+
     fn empty_clip(&mut self) {
         self.clip.wipe();
         self.clip_news = Some(ClipNews::Wipe);
@@ -216,7 +234,7 @@ impl Side {
     }
 }
 
-/// See the [module's](self) description. Some 214 KB, for PSRAM as well.
+/// See the [module's](self) description. Some 216 KB, for PSRAM as well.
 pub struct Desk {
     bench: Bench,
     ring: &'static [AtomicU32],
@@ -271,6 +289,7 @@ impl Desk {
                 state_of: 0,
                 state_since: None,
                 later: [None; LATER],
+                asks: Asks::default(),
                 web: Web::new(),
                 clip: Str::new(),
                 clip_news: None,
@@ -363,19 +382,7 @@ impl Desk {
     }
 
     fn save_state<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>) -> bool {
-        let (Some(_), id) = (self.side.state_since, self.side.state_of) else { return true };
-        self.side.state_since = None;
-        if self.shelf.get(id).is_none() {
-            return true;
-        }
-        let old = self.shelf.of(id, What::State).next().map_or(0, |p| p.id);
-        let state = self.side.state.get(..self.side.state_len).unwrap_or(&[]);
-        let part = Part { id: old, len: state.len() as u32, at: org.utc(), ..Part::new(What::State, id) };
-        let done = self.shelf.put(org, &part, |w| _ = w.raw(state)).is_some();
-        if !done {
-            self.side.state_since = Some((self.ms, self.ms + RETRY_AFTER_MS));
-        }
-        done
+        self.side.save_state(&mut self.shelf, org, self.ms)
     }
 
     /// The buffer in which programs leave their state, for whoever has borrowed
@@ -424,6 +431,7 @@ impl Desk {
 
     /// There is another card, or none.
     pub(crate) fn set_card(&mut self, words: &'static Strings) {
+        self.side.asks.set_card(words.card_troubles[hand_apps::services::Trouble::Gone as usize]);
         self.courier.set_card(words);
     }
 
@@ -463,6 +471,7 @@ impl Desk {
                 *slot = None;
             }
         }
+        side.answer_ask(&mut bench.session);
         let today = a.organiser.moment_at(a.organiser.utc()).day;
         let used = side.used.take();
         if let Some(p) = shelf.get_mut(*reads).filter(|_| used != 0) {
@@ -543,7 +552,8 @@ impl Desk {
     /// Starts the next `wake`, or makes room for it.
     fn wake_next<F: NorFlash, R: Rest>(&mut self, a: &Around<'_, '_, F, R>, free: bool) {
         let Some((id, may)) = self.due_wake(a).filter(|_| self.next.is_none()) else { return };
-        let idle = self.covered && self.waking.is_none() && self.side.later.iter().all(Option::is_none);
+        let waits = !self.side.asks.is_idle() || self.side.later.iter().any(Option::is_some);
+        let idle = self.covered && self.waking.is_none() && !waits;
         if may && !self.bench.is_free() {
             if idle && self.bench.session.phase() == Phase::Open {
                 self.bench.session.close(self.ms);
@@ -771,6 +781,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// True if the screen may show something else now.
     pub fn poll_rune(&mut self) -> bool {
         self.pump();
+        self.tape_step();
         core::mem::take(&mut self.rune.news)
     }
 
@@ -1299,6 +1310,19 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
     fn way_news(&mut self) -> Option<(Id, u32)> {
         self.rune.side.way.take()
     }
+
+    fn app_ask(&self) -> Option<(u32, AppAsk)> {
+        self.current_ask()
+    }
+    fn ask_text(&mut self) -> Option<&mut dyn TextBuf> {
+        self.message_text()
+    }
+    fn give(&mut self, what: Give<'_>) {
+        self.give_to_ask(what);
+    }
+    fn show_ask(&mut self, top: Option<Id>, sheet: Option<Id>) {
+        self.watch_ask(top, sheet);
+    }
 }
 
 #[cfg(test)]
@@ -1309,6 +1333,6 @@ mod tests {
     fn the_sizes_in_the_table_are_right() {
         // The device's pointers are shorter.
         let kb = [size_of::<Memory>(), size_of::<Desk>()].map(|b| b.div_ceil(1024));
-        assert!(kb[0] <= 506 && kb[1] <= 214, "{kb:?}");
+        assert!(kb[0] <= 506 && kb[1] <= 216, "{kb:?}");
     }
 }

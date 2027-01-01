@@ -7,9 +7,12 @@
 
 use hand_apps::Id;
 use hand_apps::services::{Device as _, Flag, Programs as _, Radio, Radios as _, RunState};
+use hand_fs::FsKind;
+use hand_fs::host::blank;
 use hand_rune_abi::calls::Permissions;
 use hand_rune_abi::host::Asked;
 use hand_rune_abi::page::Part;
+use hand_sim::card::{Card, put};
 use hand_sim::machine::{Disk, Machine as _, Real, Sim, start};
 use hand_sim::rune::{built, install};
 use hand_sim::script;
@@ -168,6 +171,23 @@ impl Owner {
         }
         self.s.stage.keys(&[hand_ui::Key::Enter]);
         self.until("answer", |o| !o.text().contains(&format!("? {what}")));
+    }
+
+    /// Puts in a card with only these files.
+    fn card(&mut self, files: &[(&str, &str)]) {
+        let mut card = Card::Memory(blank(FsKind::Fat32, 1, 64 << 11));
+        for (path, text) in files {
+            put(&mut card, path, text.as_bytes()).unwrap();
+        }
+        self.s.helpers.insert(&mut self.s.stage.sys, Some(card)).unwrap();
+        self.s.wait(300);
+    }
+
+    /// Waits for the sheet of HandOS's own, and until it listens.
+    #[track_caller]
+    fn sheet(&mut self) {
+        self.until("the sheet", |o| o.s.stage.shell.sheet() == Some(Id::AppAsks));
+        self.s.wait(600);
     }
 
     fn picture(&mut self, name: &str) {
@@ -527,10 +547,19 @@ fn track() {
     o.play("tap 180 38");
     o.sees("Tracks /  = 1");
     o.picture("totals");
-    // Files cannot be opened yet: nothing breaks.
-    o.play("tap 110 303; wait 500");
-    o.sees("Tracks /  = 1");
-    o.play("tap 60 38; wait 200; key down; key up; press sym d");
+    // One from a file of the card: what Maps and others save.
+    o.card(&[("/ridge walk.gpx", &gpx().replace('\\', ""))]);
+    o.play("tap 110 303");
+    o.allow("files", true);
+    o.sheet();
+    o.picture("file");
+    o.play("key enter");
+    o.sees("Tracks /  = 2");
+    o.play("tap 60 38; wait 200");
+    o.sees("ridge walk");
+    o.play("key down; key up; press sym d");
+    o.sees("? Delete");
+    o.play("wait 300; key right; key enter; wait 300; press sym d");
     o.sees("? Delete");
     o.picture("list");
     o.play("wait 300; key right; key enter");
@@ -605,6 +634,51 @@ fn track_reads_gpx() {
         assert!((n - want).abs() <= slack, "{lines:?}");
     }
     assert_eq!(lines[2..], ["0", "0", "0", "0"]);
+}
+
+fn tables() {
+    let Some(mut o) = Owner::new("tables") else { return };
+    o.sees("Open a CSV file from the card.");
+    o.picture("empty");
+    let huts = "Hut;Beds;Phone\nOrrin;12;555 0100\n\"Glass; old\";4\nRidge;8;555 0102\n";
+    o.card(&[("/Lists/huts.csv", huts), ("/Lists/notes.txt", "one line")]);
+    // By keys: into the folder, and the file.
+    o.play("key enter");
+    o.allow("files", true);
+    o.sheet();
+    o.play("key enter; wait 300; key enter");
+    o.sees("= huts.csv\n3 rows\nOrrin / 12 = 555 0100\nGlass; old / 4 = ");
+    o.picture("table");
+    o.play("press sym f");
+    o.answers("Find", "0102");
+    o.sees("1 with \"0102\"\nRidge / 8");
+    // The row goes out as a message, which the owner sends.
+    o.play("key down; key up; key enter");
+    o.sees("= Ridge\nRidge / Hut = \n8 / Beds");
+    o.picture("row");
+    o.play("tap 40 303");
+    o.allow("messages", true);
+    o.sheet();
+    assert!(o.s.stage.says("Hut: Ridge, Beds: 8,"));
+    o.picture("message");
+    o.play("tap 118 250; wait 300");
+    o.sees("= Ridge");
+    o.play("key back");
+    o.sees("1 with");
+    // What was open is there after a restart, and the folder is not.
+    o.restart();
+    o.sees("= huts.csv\n1 with \"0102\"");
+    o.card(&[("/Lists/huts.csv", huts), ("/Lists/notes.txt", "one line")]);
+    o.play("tap 160 303");
+    o.sheet();
+    o.play("key enter; wait 300");
+    o.picture("folder");
+    o.play("tap 188 267");
+    o.sees("= Folder\nhuts.csv");
+    assert!(!o.text().contains("notes"));
+    o.play("key enter");
+    o.sees("= huts.csv\n3 rows");
+    assert_eq!(o.state(), RunState::Open);
 }
 
 fn mines() {
@@ -691,7 +765,7 @@ mod on_a_large_stack {
             run.unwrap().join().unwrap();
         })* };
     }
-    tests!(tip habits weather track track_is_full track_reads_gpx mines);
+    tests!(tip habits weather tables track track_is_full track_reads_gpx mines);
 }
 
 /// The way of an owner without a computer: the app Rune has them under New, and
@@ -712,7 +786,7 @@ fn the_firmware_brings_them() {
     s.stage.keys(&[Key::Backspace, Key::Command('N')]);
     script::run(&mut s, "tap 110 303; wait 100", 1).unwrap();
     assert_eq!(s.stage.shell.screen(), Id::Samples);
-    for i in 0..5 {
+    for i in 0..6 {
         if i > 0 {
             s.stage.keys(&[Key::Down]);
         }
@@ -722,7 +796,7 @@ fn the_firmware_brings_them() {
         assert_eq!(s.stage.sys.programs(), i + 1);
     }
     for (i, sample) in hand_samples::SAMPLES.iter().enumerate() {
-        let p = s.stage.sys.program_by(s.stage.sys.program(4 - i).unwrap().id).unwrap();
+        let p = s.stage.sys.program_by(s.stage.sys.program(5 - i).unwrap().id).unwrap();
         assert_eq!((&*p.name, p.foreign, p.in_launcher), (sample.says("name"), false, true));
         assert_eq!(p.icon.as_ref(), Some(sample.icon));
         let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps").join(sample.says("id"));
@@ -737,7 +811,7 @@ fn the_firmware_brings_them() {
     script::run(&mut s, "tap 120 50; wait 100; tap 30 303; wait 100", 1).unwrap();
     let names: Vec<_> = (0..s.stage.sys.programs()).map(|i| s.stage.sys.program(i).unwrap().name).collect();
     assert!(names.iter().any(|n| &**n == "Tip 2"), "{names:?}");
-    while s.stage.sys.take_sample(4).is_some() {}
+    while s.stage.sys.take_sample(5).is_some() {}
     s.stage.keys(&[Key::Enter]);
     s.stage.settle();
     assert!(s.stage.says("No room for one more, or"));

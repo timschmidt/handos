@@ -35,7 +35,7 @@ macro_rules! samples {
 }
 
 /// From the shortest to the longest text to read, but for the game.
-pub static SAMPLES: &[Sample] = samples!["tip" "habits" "weather" "track" "mines"];
+pub static SAMPLES: &[Sample] = samples!["tip" "habits" "weather" "tables" "track" "mines"];
 
 impl Sample {
     /// A line of its head, such as `name`; empty if there is none.

@@ -183,17 +183,17 @@ def samples(c):
     from PIL import Image
     ui.title(c, "Samples", back=True)
     apps = Path(__file__).resolve().parents[2] / "apps"
-    rows = (("tip", "Tip", "Divides a bill"), ("habits", "Habits", "Ticks for every day, and for how long"), ("weather", "Weather", "From a server that you choose"),
+    rows = (("tip", "Tip", "Divides a bill"), ("habits", "Habits", "Ticks for every day, and for how long"), ("weather", "Weather", "From a server that you choose"), ("tables", "Tables", "CSV files of the card, row by row"),
             ("track", "Track", "How far, how long and how fast"), ("mines", "Mines", "A game: find the fields without one"))
     for i, (f, a, b) in enumerate(rows):
-        y = TOP + i * 42
-        c.icon(Image.frombytes("1", (32, 32), bytes(v ^ 255 for v in (apps / f / "icon.bin").read_bytes())).convert("L"), 8, y + 5)
-        c.text(50, y + 9, a, "uib")
+        y = TOP + i * 38
+        c.icon(Image.frombytes("1", (32, 32), bytes(v ^ 255 for v in (apps / f / "icon.bin").read_bytes())).convert("L"), 8, y + 3)
+        c.text(50, y + 7, a, "uib")
         if a in ("Habits", "Tip", "Weather"):
-            c.text(232, y + 9, "Yours", "small", align="r")
-        c.text(50, y + 25, b, "small")
-        c.dots(8, y + 41, 224)
-    c.para(8, TOP + 5 * 42 + 10, "Each becomes an app of your own, in Home. Here in Rune you can read and change it.", 224, "small", 13)
+            c.text(232, y + 7, "Yours", "small", align="r")
+        c.text(50, y + 23, b, "small")
+        c.dots(8, y + 37, 224)
+    c.para(8, TOP + 6 * 38 + 8, "Each becomes an app of your own, in Home. Here in Rune you can read and change it.", 224, "small", 13)
     ui.bar(c, "Add")
 
 
@@ -827,3 +827,52 @@ def not_taken(c):
     c.text(32, 32, "Not taken", "head")
     c.para(8, 60, "The file is damaged. A part of it is missing, or was changed.", 224, lead=16)
     ui.bar(c, ("Back", {"default": True}))
+
+
+@screen("r27-app-file", "An app wants a file. The sheet is HandOS's own: the app sees nothing of the card, and gets the one text that is chosen here. Cancel gives it nothing.", RUNE)
+def app_file(c):
+    habits(c)
+    x, y, w = ui.dialog(c, "Habits wants a file", "", [("Cancel", {}), ("Open", {})], extra=186)
+    app_folder(c, x, y, w, 186, 0)
+
+
+def app_folder(c, x, y, w, h, sel):
+    """The folder that is open on the sheet, `h` high."""
+    from screens_apps import ROOT
+    c.text(x + 12, y, "Card", "smallb")
+    c.rect(x + 2, y + 16, w - 4, 1)
+    shown = (h - 17) // 24
+    for i, (a, ic, s) in enumerate(ROOT[:shown]):
+        ui.row(c, y + 17 + i * 24, a, icon=ic, value=s or None, chev=ic == "folder", h=24, sel=i == sel, x0=x + 2, w=w - 4, rule=False)
+
+
+@screen("r27b-app-saves", "An app saves a file. It proposes a name; the owner says where, and may change it. Nothing is ever written over: a second one gets a number.", RUNE)
+def app_saves(c):
+    habits(c)
+    x, y, w = ui.dialog(c, "Habits saves a file", "", [("Cancel", {}), ("Save here", {"default": True})], extra=170)
+    ui.field(c, x + 12, y - 4, w - 24, "habits.csv", focus=True, h=26, caret="habits")
+    app_folder(c, x, y + 32, w, 138, None)
+
+
+@screen("r28-app-records", "An app records. The sheet stays as long as the microphone is on; whatever covers it, and the lock, ends the recording.", RUNE)
+def app_records(c):
+    habits(c)
+    ui.title(c, "Habits", ("message", "record", "mesh", "wifi"), mark="own")
+    x, y, w = ui.dialog(c, "Habits records", "It ends when you leave the app. Afterwards it is in Recorder too.", [("Stop", {"icon": "stop", "default": True})], extra=84)
+    c.text(x + w // 2, y + 8, "4:18 of 10:00", "uib", align="c")
+    for i, h in enumerate(story.LEVELS):
+        c.rect(x + 24 + i * 3, y + 52 - h // 2, 2, h)
+    c.dots(x + 24, y + 52, 168)
+
+
+@screen("r29-app-message", "An app has written a message. Only the owner sends it, to whom they like, after they have changed what they want. Enter alone makes a new line.", RUNE)
+def app_message(c):
+    habits(c)
+    x, y, w = ui.dialog(c, "Habits writes a message", "", [("Cancel", {}), ("Send", {})], extra=152)
+    c.text(x + 12, y - 2, "To", "smallb")
+    ui.popup(c, x + 44, y - 4, "Sam Bright")
+    f = y + 106 - 15
+    c.frame(x + 12, f, w - 24, 41, 2, r=3, fill=Wh)
+    c.text(x + 19, f + 8, "I have walked 6 days in a")
+    end = c.text(x + 19, f + 23, "row.")
+    c.rect(end + 1, f + 20, 2, 15)
