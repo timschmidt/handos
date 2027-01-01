@@ -20,11 +20,11 @@ use core::{
     panic::PanicInfo,
     ptr,
 };
+use hand_rune::heap::Heap;
 use hand_rune_abi::{
     VERSION,
     image::{Header, MAGIC, Start},
 };
-use hand_rune::heap::Heap;
 
 #[used]
 #[unsafe(link_section = ".header")]

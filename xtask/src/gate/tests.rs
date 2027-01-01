@@ -8,6 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// A program with tests is stopped after so much work, or so much waiting: with much else to do on the PC, ten minutes
@@ -254,7 +255,10 @@ fn work_is_counted() {
 }
 
 fn one(gate: &Gate, file: &File, threads: usize, ssh: Option<&PathBuf>) -> anyhow::Result<(String, bool)> {
-    let path = gate.dir.join(format!("test-{}.log", file.name.replace(' ', "-")));
+    // Another step may run a test of the same name at the same time, in 32 bits.
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let n = COUNT.fetch_add(1, Ordering::Relaxed);
+    let path = gate.dir.join(format!("test-{n}-{}.log", file.name.replace(' ', "-")));
     let out = fs::File::create(&path)?;
     let mut c = gate.program(&file.program.to_string_lossy(), "");
     // As cargo has it.

@@ -7,6 +7,7 @@
 
 use crate::env;
 use crate::modules::{self, Set};
+use crate::parts;
 use crate::ui::{self, Bound, Sent, Typed, Unfit};
 use crate::value::{self, Kind, Text, kind, name};
 use alloc::boxed::Box;
@@ -78,13 +79,16 @@ pub struct Setup {
     /// Bytes that nobody has taken yet, if the memory has an end. A program
     /// never gets all of them: some pieces Rune cannot do without.
     pub room: fn() -> usize,
+    /// Rune reads a program in parts of at least so many bytes, each of whole
+    /// functions.
+    pub part: usize,
     /// One more module, for tests.
     pub extra: Option<fn() -> Result<Module, ContextError>>,
 }
 
 impl Default for Setup {
     fn default() -> Self {
-        Self { set: Set::default(), keep: false, stack: 64 * 1024, room: || usize::MAX, extra: None }
+        Self { set: Set::default(), keep: false, stack: 64 * 1024, room: || usize::MAX, part: 1024, extra: None }
     }
 }
 
@@ -424,7 +428,7 @@ impl<'a> Shared<'a> {
         l.push_str(text);
         if end || l.len() > 1000 {
             let program = self.program.borrow();
-            let before = at.and_then(|at| program.as_ref()?.texts[OWN].as_bytes().get(..at));
+            let before = at.and_then(|at| program.as_ref()?.texts.own.as_bytes().get(..at));
             let line = before.map_or(0, |b| b.iter().filter(|c| **c == b'\n').count() as u32 + 1);
             let line = if self.only_reads { 0 } else { line };
             _ = self.message(from_rune::PRINT, |w| _ = w.u32(self.run).u32(line).text_cut(&l, 2000));
@@ -484,16 +488,30 @@ impl<'a> Shared<'a> {
 struct Program {
     unit: Arc<Unit>,
     file: String,
-    /// The program's own text and the owner's line. Rune does not give them
-    /// out again.
-    texts: [String; 2],
+    /// Rune does not give them out again.
+    texts: Texts,
 }
 
-/// The program's own text among the sources. [`HELPERS`] come next, and then
-/// the owner's line.
-const OWN: usize = 0;
-const HELPER: usize = 1;
-const LINE: usize = 2;
+/// What Rune has read: the parts of the program's own text, then [`HELPERS`],
+/// then the owner's line.
+struct Texts {
+    own: String,
+    /// Where the parts begin.
+    starts: Vec<u32>,
+    line: String,
+}
+
+impl Texts {
+    fn parts(&self) -> impl Iterator<Item = &str> {
+        let ends = self.starts.iter().skip(1).map(|e| *e as usize).chain([self.own.len()]);
+        self.starts.iter().zip(ends).map(|(from, to)| self.own.get(*from as usize..to).unwrap_or(""))
+    }
+
+    fn is_helper(&self, source: SourceId) -> bool {
+        source.into_index() == self.starts.len()
+    }
+}
+
 /// What stands around the owner's line.
 const LINE_HEAD: &str = "pub async fn __hand_line(s) { ";
 
@@ -508,15 +526,16 @@ struct Spot {
 }
 
 impl Spot {
-    fn new(texts: [&str; 2], source: SourceId, span: rune::ast::Span) -> Option<Self> {
-        let in_line = source.into_index() == LINE;
-        let (text, skip) = match source.into_index() {
-            OWN => (texts[0], 0),
-            LINE => (texts[1], LINE_HEAD.len()),
-            _ => return None,
+    fn new(texts: &Texts, source: SourceId, span: rune::ast::Span) -> Option<Self> {
+        let i = source.into_index();
+        let in_line = i == texts.starts.len() + 1;
+        let (text, before, skip) = match texts.starts.get(i) {
+            Some(start) => (&texts.own, *start as usize, 0),
+            None if in_line => (&texts.line, 0, LINE_HEAD.len()),
+            None => return None,
         };
-        let from = span.start.into_usize().saturating_sub(skip);
-        let to = span.end.into_usize().saturating_sub(skip).min(text.len());
+        let from = (before + span.start.into_usize()).saturating_sub(skip);
+        let to = (before + span.end.into_usize()).saturating_sub(skip).min(text.len());
         let before = text.get(..from)?;
         let line = before.bytes().filter(|b| *b == b'\n').count();
         // Letters, not bytes.
@@ -547,12 +566,13 @@ impl Program {
         let before = info.instructions.range(begin..=at).rev();
         let near = before.chain(info.instructions.range(at.saturating_add(1).min(end)..end)).map(|(_, i)| i);
         let inst = near.clone().take(16).find(|i| i.span.start.into_usize() > 0).or(near.clone().next())?;
-        Spot::new([&self.texts[0], &self.texts[1]], inst.source_id, inst.span)
+        Spot::new(&self.texts, inst.source_id, inst.span)
     }
 
     /// The text at a place, to the end of its first line.
     fn code(&self, at: &Spot) -> &str {
-        let line = self.texts[usize::from(at.in_line)].lines().nth((at.line as usize).wrapping_sub(1)).unwrap_or("");
+        let text = if at.in_line { &self.texts.line } else { &self.texts.own };
+        let line = text.lines().nth((at.line as usize).wrapping_sub(1)).unwrap_or("");
         let mut starts = line.char_indices().map(|c| c.0).chain([line.len()]);
         let from = starts.nth((at.column as usize).saturating_sub(1)).unwrap_or(line.len());
         let to = starts.nth((at.length as usize).saturating_sub(1)).unwrap_or(line.len());
@@ -791,10 +811,17 @@ pub fn serve(port: &dyn Port, setup: Setup) {
     loop {
         match port.link().receive(&mut inbox) {
             Ok(Some((to_rune::RUN, len))) => {
-                if let Some(run) = Run::read(&inbox[..len]) {
+                // The buffer is long, and the compiler needs the room.
+                let message = inbox[..len].to_vec();
+                inbox = Vec::new();
+                let done = Run::read(&message).map(|run| {
                     env::reset_peak();
-                    let good = run_one(port, setup, &mut kept, &run);
-                    while port.link().send(from_rune::ENDED, &[&run.run.to_le_bytes(), &[good.into()]])
+                    (run.run, run_one(port, setup, &mut kept, &run))
+                });
+                drop(message);
+                inbox.resize(MESSAGE_MAX, 0);
+                if let Some((run, good)) = done {
+                    while port.link().send(from_rune::ENDED, &[&run.to_le_bytes(), &[good.into()]])
                         == Err(LinkError::Full)
                     {
                         port.wait(20);
@@ -855,7 +882,7 @@ fn start(s: &Shared<'_>, setup: Setup, kept: &mut Option<rune::Context>, run: &R
     _ = env::was_refused();
     s.fresh_watch();
     let mut uses = Uses::new();
-    let unit = compile(s, language, &mut uses, run, most / 1024);
+    let unit = compile(s, language, &mut uses, run, most / 1024, setup.part);
     env::limit(None);
     let unit = unit?;
     let (used, peak) = env::memory();
@@ -941,13 +968,14 @@ fn start(s: &Shared<'_>, setup: Setup, kept: &mut Option<rune::Context>, run: &R
     result
 }
 
-/// `most`: the KB that it may take.
+/// `most`: the KB that it may take. `part`: see [`Setup::part`].
 fn compile(
     s: &Shared<'_>,
     context: &rune::Context,
     uses: &mut Uses,
     run: &Run<'_>,
     most: usize,
+    part: usize,
 ) -> Result<Arc<Unit>, Failed> {
     let out = |e: rune::alloc::Error| {
         _ = env::was_refused();
@@ -964,7 +992,10 @@ fn compile(
         Failed
     };
     let mut sources = Sources::new();
-    sources.insert(Source::new(run.file, run.source).map_err(out)?).map_err(out)?;
+    let texts = Texts { own: run.source.into(), starts: parts::cut(run.source, part), line: run.line.into() };
+    for text in texts.parts() {
+        sources.insert(Source::new(run.file, text).map_err(out)?).map_err(out)?;
+    }
     sources.insert(Source::new("HandOS", HELPERS).map_err(out)?).map_err(out)?;
     if run.purpose == Purpose::Line {
         let text = format!("{LINE_HEAD}{}\n}}", run.line);
@@ -999,14 +1030,15 @@ fn compile(
         return Err(Failed);
     }
     // One large piece can also find no place while there is still room in small ones.
-    let no_place = |d: &Diagnostic| matches!(d, Diagnostic::Fatal(f) if f.to_string().starts_with("Failed to allocate"));
+    let no_place =
+        |d: &Diagnostic| matches!(d, Diagnostic::Fatal(f) if f.to_string().starts_with("Failed to allocate"));
     if full || found.diagnostics().iter().any(no_place) {
         let text = format!("The program is too large: compiling needs more than {most} KB");
         s.problem(&Problem { trouble: Trouble::Memory, file: run.file, text: &text, ..Problem::default() });
         return Err(Failed);
     }
     let show = |trouble, id: SourceId, span: Option<rune::ast::Span>, text: &str| {
-        let at = span.and_then(|span| Spot::new([run.source, run.line], id, span)).unwrap_or_default();
+        let at = span.and_then(|span| Spot::new(&texts, id, span)).unwrap_or_default();
         let mut text = named(None, text);
         // A function of the program with the name of a module hides it.
         if let Some(name) = text.strip_prefix("Missing item ").and_then(|t| t.split("::").next())
@@ -1027,7 +1059,7 @@ fn compile(
     }
     for d in found.diagnostics().iter().filter(|d| matches!(d, Diagnostic::Warning(_))).take(8) {
         if let Diagnostic::Warning(w) = d
-            && w.source_id().into_index() != HELPER
+            && !texts.is_helper(w.source_id())
             // Every `let (x, y) = …`. If it does not fit, the error says so.
             && w.to_string() != "Pattern might panic"
         {
@@ -1037,11 +1069,7 @@ fn compile(
     match unit {
         Ok(unit) => {
             let unit = Arc::try_new(unit).map_err(out)?;
-            *s.program.borrow_mut() = Some(Program {
-                unit: unit.clone(),
-                file: run.file.into(),
-                texts: [run.source.into(), run.line.into()],
-            });
+            *s.program.borrow_mut() = Some(Program { unit: unit.clone(), file: run.file.into(), texts });
             Ok(unit)
         }
         Err(e) => {

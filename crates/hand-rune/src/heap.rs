@@ -9,8 +9,7 @@
 //! - **Small ones** live in pages by their size, without a byte of their own.
 //!   The pages are at the upper end.
 //! - **Large ones** are in a table, each at the lowest place that is long
-//!   enough. The compiler has lists that grow to twice their size, and wants
-//!   300 KB in one piece for a program of 480 lines.
+//!   enough. Lists of Rune grow to twice their size and lie there twice meanwhile.
 //! - **Those in between** are with [`rlsf`]. It gets one long part at the lower
 //!   end, which is nearly always enough; what it gets later, it keeps.
 
@@ -36,7 +35,7 @@ const LARGE: usize = 8 * 1024;
 /// So many of them, and parts, at the same time. Beyond that they go to `rlsf`.
 const PIECES: usize = 64;
 /// What `rlsf` gets at the start, and later at a time.
-const FIRST: usize = 160 * 1024;
+const FIRST: usize = 240 * 1024;
 const PART: usize = 16 * 1024;
 
 /// The beginning of a page. Places in it are counted from there, and 0 is none.
@@ -53,7 +52,8 @@ struct Page {
     class: u16,
 }
 
-/// The memory of one thread.
+/// The memory of one thread. Its functions are never copied to where they are
+/// called: there are hundreds of such places, and it made the image 30 KB larger.
 pub struct Heap {
     middle: Tlsf<'static, u32, u32, 20, 32>,
     begin: usize,
@@ -140,6 +140,7 @@ impl Heap {
     /// # Safety
     ///
     /// As [`GlobalAlloc::alloc`](core::alloc::GlobalAlloc::alloc).
+    #[inline(never)]
     pub unsafe fn take(&mut self, l: Layout) -> *mut u8 {
         unsafe {
             let p = if let Some(class) = class(l) {
@@ -158,6 +159,7 @@ impl Heap {
     /// # Safety
     ///
     /// As [`GlobalAlloc::dealloc`](core::alloc::GlobalAlloc::dealloc).
+    #[inline(never)]
     pub unsafe fn give(&mut self, p: *mut u8, l: Layout) {
         unsafe {
             if p as usize >= self.high {
@@ -176,6 +178,7 @@ impl Heap {
     /// # Safety
     ///
     /// As [`GlobalAlloc::realloc`](core::alloc::GlobalAlloc::realloc).
+    #[inline(never)]
     pub unsafe fn change(&mut self, p: *mut u8, old: Layout, bytes: usize) -> *mut u8 {
         unsafe {
             let new = Layout::from_size_align_unchecked(bytes, old.align());

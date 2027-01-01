@@ -75,7 +75,8 @@ fn rune(gate: &Gate, log: &mut Log, text: String) -> anyhow::Result<End> {
     if !root.join("lib/rustlib").join(TARGET).is_dir() {
         return Ok(End::Not(format!("needs `rustup target add {TARGET} --toolchain {RUNE_NEEDS}`")));
     }
-    let args = "test --locked --profile rune --no-default-features --features stage,fmt --test heap --test room --target";
+    let args =
+        "test --locked --profile rune --no-default-features --features stage,fmt --test heap --test room --target";
     let good = log.run(gate.program("cargo", RUNE).args(args.split(' ')).arg(TARGET))?;
     Ok(if good { End::Passed(text) } else { End::Failed(format!("{RUNE}: cargo {args} {TARGET}")) })
 }

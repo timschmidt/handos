@@ -25,6 +25,7 @@ mod env;
 pub mod heap;
 mod json;
 mod modules;
+mod parts;
 #[cfg(feature = "stage")]
 pub mod pc;
 #[cfg(feature = "stage")]

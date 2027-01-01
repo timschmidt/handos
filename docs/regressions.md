@@ -51,6 +51,7 @@ Each of these was once on the real device, on the website, or in a tool that the
 
 | What happened | Cause | Guard |
 |---|---|---|
+| The sample Tables did not start, and an app said eight times "Failed to allocate" | the language, the compiler and their holes filled Rune's memory; the PC has no end of it | `every_sample_has_room`, `pieces_never_meet_and_all_comes_back` |
 | No app in Rune ran in a start without the sync, or without the player | a task asked again and again for something that never came (`OnceLock::get`), and Rune is below everybody else | `clippy.toml` of the firmware forbids that function |
 | With the player in the firmware no PIN could be checked, and right ones would have counted as wrong | the 2 MB for comparing had been given to others | `without_memory_no_code_is_compared_counted_or_set`, `never_two_at_once`; `check_psram.py` in the gate |
 | A program that was deleted could still be chosen among the last apps | nobody took it out | `the_switcher_forgets_a_program_that_is_deleted` |

@@ -4,6 +4,11 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2027-01-01
 
+- **Larger Rune programs start on the device,** and all samples do. Of six, Tables did not start on the unit, and in the same amount of memory on the PC neither did Weather and Track.
+  - Rune had 2.2 MB, and the language took 1.5 of it for 1.2 MB of content: 13,600 pieces, each with 16 bytes more, and holes between the tables. Now small pieces live in pages without a byte of their own (`crates/hand-rune/src/heap.rs`), the tables for running are made after compiling, and three message buffers of 64 KB are there only when needed.
+  - Rune reads a program in parts of whole functions, 1 KB or more each, so its lists need no long piece of memory. In 246 programs, 139 of them with a mistake, all messages named the same place as for the whole; in two of them other messages followed.
+  - A test starts every sample in less memory than the device gives, in 32 bits too, as part of `cargo xtask gate bits32`. The smallest that is enough went from more than 2.25 MB to 1.95.
+  - What is too large is told so now, instead of eight lines "Failed to allocate". An app whose time was over before it began is no longer told to write `pub fn main`.
 - **The repository is being made ready for a first release,** in its papers and its checks.
   - Plan, guide, website and design notes were compared with the code and with what the device has done, and say that now. Gone are points that are long built, tools that never existed, and old numbers.
   - [CONTRIBUTING](../CONTRIBUTING.md) and [SECURITY](../SECURITY.md) are new. Holes are to be reported through GitHub's private reports, **which the owner has to switch on first:** in the repository's Settings, Advanced Security.
