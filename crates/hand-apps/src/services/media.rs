@@ -516,6 +516,15 @@ pub trait Pictures {
     /// is sharp this is the last one, larger or smaller, and lines where there
     /// was none.
     fn picture_row(&self, i: usize, look: Look, y: i32) -> [u32; 8];
+    /// Makes picture `i`, turned so often, as small as it goes into a message: its width and height once it is ready. It
+    /// is one that [can be shown](Self::picture_shown).
+    fn mail_picture(&self, i: usize, turn: u8) -> Option<(i32, i32)>;
+    /// Row `y` of it in black and white.
+    fn mail_picture_row(&self, y: i32) -> [u32; 6];
+    /// Whether the picture of the message with this number can be shown; `None` until that is known.
+    fn letter_picture(&self, number: u32) -> Option<bool>;
+    /// Row `y` of the one that was asked for last, [`PICTURE`] large.
+    fn letter_picture_row(&self, y: i32) -> [u32; 8];
     /// Keeps the middle of what is seen of picture `i` for the lock page.
     /// False if that failed; then the last one may be gone.
     fn set_lock_picture(&mut self, i: usize, look: Look) -> bool;

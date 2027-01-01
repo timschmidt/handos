@@ -1636,7 +1636,7 @@ fn is_lost(sys: &dyn System, id: Id, arg: u32) -> bool {
     let no_program = || sys.program_by(arg).is_none();
     match id {
         Id::Conversation => sys.chat(arg).is_none(),
-        Id::Letter => sys.letter_chat(arg).and_then(|c| sys.chat(c)).is_none(),
+        Id::Letter | Id::LetterPicture => sys.letter_chat(arg).and_then(|c| sys.chat(c)).is_none(),
         Id::Channel => sys.channel_by_id(arg).is_none(),
         Id::MeshNode => sys.way(arg).is_none(),
         Id::WakeEdit => (0..).map_while(|i| sys.wake(i)).all(|w| w.id != arg),

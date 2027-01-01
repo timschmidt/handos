@@ -20,6 +20,7 @@ use crate::listing::NextList;
 use crate::map::Map;
 use crate::nets::{self, Nets};
 use crate::organiser::Organiser;
+use crate::png;
 use crate::post;
 use crate::reader::Reader;
 use crate::remote::Remote;
@@ -933,7 +934,12 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// hear of the notice.
     pub fn exchange_post<M: RawMutex>(&mut self, line: &post::Line<M>, online: bool) -> Option<Notice> {
         let news = self.talk.exchange(line, online);
-        self.mail.exchange(&mut self.talk, line, self.words).or(news)
+        let news = self.mail.exchange(&mut self.talk, line, self.words).or(news);
+        if let Some(number) = self.gallery.lacks() {
+            self.mail.lay(number, line);
+            self.gallery.has_laid(number);
+        }
+        news
     }
 
     /// From now on Wi-Fi is [`nets`]'s and not `rest`'s, which only says
@@ -1423,6 +1429,16 @@ forward!(talk: Messages {
         // Its messages go a little later than the conversation.
         self.letter_chat(number)?;
         self.mail.letter(number)
+    }
+    fn send_picture(&mut self, chat: u32, i: usize, turn: u8) -> bool {
+        // By radio it would be far too long.
+        if self.talk.chat(chat).is_none_or(|c| c.net != Net::Reticulum) {
+            return false;
+        }
+        let Self { gallery, mail, talk, .. } = self;
+        let Some((w, h)) = gallery.mail_picture(i, turn) else { return false };
+        let bits = |x: usize, y: usize| gallery.mail_picture_row(y as i32).get(x).copied().unwrap_or(0);
+        mail.send_picture(talk, chat, |out| png::write(w as usize, h as usize, bits, out))
     }
     fn letter_chat(&self, number: u32) -> Option<u32> {
         self.talk.letter_chat(self.mail.chat_of(number)?)
@@ -2292,6 +2308,10 @@ forward!(gallery: Pictures {
     &picture_size(i: usize) -> Option<(u32, u32)>;
     &look_at_picture(i: usize, look: Look) -> bool;
     &picture_row(i: usize, look: Look, y: i32) -> [u32; 8];
+    &mail_picture(i: usize, turn: u8) -> Option<(i32, i32)>;
+    &mail_picture_row(y: i32) -> [u32; 6];
+    &letter_picture(number: u32) -> Option<bool>;
+    &letter_picture_row(y: i32) -> [u32; 8];
     = fn set_lock_picture(&mut self, i: usize, look: Look) -> bool {
         let above = (PICTURE.1 - LOCK_PICTURE.1) / 2;
         let Self { gallery, wall, .. } = self;

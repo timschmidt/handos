@@ -37,9 +37,10 @@ pub struct Comms {
     pub listens: bool,
     /// No node was heard.
     pub nobody: bool,
-    /// The one long message, and its conversation.
+    /// The one long message, and its conversation; that of one with a picture, and the number of the message.
     letter: Letter,
     letter_chat: u32,
+    picture_chat: u32,
 }
 
 struct Letter(Str<4096>);
@@ -117,6 +118,7 @@ impl Comms {
                 text: text.into(),
                 at,
                 unread,
+                picture: false,
                 channel,
                 stranger: false,
             };
@@ -169,6 +171,7 @@ impl Comms {
             nobody: false,
             letter: Letter(Str::new()),
             letter_chat: 0,
+            picture_chat: 0,
         }
     }
 
@@ -255,6 +258,13 @@ impl Comms {
         self.add(chat, l.map(|l| Line { whole: Some((text.len() as u16, 1)), ..l }));
     }
 
+    /// One with a picture, which is the second of the list.
+    pub fn show(&mut self, chat: u32, text: &str, at: Moment, delivery: Option<Delivery>) {
+        self.picture_chat = chat;
+        let l = line(text, at, delivery.is_none().then_some(3), None, delivery);
+        self.add(chat, l.map(|l| Line { picture: Some((3_700, 2)), ..l }));
+    }
+
     /// What this device says of itself in a conversation.
     pub fn note(&mut self, chat: u32, text: &str, at: Moment) {
         self.add(chat, line(text, at, None, None, None).map(|l| Line { aside: true, ..l }));
@@ -270,6 +280,7 @@ impl Comms {
             *slot = Some(new);
         }
         (t.chat.text, t.chat.at, t.chat.mine) = (new.text.as_str().into(), new.at, new.delivery.is_some());
+        t.chat.picture = new.picture.is_some();
     }
 }
 
@@ -329,11 +340,17 @@ impl Messages for Fake {
         }
         self.comms.say(chat, &text, now, Delivery::Waiting);
     }
+    fn send_picture(&mut self, chat: u32, _: usize, _: u8) -> bool {
+        let now = self.now.moment();
+        self.comms.show(chat, "", now, Some(Delivery::Waiting));
+        true
+    }
     fn letter(&mut self, number: u32) -> Option<&mut dyn TextBuf> {
         if number == 1 { Some(&mut self.comms.letter) } else { None }
     }
     fn letter_chat(&self, number: u32) -> Option<u32> {
-        Some(self.comms.letter_chat).filter(|c| number == 1 && self.comms.gone_chat != Some(*c))
+        let chat = if number == 2 { self.comms.picture_chat } else { self.comms.letter_chat };
+        Some(chat).filter(|c| (1..3).contains(&number) && self.comms.gone_chat != Some(*c))
     }
     fn has_unsent(&self, chat: u32) -> bool {
         let post = self.chat(chat).is_some_and(|c| c.net == Net::Reticulum);

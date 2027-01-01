@@ -66,6 +66,8 @@ pub(crate) struct Kept {
     /// Bytes of a text that is longer than that. Such a message is here only
     /// once it is stored.
     long: u16,
+    /// Bytes of a picture, which only the store has.
+    picture: u16,
     /// By what the other network knows it; 0 if it does not.
     mark: u64,
     /// Nobody has written it: it tells what happened here.
@@ -94,6 +96,7 @@ impl Kept {
         author: Str::new(),
         text: Str::new(),
         long: 0,
+        picture: 0,
         mark: 0,
         aside: false,
         at: 0,
@@ -849,8 +852,8 @@ impl<'m> Talk<'m> {
             Freshness::New => None,
         };
         let (hops, dbm, unproven, delivery, aside) = (k.hops, k.dbm, k.unproven, k.delivery, k.aside);
-        let whole = (k.long != 0).then_some((k.long, k.stored));
-        Line { author, text, whole, aside, at, sent, hops, dbm, unproven, delivery }
+        let [whole, picture] = [k.long, k.picture].map(|n| (n != 0).then_some((n, k.stored)));
+        Line { author, text, whole, picture, aside, at, sent, hops, dbm, unproven, delivery }
     }
 
     /// The messages of a conversation, the last one first.
@@ -1264,6 +1267,7 @@ impl Messages for Talk<'_> {
             author: last.map_or(Str::new(), |k| k.author),
             mine: last.is_some_and(|k| k.delivery.is_some()),
             text: last.map_or(Str::new(), |k| k.text.as_str().into()),
+            picture: last.is_some_and(|k| k.picture != 0),
             at: last.map_or(self.local(self.now.unix), |k| self.local(k.at)),
             unread: room.map_or(0, |r| r.unread),
             channel: c.checked_sub(PEERS).filter(|_| c < POST).map(|c| c as u32),
@@ -1274,6 +1278,10 @@ impl Messages for Talk<'_> {
     fn message(&self, chat: u32, back: usize) -> Option<Line> {
         let k = self.lines(self.seat(chat)?).nth(back)?;
         Some(self.line(k))
+    }
+    /// [`Joined`](crate::Joined) has the picture, and the store.
+    fn send_picture(&mut self, _: u32, _: usize, _: u8) -> bool {
+        false
     }
     fn draft(&mut self, chat: u32) -> Option<&mut dyn TextBuf> {
         let chat = self.seat(chat)?;

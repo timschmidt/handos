@@ -10,6 +10,7 @@
 use crate::Work;
 use crate::joined::User;
 use crate::listing::{NextList, Slot};
+use crate::png;
 use crate::put::{Cards, Failed};
 use core::cell::Cell;
 use hand_apps::services::{DateTime, Listing, Look, PICTURE, Picture, Pictures, THUMB};
@@ -57,6 +58,9 @@ const WORDS: usize = ALL_SMALL + WHOLE_WORDS;
 /// has at least if the picture is large enough.
 const LONGEST: i32 = 640;
 const TALL: i32 = 400;
+/// Of a picture for a message: a quarter of a minute by a slow LoRa link.
+const MAIL_SIDE: u32 = 192;
+const MAIL_BYTES: usize = 3_800;
 
 /// A picture's file, as it was when the folder was read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,6 +69,9 @@ struct Shot {
     bytes: u64,
     changed: u32,
 }
+
+/// The folder of pictures that came with a message: their index is its number. No card has one with this number.
+const LETTERS: u32 = u32::MAX;
 
 const NONE: Shot = Shot { at: Locator { dir: 0, index: u32::MAX }, bytes: 0, changed: 0 };
 
@@ -126,6 +133,17 @@ impl Part {
         let x = one(corner.0, PICTURE.0, paper.0, w, size.0);
         let y = one(corner.1, PICTURE.1, paper.1, h, size.1);
         Self { turn: look.turn, paper, at: (x.0, y.0), size: (x.1, y.1), pixels: [x.2, y.2, x.3, y.3] }
+    }
+
+    /// All of it, in the size in which it goes into a message: no side is longer than [`MAIL_SIDE`], and the file
+    /// has no more than [`MAIL_BYTES`].
+    fn for_mail(turn: u8, size: (u32, u32)) -> Self {
+        let (w, h) = if turn.is_multiple_of(2) { size } else { (size.1, size.0) };
+        let high = |to: u32| (u64::from(to) * u64::from(h) / u64::from(w.max(1))).max(1) as u32;
+        let fits = |to: &u32| high(*to) <= MAIL_SIDE && png::size(*to as usize, high(*to) as usize) <= MAIL_BYTES;
+        let to = (1..=w.clamp(1, MAIL_SIDE)).rev().find(fits).unwrap_or(1);
+        let paper = (to as i32, high(to).min(MAIL_SIDE) as i32);
+        Self { turn, paper, at: (0, 0), size: paper, pixels: [0, 0, w, h] }
     }
 
     /// It has all that is seen so, at its size.
@@ -201,6 +219,17 @@ enum What {
     Near(Part),
 }
 
+/// The large picture that somebody wants to see.
+#[derive(Clone, Copy)]
+enum Wish {
+    /// The one in this row.
+    Row(usize, Look),
+    /// The same, turned so often, as it would go into a message.
+    Mail(usize, u8),
+    /// That of a message.
+    Letter(u32),
+}
+
 /// See the [module's](self) description.
 pub struct Gallery<'m> {
     roll: &'m mut Roll,
@@ -227,7 +256,9 @@ pub struct Gallery<'m> {
     /// judgement on the file.
     missed_small: [bool; SMALL],
     want_small: Cell<Option<usize>>,
-    want_large: Cell<Option<(usize, Look)>>,
+    want_large: Cell<Option<Wish>>,
+    /// The message whose picture was laid out for the darkroom.
+    laid: Option<u32>,
 }
 
 impl<'m> Gallery<'m> {
@@ -250,6 +281,7 @@ impl<'m> Gallery<'m> {
             missed_small: [false; SMALL],
             want_small: Cell::new(None),
             want_large: Cell::new(None),
+            laid: None,
         }
     }
 
@@ -375,17 +407,36 @@ impl<'m> Gallery<'m> {
     /// [done](Gallery::done) or somebody looks at something else.
     #[must_use]
     pub fn want(&self) -> Option<Job> {
-        if let Some((i, look)) = self.want_large.get()
+        let wish = self.want_large.get();
+        if let Some(Wish::Letter(n)) = wish {
+            let job = Job { shot: letter(n), what: What::Whole(0) };
+            return self.laid.filter(|l| *l == n).map(|_| job);
+        }
+        if let Some(Wish::Row(i, _) | Wish::Mail(i, _)) = wish
             && let Some(Row { shot, .. }) = self.row(i)
         {
-            let known = self.large.ok && self.large.of == *shot;
-            let what = match known && look.is_near() {
-                true => What::Near(Part::around(look, self.large.size)),
-                false => What::Whole(look.turn),
+            let size = Some(self.large.size).filter(|_| self.large.ok && self.large.of == *shot);
+            let what = match (wish, size) {
+                (Some(Wish::Mail(_, turn)), Some(size)) => What::Near(Part::for_mail(turn, size)),
+                (Some(Wish::Row(_, look)), Some(size)) if look.is_near() => What::Near(Part::around(look, size)),
+                (Some(Wish::Row(_, Look { turn, .. }) | Wish::Mail(_, turn)), _) => What::Whole(turn),
+                _ => What::Whole(0),
             };
             return Some(Job { shot: *shot, what });
         }
         Some(Job { shot: self.row(self.want_small.get()?)?.shot, what: What::Small })
+    }
+
+    /// The message whose picture is to be laid out, where [`Cards::letter`] finds it.
+    pub(crate) fn lacks(&self) -> Option<u32> {
+        match self.want_large.get() {
+            Some(Wish::Letter(n)) if self.laid != Some(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn has_laid(&mut self, number: u32) {
+        self.laid = Some(number);
     }
 
     /// Takes over what the darkroom made; `None` if it cannot be shown.
@@ -398,6 +449,7 @@ impl<'m> Gallery<'m> {
     /// without end: then it counts as one that cannot be shown, until somebody
     /// opens the pictures again.
     pub fn missed(&mut self, job: &Job) {
+        self.laid = None;
         let n = self.missed.filter(|m| m.0 == *job).map_or(1, |m| m.1 + 1);
         self.missed = (n < TRIES).then_some((*job, n));
         if n >= TRIES {
@@ -456,6 +508,11 @@ impl<'m> Gallery<'m> {
 
 fn edge(x: usize, y: usize) -> bool {
     x == 0 || y == 0 || x == SIDE - 1 || y == SIDE - 1
+}
+
+/// The picture of this message.
+fn letter(number: u32) -> Shot {
+    Shot { at: Locator { dir: LETTERS, index: number }, bytes: 0, changed: 0 }
 }
 
 /// Greys of 0 and 255 to bits, black as ones from the left. Each row begins
@@ -588,8 +645,8 @@ impl Pictures for Gallery<'_> {
         if self.large.of == shot {
             return Some(self.large.ok);
         }
-        if self.want_large.get().is_none_or(|w| w.0 != i) {
-            self.want_large.set(Some((i, Look::WHOLE)));
+        if !matches!(self.want_large.get(), Some(Wish::Row(j, _)) if i == j) {
+            self.want_large.set(Some(Wish::Row(i, Look::WHOLE)));
         }
         None
     }
@@ -603,11 +660,58 @@ impl Pictures for Gallery<'_> {
             Some(false) => true,
             Some(true) => self.large.part.shows(look, self.large.size),
         };
-        self.want_large.set((!sharp).then_some((i, look)));
+        self.want_large.set((!sharp).then_some(Wish::Row(i, look)));
         sharp
     }
+    fn mail_picture(&self, i: usize, turn: u8) -> Option<(i32, i32)> {
+        if self.picture_shown(i) != Some(true) {
+            return None;
+        }
+        let part = Part::for_mail(turn, self.large.size);
+        let there = self.large.part == part;
+        self.want_large.set((!there).then_some(Wish::Mail(i, turn)));
+        there.then_some(part.size)
+    }
+    fn mail_picture_row(&self, y: i32) -> [u32; 6] {
+        let p = &self.large.part;
+        let row = usize::try_from(y).ok().filter(|_| y < p.size.1 && p.size.0 as u32 <= MAIL_SIDE);
+        let row = row.and_then(|y| self.roll.bits.get(y * p.stride()..(y + 1) * p.stride()));
+        core::array::from_fn(|w| row.and_then(|r| r.get(w)).copied().unwrap_or(0))
+    }
+    fn letter_picture(&self, number: u32) -> Option<bool> {
+        if self.large.of == letter(number) {
+            return Some(self.large.ok);
+        }
+        self.want_large.set(Some(Wish::Letter(number)));
+        None
+    }
+    fn letter_picture_row(&self, y: i32) -> [u32; 8] {
+        if self.large.of.at.dir == LETTERS { self.large_row(Look::WHOLE, y) } else { [0; 8] }
+    }
     fn picture_row(&self, i: usize, look: Look, y: i32) -> [u32; 8] {
-        if !(0..PICTURE.1).contains(&y) || self.picture_shown(i) != Some(true) {
+        if self.picture_shown(i) == Some(true) { self.large_row(look, y) } else { [0; 8] }
+    }
+    /// The next three are [`Wall`](crate::wall::Wall)'s work.
+    fn set_lock_picture(&mut self, _: usize, _: Look) -> bool {
+        false
+    }
+    fn has_lock_picture(&self) -> bool {
+        false
+    }
+    fn lock_picture_row(&self, _: i32) -> [u32; 8] {
+        [0; 8]
+    }
+    fn drop_lock_picture(&mut self) {}
+    /// The folder's work, by [`Gallery::take_out`].
+    fn trash_picture(&mut self, _: usize) -> Option<u32> {
+        None
+    }
+}
+
+impl Gallery<'_> {
+    /// A row of the large picture that there is.
+    fn large_row(&self, look: Look, y: i32) -> [u32; 8] {
+        if !(0..PICTURE.1).contains(&y) || !self.large.ok {
             return [0; 8];
         }
         let Large { size, part, .. } = &self.large;
@@ -651,21 +755,6 @@ impl Pictures for Gallery<'_> {
             }
         }
         out
-    }
-    /// The next three are [`Wall`](crate::wall::Wall)'s work.
-    fn set_lock_picture(&mut self, _: usize, _: Look) -> bool {
-        false
-    }
-    fn has_lock_picture(&self) -> bool {
-        false
-    }
-    fn lock_picture_row(&self, _: i32) -> [u32; 8] {
-        [0; 8]
-    }
-    fn drop_lock_picture(&mut self) {}
-    /// The folder's work, by [`Gallery::take_out`].
-    fn trash_picture(&mut self, _: usize) -> Option<u32> {
-        None
     }
 }
 
@@ -715,6 +804,10 @@ impl Darkroom {
         job: &Job,
         pause: impl AsyncFn() -> bool,
     ) -> Result<Option<bool>, Failed> {
+        if job.shot.at.dir == LETTERS {
+            let made = self.decode(cards, From::Letter(job.shot.at.index, 0), job.what, pause).await?;
+            return Ok(made.map(|m| m.is_some()));
+        }
         let entry = &mut DirEntry::new();
         let small = &mut self.arena[..SIDE * SIDE];
         // What is kept already takes one look.
@@ -738,7 +831,8 @@ impl Darkroom {
         if let Some(ok) = kept {
             return Ok(Some(ok));
         }
-        let Some(made) = self.decode(cards, entry, job.what, pause).await? else { return Ok(None) };
+        let f = cards.with(async |card| Ok(card.open_entry(entry)?)).await?;
+        let Some(made) = self.decode(cards, From::File(f), job.what, pause).await? else { return Ok(None) };
         // A card that is full or write-protected keeps no small pictures.
         if let Some(meta) = made.filter(|_| job.what == What::Small) {
             let small = &self.arena[..SIDE * SIDE];
@@ -757,17 +851,16 @@ impl Darkroom {
         Ok(Some(made.is_some()))
     }
 
-    /// Reads the picture of this entry into `grey`, or a small one to the
+    /// Reads this picture into `grey`, or a small one to the
     /// beginning of `arena`. `None` if `pause` ended it, and in it `None` if
     /// that is no picture.
     async fn decode(
         &mut self,
         cards: &mut impl Cards,
-        entry: &DirEntry,
+        mut f: From,
         what: What,
         pause: impl AsyncFn() -> bool,
     ) -> Result<Option<Option<ThumbMeta>>, Failed> {
-        let mut f = cards.with(async |card| Ok(card.open_entry(entry)?)).await?;
         let (small, arena) = self.arena.split_at_mut(SIDE * SIDE);
         let (w, h) = what.dots();
         let (buf, fit, turn) = match what {
@@ -781,7 +874,10 @@ impl Darkroom {
         let Ok(mut to) = Scaler::new(&mut self.lines, place, out) else { return Ok(Some(None)) };
         to.clear();
         let mut from = StreamRing::new(&mut self.ring);
-        from.reset(Some(f.size()));
+        from.reset(match &f {
+            From::File(f) => Some(f.size()),
+            From::Letter(..) => None,
+        });
         let mut decoder = Decoder::new(arena, Options { background: [255; 3] });
         let whole = loop {
             match decoder.step(&mut from, &mut to) {
@@ -791,15 +887,29 @@ impl Darkroom {
                     while from.available() < n && !from.at_end() {
                         let Some(s) = from.space(1, RING) else { return Ok(Some(None)) };
                         let t = s.target;
+                        let f = match &mut f {
+                            From::File(f) => f,
+                            From::Letter(number, at) => {
+                                *at = s.seek.map_or(*at, |p| p as usize);
+                                match cards.letter(*number, *at, s.buf).ok_or(Failed::NoCard)? {
+                                    0 => from.end(t),
+                                    n => {
+                                        *at += n;
+                                        from.wrote(t, n);
+                                    }
+                                }
+                                continue;
+                            }
+                        };
                         if let Some(p) = s.seek {
                             f.set_position(p);
                         }
-                        let read = async |card: &mut Volume<'_, _>| match card.reach(&mut f).await {
+                        let read = async |card: &mut Volume<'_, _>| match card.reach(f).await {
                             // It is somebody else's turn, and then ours again.
                             Err(Error::Again) => Ok(None),
                             there => {
                                 there?;
-                                Ok(Some(card.read(&mut f, s.buf).await?))
+                                Ok(Some(card.read(f, s.buf).await?))
                             }
                         };
                         match cards.with(read).await? {
@@ -826,6 +936,13 @@ impl Darkroom {
         let meta = |i: Info| ThumbMeta { orig_w: short(i.width), orig_h: short(i.height), approximate: !whole };
         Ok(Some(decoder.info().map(meta)))
     }
+}
+
+/// Where the bytes of a picture come from.
+enum From {
+    File(File),
+    /// The message with this number; and so many of them were read.
+    Letter(u32, usize),
 }
 
 impl What {

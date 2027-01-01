@@ -307,7 +307,7 @@ impl Device for Bare {
             // Until something sends, by mesh, over the Wi-Fi or as text messages.
             Feature::App(id) if self.lacks.contains(&id) => false,
             Feature::App(Id::Messages) => self.modem || self.can_mesh() || self.radios[Radio::Wifi as usize].is_some(),
-            Feature::App(Id::Post | Id::WriteTo) => self.radios[Radio::Wifi as usize].is_some(),
+            Feature::App(Id::Post | Id::WriteTo | Id::SendPicture) => self.radios[Radio::Wifi as usize].is_some(),
             // To hear who is near is enough for these.
             Feature::App(Id::MeshRadio | Id::MeshNode | Id::MeshLink | Id::ChannelAdd) => self.can_mesh(),
             Feature::App(Id::Channel) => self.radios[Radio::Mesh as usize].is_some(),

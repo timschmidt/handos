@@ -623,6 +623,20 @@
   "grey": false
  },
  {
+  "id": "31j-with-picture",
+  "group": "Communication",
+  "note": "Messages with a picture, by Reticulum. Nothing of it is read before a tap on it, or O, opens it.",
+  "black": 0.116,
+  "grey": false
+ },
+ {
+  "id": "31k-picture",
+  "group": "Communication",
+  "note": "The picture of a message. A small one is not made larger, and one that this device cannot read says so.",
+  "black": 0.18,
+  "grey": false
+ },
+ {
   "id": "32-nodes",
   "group": "Communication",
   "note": "Who is out there. Sorted by when they were last heard; bars show the signal of the last packet.",
@@ -1384,6 +1398,13 @@
   "note": "A picture twice as near, by two fingers, by O or by Enter. A finger or the arrows move it then, and the edge of the picture stops at the edge of the page. The file is read again for it, so it is as sharp as it can be.",
   "black": 0.085,
   "grey": true
+ },
+ {
+  "id": "73d-send-picture",
+  "group": "Media",
+  "note": "S in a picture sends it by Reticulum. It is shown as it goes: small, and in black and white, so that it fits into one message.",
+  "black": 0.219,
+  "grey": false
  },
  {
   "id": "74-game",

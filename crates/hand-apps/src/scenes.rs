@@ -51,7 +51,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 303] = [
+pub static SCENES: [(&str, Scene); 306] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -443,6 +443,17 @@ pub static SCENES: [(&str, Scene); 303] = [
     }),
     ("31h-letter", |s| {
         s.play("31f-long-message");
+        s.keys(&[Key::Command('O')]);
+    }),
+    ("31j-with-picture", |s| {
+        let chat = s.friend();
+        let at = s.sys.now.moment();
+        s.sys.comms.show(chat, "The ridge, just now", Moment { minute: 612, ..at }, None);
+        s.sys.comms.show(chat, "", at, Some(Delivery::Delivered));
+        s.open(Id::Conversation, chat);
+    }),
+    ("31k-picture", |s| {
+        s.play("31j-with-picture");
         s.keys(&[Key::Command('O')]);
     }),
     ("31i-not-arrived", |s| {
@@ -915,6 +926,11 @@ pub static SCENES: [(&str, Scene); 303] = [
     ("73c-picture-near", |s| {
         s.open(Id::Picture, 0);
         s.keys(&[Key::Enter]);
+    }),
+    ("73d-send-picture", |s| {
+        s.friend();
+        s.open(Id::Picture, 0);
+        s.keys(&[Key::Command('S')]);
     }),
     ("80-switcher", |s| {
         for (id, arg) in [

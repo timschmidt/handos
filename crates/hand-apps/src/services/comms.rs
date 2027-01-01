@@ -23,6 +23,8 @@ pub struct Chat {
     pub mine: bool,
     /// The start of the last message.
     pub text: Str<64>,
+    /// It came with a picture.
+    pub picture: bool,
     pub at: Moment,
     pub unread: u32,
     /// The channel behind it, for its details.
@@ -52,6 +54,12 @@ impl Modem {
 }
 
 impl Chat {
+    /// There is a message.
+    #[must_use]
+    pub fn is_used(&self) -> bool {
+        self.picture || !self.text.is_empty()
+    }
+
     /// The end of the key, which stands behind the name if somebody else goes
     /// by the same one.
     #[must_use]
@@ -113,6 +121,8 @@ pub struct Line {
     /// If there is more: the bytes of all, and what [`Messages::letter`] knows
     /// it by.
     pub whole: Option<(u16, u32)>,
+    /// If there is a picture, the same of it.
+    pub picture: Option<(u16, u32)>,
     /// Nobody has written it: this device says what happened here.
     pub aside: bool,
     /// When it came, or was written here.
@@ -140,6 +150,9 @@ pub trait Messages {
     fn message(&self, chat: u32, back: usize) -> Option<Line>;
     /// The whole text of a long message, to be read and copied; it takes no change.
     fn letter(&mut self, number: u32) -> Option<&mut dyn TextBuf>;
+    /// Writes picture `i`, turned so often, to somebody as a message of its own, as
+    /// [`mail_picture`](super::Pictures::mail_picture) shows it. False if it is not ready or could not be kept.
+    fn send_picture(&mut self, chat: u32, i: usize, turn: u8) -> bool;
     /// The conversation that it is in, as long as both are there.
     fn letter_chat(&self, number: u32) -> Option<u32>;
     /// The text being written; it waits in the chat until it is sent.

@@ -472,6 +472,56 @@ def letter(c):
     ui.bar(c, "Done")
 
 
+@screen("31j-with-picture", "Messages with a picture, by Reticulum. Nothing of it is read before a tap on it, or O, opens it.", COM)
+def with_picture(c):
+    nora(c)
+    y = bubble(c, TOP + 8, "The ridge, just now", False, "10:12 · 3 hops", more="Picture · 4 kB")
+    more = "Picture · 4 kB"
+    w = F["uib"].width(more) + 16
+    c.frame(W - 8 - w, y, w, 24, 1, r=6, fill=B)
+    c.text(W - w, y + 8, more, "uib", Wh)
+    c.text(W - 8, y + 28, "10:41 · Delivered", "small", align="r")
+    answer_below(c, "")
+
+
+def dots(c, x0, y0, w, h):
+    """The ridge in black and white, as it goes into a message."""
+    e = [[0.0] * (w + 2) for _ in range(h + 1)]
+    for y in range(h):
+        for x in range(w):
+            u, v = x * 240 // w, y * 236 // h
+            far = 118 + 26 * math.sin(u / 31) + 12 * math.sin(u / 11 + 1)
+            near = 160 + 16 * math.sin(u / 40 + 2) + 6 * math.sin(u / 9)
+            grey = 70 - (v - near) * .4 if v > near else 150 - (v - far) * .5 if v > far else 250 - 60 * (1 - min(v, 130) / 130)
+            o = grey + e[y][x + 1]
+            n = 255 if o >= 128 else 0
+            if not n:
+                c.rect(x0 + x, y0 + y, 1, 1)
+            d = (o - n) * .9
+            e[y][x + 2 if x + 2 < w + 2 else x + 1] += d * 7 / 16
+            e[y + 1][x] += d * 3 / 16
+            e[y + 1][x + 1] += d * 5 / 16
+
+
+@screen("31k-picture", "The picture of a message. A small one is not made larger, and one that this device cannot read says so.", COM)
+def picture_of_message(c):
+    nora(c)
+    dots(c, 24, TOP + 46, 192, 144)
+    ui.bar(c, "Done")
+
+
+@screen("73d-send-picture", "S in a picture sends it by Reticulum. It is shown as it goes: small, and in black and white, so that it fits into one message.", MED)
+def send_picture(c):
+    ui.title(c, "Send picture", back=True)
+    c.text(8, 33, "To", "smallb")
+    ui.popup(c, 50, 33, "Nora Finch")
+    x, y, w, h = 36, 69, 168, 165
+    dots(c, x, y, w, h)
+    c.frame(x - 1, y - 1, w + 2, h + 2, 1)
+    c.para(8, 256, "It goes small and in black and white, as you see it.", 224, "small", 13)
+    ui.bar(c, ("icon:send|Send", {"on": True}))
+
+
 @screen("31i-not-arrived", "What did not arrive says why, and R sends it again. What a friend could not send is told without a bubble, as nobody wrote it.", COM)
 def not_arrived(c):
     from px import wrap

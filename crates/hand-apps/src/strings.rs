@@ -1991,6 +1991,9 @@ strings! {
     pictures_found: [&'static str; 2] = ["1 picture found", "pictures found"],
     opening_picture: &'static str = "Opening the picture",
     bad_picture: &'static str = "This picture cannot be shown",
+    a_picture: &'static str = "Picture",
+    send_picture: &'static str = "Send picture",
+    picture_goes: &'static str = "It goes small and in black and white, as you see it.",
     picture_deleted: &'static str = "Picture deleted",
     // A menu has room for some 20 letters beside the key.
     nearer: &'static str = "Nearer",

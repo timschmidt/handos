@@ -69,9 +69,11 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         ContactCard | ContactEdit | ContactShare => Contacts,
         TaskEdit | TaskRepeat => Tasks,
         NoteEdit => Notes,
-        Conversation | Letter | Nodes | Channel | ChannelAdd | MeshLink | MeshNode | Post | WriteTo => Messages,
+        Conversation | Letter | LetterPicture | Nodes | Channel | ChannelAdd | MeshLink | MeshNode | Post | WriteTo => {
+            Messages
+        }
         InCall | SimPin => Phone,
-        Picture => Pictures,
+        Picture | SendPicture => Pictures,
         Library | Shelf | Queue | ToPlaylist | Lyrics => Music,
         Page | Contents => Books,
         // Files opens one too.

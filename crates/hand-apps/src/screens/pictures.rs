@@ -1,12 +1,14 @@
 //! `73b-pictures` and `73-pictures`.
 
 use super::Id;
-use super::parts::{Chosen, over};
+use super::messages::writable;
+use super::parts::{Chosen, choose, over};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{DateTime, Listing, Look, Moment, PICTURE, THUMB};
-use hand_ui::font::{SMALL, UI};
+use crate::services::{Chat, DateTime, Feature, Listing, Look, Moment, Net, PICTURE, THUMB};
+use hand_ui::font::{SMALL, SMALL_BOLD, UI};
 use hand_ui::{
-    Button, CONTENT, Dir, Extent, Gesture, Ink, Input, Key, Menu, Rect, Str, Told, Ui, draw_scrollbar, icons, text,
+    BAR_TOP, Button, CONTENT, Dir, Extent, Gesture, Ink, Input, Key, Menu, Rect, Str, Told, Ui, draw_scrollbar, icons,
+    text,
 };
 
 const ACROSS: usize = 3;
@@ -158,6 +160,22 @@ const NEARER: u16 = 1;
 const FARTHER: u16 = 2;
 const TURN: u16 = 3;
 const TO_LOCK: u16 = 4;
+const SEND: u16 = 5;
+
+/// Argument of [`SendPicture`] for the picture in this place, turned so often.
+pub const fn to_send(i: usize, turn: u8) -> u32 {
+    (i as u32) << 2 | turn as u32 % 4
+}
+
+/// To whom a picture can go: the network of the radio is too slow for one. First those of the inbox, then the others
+/// whom the owner keeps.
+fn receivers<'a>(cx: &'a Cx<'_>) -> impl Iterator<Item = Chat> + 'a {
+    let ours = |c: &Chat| c.net == Net::Reticulum;
+    let kept = (0..cx.sys.nodes()).filter_map(|i| cx.sys.node(i)).filter(|n| !n.stranger).filter_map(|n| n.chat);
+    let others = kept.filter(move |id| writable(cx).all(|c| c.id != *id)).filter_map(|id| cx.sys.chat(id));
+    let may = cx.sys.built(Feature::App(Id::SendPicture));
+    writable(cx).chain(others).filter(move |c| may && ours(c))
+}
 
 /// One picture. Argument: its place in the list, or [`ASKED`].
 #[derive(Default)]
@@ -320,6 +338,9 @@ impl Screen for Picture {
             if cx.sys.look_at_picture(self.i, self.look) {
                 m.item(s.to_lock_screen, 'L', TO_LOCK);
             }
+            if receivers(cx).next().is_some() {
+                m.item(s.send_to, 'S', SEND);
+            }
         }
         m.group().item(s.delete, 'T', DELETE);
     }
@@ -337,6 +358,7 @@ impl Screen for Picture {
             }
             (Message::Command(v @ (NEARER | FARTHER)), Some(size)) => self.zoom(size, v == NEARER),
             (Message::Command(TURN), _) => self.look.turn_right(),
+            (Message::Command(SEND), _) => return Nav::Go(Id::SendPicture, to_send(self.i, self.look.turn)),
             (Message::Command(TO_LOCK), _) => cx.ask(Question {
                 id: TO_LOCK.into(),
                 head: s.lock_picture_head,
@@ -366,5 +388,79 @@ impl Screen for Picture {
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
         cx.sys.picture(self.i).map_or(Str::new(), |p| p.name.as_str().into())
+    }
+}
+
+/// Sends a picture as a message, in the size in which it is seen here. Argument: see [`to_send`].
+#[derive(Default)]
+pub struct SendPicture {
+    i: usize,
+    turn: u8,
+    /// The conversation, once one was chosen.
+    to: Option<u32>,
+    chosen: Chosen<(Str<48>, Moment)>,
+}
+
+/// Those that a list has room for, the latest first.
+const RECEIVERS: usize = 9;
+
+impl Screen for SendPicture {
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        (self.i, self.turn) = (arg as usize >> 2, arg as u8 % 4);
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let Some(i) = self.chosen.find(self.i, cx.sys.pictures(), |i| name(cx, i)) else { return Nav::Back };
+        self.i = i;
+        self.chosen.note(name(cx, i));
+        ui.title_back(s.send_picture);
+        ui.c.label(8, 33, 40, s.to, &SMALL_BOLD, Ink::Black);
+        let to = receivers(cx).find(|c| self.to.is_none_or(|t| t == c.id));
+        if ui.wide_popup(50, 33, 182, to.as_ref().map_or(s.none, |c| &c.name)) {
+            let mut all = [Chat::default(); RECEIVERS];
+            let n = all.iter_mut().zip(receivers(cx)).map(|(a, c)| *a = c).count();
+            let on = all[..n].iter().position(|c| to.is_some_and(|t| t.id == c.id));
+            choose(cx, 0, all[..n].iter().map(|c| c.name), on);
+        }
+        let size = cx.sys.mail_picture(self.i, self.turn);
+        match size {
+            Some((w, h)) if ui.drawing() => {
+                let (x, top) = ((CONTENT.w - w) / 2, 56 + (192 - h) / 2);
+                for y in 0..h {
+                    for (k, bits) in cx.sys.mail_picture_row(y).into_iter().enumerate() {
+                        ui.c.bits(x + k as i32 * 32, top + y, bits, u32::MAX);
+                    }
+                }
+                ui.c.frame(Rect::new(x - 1, top - 1, w + 2, h + 2), 1, Ink::Black);
+            }
+            Some(_) => {}
+            None => {
+                ui.c.label_centre(CONTENT.w / 2, 144, 224, s.opening_picture, &UI, Ink::Black);
+            }
+        }
+        ui.c.prose((8, 256), 224, 13, s.picture_goes, &SMALL, Ink::Black, BAR_TOP - 3);
+        let mut bar = ui.bar();
+        let send = Button::new(s.send).icon(&icons::SEND);
+        let ready = size.is_some() && to.is_some();
+        if bar.left(if ready { send.on(true) } else { send.disabled(s.opening_picture) })
+            && let Some(to) = to
+        {
+            if !cx.sys.knows_time() {
+                cx.toast(s.needs_clock);
+            } else if cx.sys.send_picture(to.id, self.i, self.turn) {
+                return Nav::Replace(Id::Conversation, to.id);
+            } else {
+                cx.toast(s.lock_picture_failed);
+            }
+        }
+        Nav::Stay
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Chosen(i) = m {
+            self.to = receivers(cx).nth(i.into()).map(|c| c.id);
+        }
+        Nav::Stay
     }
 }

@@ -195,6 +195,10 @@ screens! {
     Conversation: messages::Conversation,
     /// Argument: the number of a long message.
     Letter: messages::Letter,
+    /// The picture of a message. Argument: the message's number.
+    LetterPicture: messages::LetterPicture,
+    /// Argument: the picture's place in the list, and how often it is turned: see [`pictures::to_send`].
+    SendPicture: pictures::SendPicture,
     /// Argument: the tab.
     Nodes: mesh::Nodes,
     /// Argument: the channel's id.

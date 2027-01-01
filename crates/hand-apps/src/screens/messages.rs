@@ -6,7 +6,7 @@ use super::mesh_send::can_send;
 use super::parts::{choose, restore_list, save_list};
 use super::phone;
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
-use crate::services::{Chat, Delivery, Feature, Line, Moment, Net, Pref, SentTime};
+use crate::services::{Chat, Delivery, Feature, Line, Moment, Net, PICTURE, Pref, SentTime};
 use crate::strings::{Strings, size};
 use hand_ui::font::{Font, LARGE, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::{
@@ -66,7 +66,7 @@ fn delete(cx: &mut Cx<'_>, chat: &Chat) {
 
 fn delete_item(cx: &Cx<'_>, m: &mut Menu, chat: &Chat, id: u16) {
     // An empty channel has nothing to delete.
-    if chat.channel.is_none() || !chat.text.is_empty() {
+    if chat.channel.is_none() || chat.is_used() {
         let name = if chat.channel.is_some() { cx.s.delete_all_messages } else { cx.s.delete_chat };
         m.group().item(name, 'T', id);
     }
@@ -85,7 +85,8 @@ fn draw_chat(c: &mut Canvas<'_>, r: Rect, s: &Strings, chat: &Chat, when: &str, 
     let sep = if author.is_empty() { "" } else { ": " };
     // First, where no name or text can push it out of sight.
     let mark = if chat.stranger { text!("{} · ", s.stranger) } else { Str::<24>::new() };
-    let line: Str<144> = text!("{mark}{author}{sep}{}", chat.text);
+    let text = if chat.picture && chat.text.is_empty() { s.a_picture } else { &chat.text };
+    let line: Str<144> = text!("{mark}{author}{sep}{text}");
     c.label(26, second, if new { 184 } else { 206 }, &line, &SMALL, ink);
     if new {
         c.round(Rect::new(216, second - 2, 16, 13), 6, ink);
@@ -105,7 +106,7 @@ impl Screen for Messages {
         let mut list = self.list;
         let event = ui.autofocus().list(CONTENT, 37, count, &mut list, |c, r, i, on| {
             if let Some(chat) = self.shown(cx, i) {
-                draw_chat(c, r, s, &chat, &if chat.text.is_empty() { Str::new() } else { cx.when(today, chat.at) }, on);
+                draw_chat(c, r, s, &chat, &if chat.is_used() { cx.when(today, chat.at) } else { Str::new() }, on);
             }
         });
         self.list = list;
@@ -204,7 +205,8 @@ impl Look {
 
     /// The bubble alone.
     fn bubble(&self, m: &Line) -> i32 {
-        let rows = self.lines(m).count().max(1) + usize::from(m.whole.is_some());
+        let more = usize::from(m.whole.is_some() || m.picture.is_some());
+        let rows = if m.text.is_empty() { 1 } else { self.lines(m).count().max(1) + more };
         self.lead * (rows as i32 - 1) + self.font.cap + 15
     }
 
@@ -283,9 +285,15 @@ fn note(cx: &Cx<'_>, today: i32, m: &Line) -> Str<96> {
     n
 }
 
-/// What stands below the beginning of a long message: "Read all · 3 kB".
+/// What leads to the rest of a message: its page, and its number there.
+fn rest(m: &Line) -> Option<(Id, u32)> {
+    m.picture.map(|p| (Id::LetterPicture, p.1)).or(m.whole.map(|w| (Id::Letter, w.1)))
+}
+
+/// What it says below the text: "Read all · 3 kB", "Picture · 3 kB".
 fn more(s: &Strings, m: &Line) -> Option<Str<48>> {
-    m.whole.map(|(bytes, _)| text!("{} · {}", s.read_all, size(bytes.into())))
+    let (word, bytes) = m.picture.map(|p| (s.a_picture, p.0)).or(m.whole.map(|w| (s.read_all, w.0)))?;
+    Some(text!("{word} · {}", size(bytes.into())))
 }
 
 fn draw_bubble(c: &mut Canvas<'_>, look: &Look, y: i32, m: &Line, notes: (&str, Option<&str>, Option<&str>)) {
@@ -324,8 +332,8 @@ pub struct Conversation {
     up: i32,
     /// They belong to large text.
     large: bool,
-    /// The last long message that is in sight.
-    long: Option<u32>,
+    /// Where the last message in sight leads that has more than its bubble.
+    long: Option<(Id, u32)>,
 }
 
 impl Conversation {
@@ -348,9 +356,9 @@ impl Conversation {
         up
     }
 
-    /// The messages, from the row `top` down to the row `end`. Gives the number
-    /// of a long one that somebody wants to read.
-    fn lines(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, top: i32, end: i32) -> Option<u32> {
+    /// The messages, from the row `top` down to the row `end`. Gives the page
+    /// of one that somebody wants to see whole.
+    fn lines(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, top: i32, end: i32) -> Option<(Id, u32)> {
         let area = Rect::new(0, top, CONTENT.w, end - top);
         let room = end - 1 - top - 8;
         if let Some((_, dy)) = ui.pulled(area, Some((area.h - 40).max(40))) {
@@ -384,15 +392,15 @@ impl Conversation {
         for back in 0..count {
             let Some(m) = cx.sys.message(self.id, back) else { break };
             at -= look.height(&m);
-            if let Some((_, number)) = m.whole.filter(|_| at < end) {
-                self.long = self.long.or(Some(number));
+            if let Some(to) = rest(&m).filter(|_| at < end) {
+                self.long = self.long.or(Some(to));
                 let there = tapped.is_some_and(|p| (at..at + look.bubble(&m)).contains(&p.y));
-                open = open.or(there.then_some(number));
+                open = open.or(there.then_some(to));
             }
         }
-        if let Some(number) = open {
+        if open.is_some() {
             ui.take();
-            return Some(number);
+            return open;
         }
         if !ui.drawing() {
             return None;
@@ -494,10 +502,10 @@ impl Screen for Conversation {
             ui.c.label(8, BAR_TOP - 29, 224, s.mesh_listens, &SMALL_BOLD, Ink::Black);
             ui.c.label(8, BAR_TOP - 15, 224, s.mesh_listens_why, &SMALL, Ink::Black);
             _ = ui.bar();
-            return read.map_or(Nav::Stay, |n| Nav::Go(Id::Letter, n));
+            return read.map_or(Nav::Stay, |(id, n)| Nav::Go(id, n));
         }
-        if let Some(n) = self.lines(ui, cx, from, top - 7) {
-            return Nav::Go(Id::Letter, n);
+        if let Some((id, n)) = self.lines(ui, cx, from, top - 7) {
+            return Nav::Go(id, n);
         }
         ui.c.hline(0, top - 7, CONTENT.w);
         send |= ui.button(Rect::new(203, 255, 31, 26), Button::only(&icons::SEND, cx.s.send).on(true));
@@ -534,8 +542,8 @@ impl Screen for Conversation {
         if phone::is_there(cx.sys) {
             m.item(s.call, 'L', 2);
         }
-        if self.long.is_some() {
-            m.item(s.read_all, 'O', 5);
+        if let Some((to, _)) = self.long {
+            m.item(if to == Id::Letter { s.read_all } else { s.open }, 'O', 5);
         }
         if self.unsent(cx).is_some() || cx.sys.has_unsent(self.id) {
             m.item(s.send_again, 'R', 4);
@@ -558,7 +566,7 @@ impl Screen for Conversation {
                 let number = cx.sys.number_of(self.id);
                 return if number.is_empty() { Nav::Go(Id::Phone, 0) } else { phone::dial(cx, &number) };
             }
-            Message::Command(5) => return self.long.map_or(Nav::Stay, |n| Nav::Go(Id::Letter, n)),
+            Message::Command(5) => return self.long.map_or(Nav::Stay, |(id, n)| Nav::Go(id, n)),
             Message::Command(4) if cx.sys.has_unsent(self.id) => {
                 if !cx.sys.send_again(self.id) {
                     cx.toast(cx.s.needs_clock);
@@ -655,5 +663,57 @@ impl Screen for Letter {
 
     fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
         self.edit = Edit::at(r.0[0] as usize);
+    }
+}
+
+const AREA: Rect = Rect::new(0, CONTENT.y, PICTURE.0, PICTURE.1);
+
+/// The picture of a message. It is read from what came only here, when the owner wants to see it.
+/// Argument: the message's number.
+#[derive(Default)]
+pub struct LetterPicture(u32);
+
+impl Screen for LetterPicture {
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        self.0 = arg;
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        // Gone with its conversation.
+        let Some(chat) = cx.sys.letter_chat(self.0).and_then(|c| cx.sys.chat(c)) else { return Nav::Back };
+        ui.title_back(&chat.name);
+        match cx.sys.letter_picture(self.0) {
+            Some(true) if ui.drawing() => {
+                for y in 0..AREA.h {
+                    for (w, bits) in cx.sys.letter_picture_row(y).into_iter().enumerate() {
+                        ui.c.bits(w as i32 * 32, AREA.y + y, bits, u32::MAX);
+                    }
+                }
+            }
+            Some(true) => {}
+            shown => {
+                let text = if shown.is_none() { s.opening_picture } else { s.bad_picture };
+                ui.c.label_centre(AREA.w / 2, AREA.y + AREA.h / 2 - 8, 224, text, &UI, Ink::Black);
+            }
+        }
+        // Of a long text the bubble has only the beginning.
+        let long = cx.sys.letter(self.0).is_some_and(|t| t.text().len() > 240);
+        let mut bar = ui.bar();
+        if bar.left(s.done) {
+            return Nav::Back;
+        }
+        if long && bar.left(s.read_all) { Nav::Go(Id::Letter, self.0) } else { Nav::Stay }
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        match m {
+            Message::Notice(_) if cx.sys.letter_chat(self.0).is_none() => Nav::Back,
+            _ => Nav::Stay,
+        }
+    }
+
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        cx.sys.letter_chat(self.0).and_then(|c| cx.sys.chat(c)).map_or(Str::new(), |c| c.name)
     }
 }

@@ -29,6 +29,9 @@ const MAPS: &[(&str, [usize; 4])] = &[
     ("41-map-download", [0, 22, 240, 140]),
     ("41c-map-large", [0, 22, 240, 140]),
     ("43-track", [0, 22, 240, 146]),
+    // Pictures: the packet has others.
+    ("31k-picture", [0, 22, 240, 264]),
+    ("73d-send-picture", [36, 69, 168, 165]),
     // Around the question.
     ("r17-permission", [0, 22, 240, 68]),
     ("r17-permission", [0, 90, 12, 140]),
