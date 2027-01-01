@@ -236,7 +236,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **Attribution.** "© OpenStreetMap contributors" is always on the map, and in every exported picture.
 - **Drawing.** Vector tiles are drawn once to 1-bit pictures of 8 KB each and kept in PSRAM. Dragging only copies ready pictures. Styles: street, trail, night, large labels.
 - **Functions.** Position and accuracy, follow, heading from movement, distance, scale, search by name and category, coordinates (degrees, UTM, MGRS), waypoints, GPX in and out, track recording with statistics, mesh contacts that share a position.
-- **GPS.** Hot start through the backup cell; assistance data from the network when available; power-save modes for tracking; satellite page.
+- **GPS.** Hot start through the backup cell. At each start the receiver gets the time, and the last place as long as HandOS runs; it reckons the orbits that it has heard some three days ahead by itself. Orbits from the network (AssistNow) need an account with u-blox, so they stay out; the gate for such a file, `assist::for_today`, is there and has no caller; power-save modes for tracking; satellite page.
 - **Done when:** a 30 km area downloads, survives a break in Wi-Fi and works in aeroplane mode; dragging holds 30 fps over loaded tiles; missing tiles draw in at most 150 ms each; an 8 h track records on one charge; search over a country file answers within 1 s.
 
 ## Terminal and SSH

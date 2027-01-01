@@ -697,6 +697,9 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
     _ = PLACE.init(place);
     let mut wished = false;
     let mut tries = 0;
+    // Where the device was while its owner had the receiver on. Only in memory,
+    // and told to nobody but the receiver.
+    let mut last: Option<((i32, i32), i16, u32, Instant)> = None;
     loop {
         while !wished {
             let due = next_try(tries).unwrap_or(Instant::MAX);
@@ -736,6 +739,15 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
                 _ = gps.send(m).await;
             }
         }
+        // It keeps its last place itself, as long as its cell is good.
+        let mut buf = [0; 28];
+        if let Some((at, height, accuracy, when)) = last
+            && let Some(m) = assist::reach(accuracy, when.elapsed().as_secs())
+                .and_then(|r| assist::position(at, height, r, &mut buf))
+        {
+            _ = gps.send(m).await;
+        }
+        _ = gps.send(config::orbits_ahead(&mut [0; 17])).await;
         let start = Instant::now();
         // When it was last heard, as long as its news are with the services.
         let mut told: Option<Instant> = None;
@@ -772,6 +784,10 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
                     news = wished;
                     if p.has_position() {
                         took.get_or_insert(start.elapsed());
+                        if wished {
+                            let height = i16::try_from(p.height_mm / 1000).unwrap_or(0);
+                            last = Some(((p.latitude_e7, p.longitude_e7), height, p.accuracy_mm.div_ceil(1000), now));
+                        }
                     }
                     let fix = fix_of(&p, took.unwrap_or_default()).filter(|_| wished);
                     place.lock(|c| c.set(Place { fix, ..c.get() }));
@@ -781,6 +797,7 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
                     sky_of(&all, &mut p);
                     c.set(p);
                 }),
+                Message::Answer { accepted: false, .. } => println!("hand_gps refuses to reckon orbits ahead"),
                 _ => {}
             });
             let end = if looks { until } else { Instant::MAX };
