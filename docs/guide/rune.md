@@ -55,7 +55,7 @@ The editor writes the closing brackets and some of the semicolons for you, so lo
 |---|---|
 | `sym` `R` | **Run** |
 | `sym` `E` | **Next error** |
-| `sym` `Z` | **Undo**; `sym` `Y` does it again |
+| `sym` `Z` | **Undo**; with `Y` in place of `Z` it is done again |
 | `sym` `L` | **Look up word**: what a function does |
 | `sym` `T` | **Tidy**: puts the lines in order |
 | `sym` `W` | **Sideways**: longer lines |

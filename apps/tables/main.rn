@@ -9,8 +9,10 @@
 // themselves.
 
 // An app can keep 28 KB between two
-// starts. A long table is cut here.
-const MOST = 20000;
+// starts. A long table is cut here, and a
+// long list of files.
+const MOST = 21000;
+const NAMES = 5000;
 // A list should stay short, or it gets
 // slow.
 const ROWS = 200;
@@ -174,11 +176,16 @@ async fn open_file(s) {
 async fn open_folder(s) {
     let f = files::folder().await?;
     s.files = [];
+    let size = 0;
     for name in f.files {
         let end = name.to_lowercase();
         if end.ends_with(".csv")
             || end.ends_with(".tsv")
         {
+            size += name.len() + 3;
+            if size > NAMES {
+                break;
+            }
             s.files.push(name);
         }
     }
@@ -233,14 +240,19 @@ fn take(s, name, text) {
         }
         open = "";
         line = line.trim_end();
-        size += line.len();
+        if line.is_empty() {
+            continue;
+        }
+        let row = cells(line, mark);
+        // Every text and every list takes
+        // 3 bytes more than its letters.
+        size += line.len() + 3
+            + row.len() * 3;
         if size > MOST {
             cut = true;
             break;
         }
-        if !line.is_empty() {
-            rows.push(cells(line, mark));
-        }
+        rows.push(row);
     }
     let head = rows.get(0).unwrap_or([]);
     // One column is a list, not a table.
