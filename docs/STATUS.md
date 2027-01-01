@@ -6,8 +6,14 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 - **The firmware fits again.** With all new parts together it was 161 KB larger than its slot; now a release leaves 239 KB free, and the build with the console some 170.
   - A check that fails is one instruction now, which the processor refuses, where it was a call with a text (`panic=immediate-abort`, 167 KB). The fault leads to the same end as before: the address of every caller, the restart, the page of the crash. Gone is the text of a panic, which only the console had; what failed is told by the place.
-  - A function marked `inline` is copied into its callers only where it is small (70 KB), and nineteen crates more are built for size (37 KB). What draws pixels, decodes sound and reckons ciphers is built for speed as before. Whether anything got slower is to be measured on the unit.
+  - A function marked `inline` is copied into its callers only where it is small (70 KB), and nineteen crates more are built for size (37 KB). What draws pixels, decodes sound and reckons ciphers is built for speed as before. On the unit nothing measurable got slower. The same code was built both ways, and the same round of taps was run on each. All times are for drawing.
+    - Nine apps opened and closed: 478 ms with the small build, 475 and 489 with the fast one.
+    - Scrolling in Settings: 399 against 383 and 390 ms. Six keys: 142 against 138 and 145. Dragging a map: 388 and 408 against 401 and 429.
+    - From the start to the first tap that counts: 5.39 against 5.43 s. The plan asks for 4.
+    - Not measured: the time to connect by TLS and SSH.
   - Each slot has 64 KB more, out of Rune's place: 5 MB, and 2.5 for Rune, of which 92 % are used (D-14 in [PLAN](PLAN.md)). What the owner stored does not move.
+  - The unit was carried over by `tools/relayout.py` in one run, after a rehearsal on a copy of its flash with a cut in each of the four steps. Entries, books and settings were there afterwards.
+  - Five wanted crashes on the unit, in the new way: each restarted by itself and named the right line of the source.
 - **A folder for maps in this repository:** `maps/`, whose contents git ignores. `cargo xtask maps get michigan` fetches a region from Geofabrik, checks it, goes on where a download broke off and builds the map file; `maps send michigan` copies it to the device, over USB or straight onto a card; `maps regions` lists what there is. Guide: [Maps](guide/maps.md).
   - Tried with Michigan, from the download to the map on the unit: 321 MB became a map of 190.5 MB, which took 15 min 49 s over USB (200 KB/s) and arrived whole. Onto a card in the computer is faster.
   - Maps now notices a map that came from a computer. Until now it showed it only after a restart.
