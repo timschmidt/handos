@@ -38,6 +38,9 @@ static ICONS: [&Image; 15] = [
     &icons::REPEAT,
 ];
 
+/// A page without a name or words for [`find`] does not compile.
+const _: fn(&Strings) -> (&[&'static str; ICONS.len()], &[&'static str; ICONS.len()]) = |s| (&s.pages, &s.page_words);
+
 // Arguments of `Id::SettingsPage`: places in `Strings::pages`.
 const RADIOS: u32 = 0;
 const DISPLAY: u32 = 1;
@@ -55,7 +58,7 @@ const COMPUTERS: u32 = 12;
 const VPN: u32 = 13;
 const BACKUP: u32 = 14;
 /// Not among them: the chips, and two that only [`go`] knows.
-const BOARD: u32 = 15;
+pub const BOARD: u32 = 15;
 const WIFI: u32 = 16;
 const BLUETOOTH: u32 = 17;
 

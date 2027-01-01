@@ -44,7 +44,7 @@ mod repeat;
 mod rune;
 mod rune_app;
 mod sensors;
-mod settings;
+pub(crate) mod settings;
 pub(crate) use settings::TIME as TIME_PAGE;
 mod system;
 mod tasks;

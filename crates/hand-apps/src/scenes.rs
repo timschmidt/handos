@@ -870,7 +870,7 @@ pub static SCENES: [(&str, Scene); 262] = [
     ("92f-update-apps-wait", |s| s.update(UpdateState::AppsWait("0.1.0".into()))),
     ("92g-update-no-key", |s| s.update(UpdateState::NoKey)),
     ("93-about", |s| s.settings(11)),
-    ("93h-parts", |s| s.settings(14)),
+    ("93h-parts", |s| s.settings(crate::screens::settings::BOARD)),
     ("93b-licences", |s| {
         s.open(Id::Licences, 0);
     }),

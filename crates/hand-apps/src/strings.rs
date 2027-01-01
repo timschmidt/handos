@@ -952,7 +952,7 @@ strings! {
     parts_found: [&'static str; 2] = ["of", "found"],
     guide_at: [&'static str; 2] = ["The guide, to read on a computer or phone:", "timschmidt.github.io/handos"],
     // What else one may type to find a page, in the order of `pages`.
-    page_words: [&'static str; 14] = [
+    page_words: [&'static str; 15] = [
         "wireless flight airplane bluetooth gps lora mesh",
         "brightness backlight dark invert font animation refresh ghosting",
         "ringtone mute loud beep buzz audio speaker",
@@ -967,6 +967,7 @@ strings! {
         "version licence licences hardware parts guide help",
         "sync pair pc laptop desktop",
         "wireguard tailscale tunnel",
+        "save restore copy archive recovery",
     ],
     hardware_test: &'static str = "Hardware test",
 

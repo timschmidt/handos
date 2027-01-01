@@ -634,6 +634,8 @@ fn random_input_does_no_harm() {
     // Out of a ringing alarm, the PIN, any sheet, and the lock screen.
     sys.vault.style = LockStyle::Off;
     for _ in 0..3 {
+        // An alarm that has just come leaves keys alone.
+        now += 2000;
         shell.press(&mut sys, Key::Char('s').into(), now);
         for _ in 0..30 {
             shell.press(&mut sys, Key::Backspace.into(), now);
