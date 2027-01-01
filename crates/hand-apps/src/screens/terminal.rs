@@ -4,7 +4,7 @@
 use super::Id;
 use super::pin::what;
 use crate::screen::{Cx, Gone, Message, Nav, Notice, Question, Reply, Resume, Screen};
-use crate::services::{COLUMNS, Feature, HostForm, HostState, Link, Lock, SESSIONS, SessionRow};
+use crate::services::{COLUMNS, Feature, HostForm, HostState, Link, Lock, SESSIONS, SessionRow, usual_port};
 use hand_ui::font::{SMALL, SMALL_BOLD, TERM6, UI};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
@@ -595,8 +595,8 @@ impl Screen for Hosts {
         if cx.sys.built(Feature::App(Id::HostEdit)) {
             m.item(s.new_host_word, 'N', 0);
         }
-        if cx.sys.host_form(self.list.sel()).is_some() {
-            if cx.sys.built(Feature::App(Id::HostFiles)) {
+        if let Some(form) = cx.sys.host_form(self.list.sel()) {
+            if cx.sys.built(Feature::App(Id::HostFiles)) && !form.telnet {
                 m.item(s.files, 'F', 3);
             }
             if sessions_of(cx, self.list.sel()).next().is_some() {
@@ -637,6 +637,7 @@ impl Screen for Hosts {
 
 /// What is chosen on the page of a host. Below these: how to log in.
 mod choice {
+    pub const TELNET: u16 = 98;
     pub const DIRECT: u16 = 99;
     pub const HOST: u16 = 100;
     pub const MORE: u16 = 1000;
@@ -661,7 +662,7 @@ impl HostEdit {
 
     fn store(&mut self, cx: &mut Cx<'_>) {
         // The usual one stands for whatever is no number of a port.
-        self.form.port = self.port.parse().ok().filter(|p| *p != 0).unwrap_or(22);
+        self.form.port = self.port.parse().ok().filter(|p| *p != 0).unwrap_or(usual_port(self.form.telnet));
         if self.at.is_none() && self.is_blank() {
             return;
         }
@@ -678,7 +679,7 @@ impl HostEdit {
 
     /// The keys that the vault has, as far as a list of choices goes.
     fn keys(cx: &Cx<'_>) -> impl Iterator<Item = crate::services::Secret> {
-        (0..7).map_while(|i| cx.sys.secret(2, i))
+        (0..6).map_while(|i| cx.sys.secret(2, i))
     }
 
     /// The name of the host that leads to this one.
@@ -696,7 +697,8 @@ impl HostEdit {
     fn ask_jump(&self, cx: &mut Cx<'_>, from: u16) {
         let mut m = Menu::new();
         m.choice(cx.s.no_via, choice::DIRECT, self.form.via.is_none());
-        let fits = |i: &usize| Some(*i) != self.at && cx.sys.host_form(*i).is_some_and(|f| f.via.is_none());
+        let fits =
+            |i: &usize| Some(*i) != self.at && cx.sys.host_form(*i).is_some_and(|f| f.via.is_none() && !f.telnet);
         let all = (0..).take_while(|i| cx.sys.host_form(*i).is_some()).filter(fits);
         let mut rest = all.skip(from.into()).filter_map(|i| Some((cx.sys.host_id(i)?, cx.sys.host(i)?.name)));
         for (id, name) in rest.by_ref().take(6) {
@@ -713,7 +715,7 @@ impl Screen for HostEdit {
     fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
         self.at = (arg as usize).checked_sub(1);
         self.form = self.at.and_then(|i| cx.sys.host_form(i)).unwrap_or(HostForm { port: 22, ..HostForm::default() });
-        if self.form.port != 22 {
+        if self.form.port != usual_port(self.form.telnet) {
             self.port = text!("{}", self.form.port);
         }
         let f = &self.form;
@@ -743,30 +745,40 @@ impl Screen for HostEdit {
         let s = cx.s;
         ui.title_back(if self.at.is_some() { s.edit_host } else { s.new_host_word });
         let row = |i: i32| Rect::new(74, CONTENT.y + 6 + i * 32, 158, 26);
-        for (i, label) in s.host_fields.iter().enumerate() {
+        let telnet = self.form.telnet;
+        // It knows neither a user nor a command: the host asks by itself.
+        let of_ssh = |i: usize| matches!(i, 3 | 5);
+        for (i, label) in s.host_fields.iter().enumerate().filter(|(i, _)| !(telnet && of_ssh(*i))) {
             ui.c.label(8, row(i as i32).y + 9, 62, label, &SMALL_BOLD, Ink::Black);
         }
         let jump = self.jump(cx);
         let ([name, address, port, user, command], f) = (&mut self.edits, &mut self.form);
         let mut changed = ui.autofocus().field(row(0), name, &mut f.name, "");
         changed |= ui.field(row(1), address, &mut f.address, s.address_hint);
-        changed |= ui.number_field(Rect { w: 60, ..row(2) }, port, &mut self.port, "22");
+        changed |= ui.number_field(Rect { w: 60, ..row(2) }, port, &mut self.port, if telnet { "23" } else { "22" });
         let jump = ui.wide_popup(145, row(2).y + 9, 87, UI.fit(&jump, 224 - 145).0);
-        changed |= ui.field(row(3), user, &mut f.user, "");
+        if !telnet {
+            changed |= ui.field(row(3), user, &mut f.user, "");
+        }
         let login: Str<48> = match f.key {
+            _ if telnet => s.telnet.into(),
             None => s.password.into(),
             Some(id) => cx.sys.secret_by_id(id).map_or(s.key_word.into(), |k| k.title),
         };
         let choose = ui.wide_popup(78, row(4).y + 9, 154, &login);
-        changed |= ui.field(row(5), command, &mut f.command, s.command_hint);
-        ui.c.prose((8, row(6).y), 224, 13, s.login_note, &SMALL, Ink::Black, row(6).y + 30);
+        if telnet {
+            ui.c.prose((8, row(5).y), 224, 13, s.telnet_note, &SMALL, Ink::Black, row(6).y + 30);
+        } else {
+            changed |= ui.field(row(5), command, &mut f.command, s.command_hint);
+            ui.c.prose((8, row(6).y), 224, 13, s.login_note, &SMALL, Ink::Black, row(6).y + 30);
+        }
         // Which exchange it was, and whether the next one may be as old.
         let last: Str<48> = match self.at.and_then(|i| cx.sys.host_exchange(i)) {
             Some(x) => text!("{}{}", s.last_exchange[usize::from(x.is_quantum_safe())], x.name()),
             None => s.no_exchange.into(),
         };
         let warns = Row::new(s.warn_of_old).second(&last).toggle(!f.old_is_fine).last();
-        if ui.row(Rect::new(0, CONTENT.bottom() - ROW, CONTENT.w, ROW), &warns).clicked {
+        if !telnet && ui.row(Rect::new(0, CONTENT.bottom() - ROW, CONTENT.w, ROW), &warns).clicked {
             f.old_is_fine = !f.old_is_fine;
             changed = true;
         }
@@ -782,10 +794,11 @@ impl Screen for HostEdit {
                 return Nav::Go(Id::Pin, what::VAULT);
             }
             let mut m = Menu::new();
-            m.choice(s.password, 0, self.form.key.is_none());
+            m.choice(s.password, 0, self.form.key.is_none() && !telnet);
             for (i, k) in Self::keys(cx).enumerate() {
                 m.choice(&k.title, i as u16 + 1, self.form.key == Some(k.id));
             }
+            m.choice(s.telnet, choice::TELNET, telnet);
             cx.choose(m);
         }
         let mut bar = ui.bar();
@@ -816,7 +829,12 @@ impl Screen for HostEdit {
                 self.form.via = i.checked_sub(choice::HOST).map(|id| id as u8);
                 self.store(cx);
             }
+            (Message::Chosen(choice::TELNET), _) => {
+                (self.form.telnet, self.form.key) = (true, None);
+                self.store(cx);
+            }
             (Message::Chosen(i), _) => {
+                self.form.telnet = false;
                 self.form.key = (i as usize).checked_sub(1).and_then(|i| Self::keys(cx).nth(i)).map(|k| k.id);
                 self.store(cx);
             }

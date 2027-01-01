@@ -1565,6 +1565,11 @@ strings! {
     no_jump: &'static str = "Its jump host is not there",
     jump_refuses: &'static str = "The jump host does not lead there",
     login_note: &'static str = "The password is asked for each time, also if the host does not take the key.",
+    telnet: &'static str = "Telnet, unprotected",
+    by_telnet: &'static str = " · Telnet",
+    telnet_note: &'static str = "Everybody on the way can read and change all of it, passwords too. Only for old equipment close by.",
+    // The first line in the terminal.
+    telnet_opens: &'static str = "Telnet: others on the way can read this.",
     link_closed: &'static str = "Connection closed",
     disconnect: &'static str = "Disconnect",
     // In front of the host's name.

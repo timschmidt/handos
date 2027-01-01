@@ -246,7 +246,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **SSH.** `sunset`: Ed25519 keys and passwords, host keys remembered, strong warning on change, keep-alive, two sessions with some 1,100 lines of scrollback each. Three with 5,000 lines were planned; a session costs about 120 KB of PSRAM (60 for the terminal, 64 for the connection), and there is no room for a third.
 - **Jump hosts** ("via attic" in the packet): one, not several in a row. Port forwarding was added to our copy of `sunset`.
 - **Sleep.** Light sleep would drop connections. A session holds a Wi-Fi lease with modem sleep; the battery page shows its cost. Mosh is considered after 1.0.
-- **Also:** SFTP get and put, and a local shell that reads the card, asks the network (`dns`, `tcp`, `http`) and says how the device is: built. It changes nothing, so it has nothing to ask. Open: USB serial, Telnet for local equipment, and radio and logs in the shell.
+- **Also:** SFTP get and put, and a local shell that reads the card, asks the network (`dns`, `tcp`, `http`) and says how the device is: built. It changes nothing, so it has nothing to ask. Telnet for local equipment, also behind a jump host: built. Open: USB serial, and radio and logs in the shell.
 - **Done when:** `vim`, `htop`, `tmux` and `less` work against current OpenSSH; the `vttest` parts we claim pass; a key press echoes on the panel within 100 ms plus network time; the parser survives fuzzing.
 
 ### Protection against quantum computers

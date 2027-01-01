@@ -1355,13 +1355,16 @@ forward!(console: Console {
     = fn host(&self, i: usize) -> Option<Host> {
         let mut h = self.console.host(i)?;
         let form = self.console.host_form(i);
+        if form.is_some_and(|f| f.telnet) {
+            _ = write!(h.detail, "{}", self.words.by_telnet);
+        }
         if let Some(via) = form.and_then(|f| f.via) {
             let jump = self.console.hosts.find(via).and_then(|i| self.console.host(i));
             _ = write!(h.detail, "{}{}", self.words.by_jump, jump.map_or("?".into(), |j| j.name));
             return Some(h);
         }
         // How one gets in; a key by its name only while the vault is open.
-        match form.map(|f| f.key) {
+        match form.filter(|f| !f.telnet).map(|f| f.key) {
             Some(Some(key)) => match self.secret_by_id(key) {
                 Some(k) => _ = write!(h.detail, "{} “{}”", self.words.by_key, k.title),
                 None => _ = write!(h.detail, "{}", self.words.by_key),

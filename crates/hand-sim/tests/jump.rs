@@ -167,3 +167,36 @@ fn passwords_go_to_whom_they_belong() {
     b.trust("shut");
     b.closed("The jump host does not lead there");
 }
+
+/// Old equipment in a far network: protected as far as the jump host goes.
+#[test]
+fn telnet_behind_a_jump_host() {
+    use std::io::{Read, Write};
+    let Some(mut b) = Bench::new("telnet") else { return };
+    let jump = free_port();
+    let _jump = openssh_with(&b.dir.0, jump, "jump", &b.user, "");
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let mut c = l.accept().unwrap().0;
+        c.write_all(b"\xff\xfb\x01old switch> ").unwrap();
+        let mut all = Vec::new();
+        while !all.ends_with(b"\r\0") {
+            let mut b = [0; 1];
+            c.read_exact(&mut b).unwrap();
+            all.push(b[0]);
+        }
+        c.write_all(format!("\r\n{:?}\r\n", &all[3..]).as_bytes()).unwrap();
+    });
+    b.add("gate", jump, true, None);
+    b.add("switch", port, false, Some("gate"));
+    let form = HostForm { telnet: true, ..b.s.stage.sys.host_form(1).unwrap() };
+    assert!(b.s.stage.sys.set_host(1, &form));
+    assert!(b.s.stage.sys.host(1).unwrap().detail.ends_with(" · Telnet · via gate"));
+    b.open("switch", &[Key::Enter]);
+    b.trust("gate");
+    until(&mut b.s, "prompt", |s| rows(s).iter().any(|r| r == "old switch>"));
+    play(&mut b.s, "type hi; key enter");
+    until(&mut b.s, "answer", |s| rows(s).iter().any(|r| r == "[104, 105, 13, 0]"));
+    b.closed("");
+}

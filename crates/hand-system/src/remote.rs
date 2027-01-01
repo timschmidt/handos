@@ -19,7 +19,9 @@ use crate::ssh::{Answer, Hop, Line, Target};
 use core::fmt::{self, Write as _};
 use core::ops::{Deref, DerefMut};
 use embassy_sync::blocking_mutex::raw::RawMutex;
-use hand_apps::services::{COLUMNS, Console, Exchange, Host, HostForm, HostState, Link, SESSIONS, SessionRow, Snippet};
+use hand_apps::services::{
+    COLUMNS, Console, Exchange, Host, HostForm, HostState, Link, SESSIONS, SessionRow, Snippet, usual_port,
+};
 use hand_apps::strings::Strings;
 use hand_fs::{BlockDevice, Volume};
 use hand_term::{
@@ -537,15 +539,16 @@ impl<'m> Session<'m> {
                 // connection says so.
                 let jump = to.via.map(|id| {
                     let h = hosts.find(id).and_then(|i| hosts.get(i));
-                    h.map(|h| h.form).filter(|f| f.via.is_none()).unwrap_or_default()
+                    h.map(|h| h.form).filter(|f| f.via.is_none() && !f.telnet).unwrap_or_default()
                 });
                 let hop = |f: &HostForm| {
                     let at = Place::of(f);
                     Hop { at, user: f.user, known: hosts.known(&at), old_is_fine: f.old_is_fine }
                 };
-                let seeds = [jump.and_then(|j| j.key), to.key].map(|key| key.and_then(&seed));
+                let seeds = [jump.and_then(|j| j.key), to.key.filter(|_| !to.telnet)].map(|key| key.and_then(&seed));
                 let (size, files, command) = (self.size(), self.for_files, to.command);
-                let t = Target { to: hop(&to), jump: jump.as_ref().map(hop), command, size, files, probe: None };
+                let jump = jump.as_ref().map(hop);
+                let t = Target { to: hop(&to), jump, command, size, files, telnet: to.telnet, probe: None };
                 line.open(t, seeds.each_ref().map(Option::as_deref));
             }
             Some(Wish::Answer) => self.answer(|a| line.answer(a)),
@@ -762,11 +765,16 @@ impl Console for Remote<'_> {
     fn host(&self, i: usize) -> Option<Host> {
         let mut h = match self.hosts.get(i) {
             Some(Saved { form: f, .. }) => {
-                let port: Str<8> = if f.port == 22 { Str::new() } else { text!(":{}", f.port) };
+                let port: Str<8> = if f.port == usual_port(f.telnet) { Str::new() } else { text!(":{}", f.port) };
                 let known = self.hosts.known(&Place::of(f)).is_some();
                 let name = if f.name.is_empty() { f.address.as_str().into() } else { f.name };
-                let state = if known { HostState::Known } else { HostState::New };
-                Host { name, detail: text!("{}@{}{port}", f.user, f.address), state }
+                let state = match known {
+                    _ if f.telnet => HostState::Plain,
+                    true => HostState::Known,
+                    false => HostState::New,
+                };
+                let (user, at) = if f.telnet { ("", "") } else { (f.user.as_str(), "@") };
+                Host { name, detail: text!("{user}{at}{}{port}", f.address), state }
             }
             None if self.is_inside(i) => {
                 let s = self.words?;

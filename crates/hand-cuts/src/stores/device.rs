@@ -164,7 +164,8 @@ impl Part for Hosts {
                 let (name, address) = (word(dice), word(dice));
                 let (user, command, old_is_fine) = (word(dice), word(dice), false);
                 let via = if dice.below(2) == 0 { sys.console.hosts.id(dice.below(n.max(1))) } else { None };
-                let f = HostForm { name, address, port, user, key, command, old_is_fine, via };
+                let telnet = dice.below(4) == 0;
+                let f = HostForm { name, address, port, user, key, command, old_is_fine, via, telnet };
                 // With all places taken this changes the last one.
                 let at = dice.below(n + 1).min(9);
                 let before = Self::look(sys).expect("it can be read");

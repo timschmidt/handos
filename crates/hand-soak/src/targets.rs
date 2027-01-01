@@ -177,6 +177,21 @@ pub fn all() -> Vec<Target> {
             run: terminal,
         },
         Target {
+            name: "telnet",
+            samples: orders,
+            most: 8 << 10,
+            words: &[
+                b"\xff\xfd\x18",
+                b"\xff\xfe\x1f",
+                b"\xff\xfb\x01",
+                b"\xff\xfc\x01",
+                b"\xff\xfa\x18\x01\xff\xf0",
+                b"\xff\xff",
+                b"\r\0",
+            ],
+            run: telnet,
+        },
+        Target {
             name: "gps",
             samples: fixes,
             most: 4 << 10,
@@ -532,6 +547,34 @@ fn terminal(data: &[u8]) {
         _ = (t.cursor(), t.title().len(), t.take_events(), t.take_damage());
         t.clear_replies();
         t.view_end();
+    }
+}
+
+fn orders() -> Vec<Vec<u8>> {
+    vec![
+        b"\xff\xfd\x18\xff\xfd\x1f\xff\xfb\x01\xff\xfb\x03\xff\xfa\x18\x01\xff\xf0\r\nlogin: ".to_vec(),
+        b"no orders\r\0at all\r\n\xff\xff\xff\xfd\x22\xff\xfe\x1f\xff\xfd\x1f".to_vec(),
+    ]
+}
+
+/// No more letters than bytes, and no host gets much more than it sends.
+fn telnet(data: &[u8]) {
+    use hand_term::telnet::{ANSWER_MAX, Telnet};
+    let mut t = Telnet::new((40, 21));
+    let (mut letters, mut answers) = (0, 0);
+    for (i, b) in data.iter().enumerate() {
+        let (letter, answer) = t.hear(*b);
+        letters += usize::from(letter.is_some());
+        answers += answer.len();
+        if i % 500 == 499 {
+            assert!(t.resize((u16::from(*b), 255)).len() <= ANSWER_MAX);
+        }
+    }
+    assert!(letters <= data.len() && answers <= 5 * data.len(), "{letters}, {answers} of {}", data.len());
+    let mut out = [0; 100];
+    for room in [0, 1, 2, 3, 100] {
+        let (took, len) = Telnet::say(data, &mut out[..room]);
+        assert!(took <= data.len() && len <= room && took <= len);
     }
 }
 

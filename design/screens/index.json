@@ -840,6 +840,13 @@
   "grey": false
  },
  {
+  "id": "52c-telnet",
+  "group": "Tools",
+  "note": "The same page for old equipment that knows no SSH. User and command go away, as the host asks for what it wants, and the page says what Telnet does not protect.",
+  "black": 0.085,
+  "grey": false
+ },
+ {
   "id": "53-host-key",
   "group": "Tools",
   "note": "First contact with a host. The key is shown in full; a changed key gets a stronger warning and no default button.",

@@ -10,9 +10,9 @@ use crate::screen::Notice;
 use crate::services::{
     Age, Agenda, AreaPlan, Back, BackupState, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection,
     Console as _, Cycle, Delivery, Drawer, Errand, ExchangeState, FarFiles, FarNews, Field, Finding, Fresh, Health,
-    Incoming, Intake, KeyboardStep, KeyboardTrouble, Lent, Look, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post,
-    Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape,
-    Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
+    HostForm, Incoming, Intake, KeyboardStep, KeyboardTrouble, Lent, Look, Maps, Modem, Moment, Offer, Outgoing,
+    Pairing, Post, Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space,
+    SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -51,7 +51,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 295] = [
+pub static SCENES: [(&str, Scene); 296] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -575,6 +575,11 @@ pub static SCENES: [(&str, Scene); 295] = [
     }),
     ("52-ssh-hosts", |s| s.open(Id::Hosts, 0)),
     ("52b-host", |s| s.open(Id::HostEdit, 2)),
+    ("52c-telnet", |s| {
+        let form = HostForm { name: "switch".into(), address: "10.0.0.2".into(), port: 23, ..HostForm::default() };
+        s.sys.set_host(1, &HostForm { telnet: true, ..form });
+        s.open(Id::HostEdit, 2);
+    }),
     ("53-host-key", |s| {
         s.open(Id::Hosts, 0);
         s.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);

@@ -920,21 +920,31 @@ def hosts(c, sel=0):
 
 
 @screen("52b-host", "How to reach a host. Beside the port, the host that leads to it if it is not reached directly. The last row names how the last connection agreed on its keys, and whether that protects against quantum computers.", TOOL)
-def host(c):
+def host(c, telnet=False):
     ui.title(c, "Edit host", back=True)
-    texts = ("build", "build.example.org", "2222", "me", None, "")
-    for i, (label, text) in enumerate(zip(("Name", "Address", "Port", "User", "Log in by", "Command"), texts)):
+    texts = ("switch", "10.0.0.2", "", None) if telnet else ("build", "build.example.org", "2222", "me", None, "")
+    labels = ("Name", "Address", "Port", "User", "Log in by", "Command")
+    shown = [(i, t) for i, t in enumerate(labels) if not (telnet and t in ("User", "Command"))]
+    for (i, label), text in zip(shown, texts):
         y = TOP + 6 + i * 32
         c.text(8, y + 9, label, "smallb")
         if text is None:
-            ui.popup(c, 78, y + 9, "Password")
+            ui.popup(c, 78, y + 9, "Telnet, unprotected" if telnet else "Password")
         else:
-            ui.field(c, 74, y, 60 if label == "Port" else 158, text, i == 0, 26, ph="The usual shell")
+            ui.field(c, 74, y, 60 if label == "Port" else 158, text, i == 0, 26, ph="23" if telnet else "The usual shell")
         if label == "Port":
             ui.popup(c, 145, y + 9, "Via: none")
-    c.para(8, TOP + 198, "The password is asked for each time, also if the host does not take the key.", 224, "small", lead=13)
-    ui.row(c, BOT - ROW, "Warn if not quantum-safe", "Last: not safe · curve25519-sha256", toggle=True, rule=False)
+    if telnet:
+        c.para(8, TOP + 166, "Everybody on the way can read and change all of it, passwords too. Only for old equipment close by.", 224, "small", lead=13)
+    else:
+        c.para(8, TOP + 198, "The password is asked for each time, also if the host does not take the key.", 224, "small", lead=13)
+        ui.row(c, BOT - ROW, "Warn if not quantum-safe", "Last: not safe · curve25519-sha256", toggle=True, rule=False)
     ui.bar(c, "Done", "icon:trash")
+
+
+@screen("52c-telnet", "The same page for old equipment that knows no SSH. User and command go away, as the host asks for what it wants, and the page says what Telnet does not protect.", TOOL)
+def telnet_host(c):
+    host(c, telnet=True)
 
 
 @screen("53-host-key", "First contact with a host. The key is shown in full; a changed key gets a stronger warning and no default button.", TOOL)

@@ -153,6 +153,14 @@ Two connections can be open at a time, to two hosts or to the same one, and one 
 
 They go on while the device is locked, and nothing of them is to be seen until you unlock. If the Wi-Fi goes, a connection ends and says so, also if your last typing may not have arrived; `Enter` connects again. What runs on the other computer usually ends with it, unless you started it in `tmux` or `screen` there.
 
+### Old equipment by Telnet
+
+Some switches, printers and boxes know no SSH. On the page of such a host, press **Log in by** and choose **Telnet, unprotected**. The usual port is then 23, and user and command go away, as the host asks for what it wants.
+
+Telnet protects nothing: everybody on the way can read and change all of it, your password too, and nobody proves to be the right host. The first line in the terminal reminds you. Use it only in your own network, or behind a jump host: then the way to that one is protected, and only the last piece is not.
+
+There are no files of such a host, and it cannot be a jump host itself.
+
 ### The shell of the device
 
 **This device** in the list of hosts is a small shell of HandOS itself. It needs no login. It only reads: nothing in it changes or deletes anything.
