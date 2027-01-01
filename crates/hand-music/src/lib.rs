@@ -120,6 +120,7 @@
 #[cfg(test)]
 extern crate std;
 
+mod adding;
 mod engine;
 mod front;
 mod keep;

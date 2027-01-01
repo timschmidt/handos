@@ -830,6 +830,13 @@ def playlists(c):
     ui.bar(c, ("icon:play|Play", {}), right=("pop:Playlists",))
 
 
+@screen("70k-to-playlist", "A song goes into a playlist, or into a new one. What came of it is said on the page before.", MED)
+def to_playlist(c):
+    ui.title(c, "Add song", back=True)
+    for i, (a, im) in enumerate((("New playlist", "add"), ("Evening", "file"), ("Long drives", "file"), ("Rain", "file"))):
+        ui.row(c, TOP + i * ROWC, a, icon=im, sel=i == 0, h=ROWC)
+
+
 def finding(c, head, line, action, part=None):
     """The library while it is not there yet."""
     ui.title(c, "Library", back=True)

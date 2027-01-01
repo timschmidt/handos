@@ -19,13 +19,14 @@ use crate::front::LISTS;
 use crate::reader::{Reader, Shelf};
 use crate::{Complaint, QUEUE};
 
-/// Where playlists are looked for; not in the folders inside.
-const FOLDERS: [&str; 3] = ["/Playlists", "/Music", "/"];
+/// Where playlists are looked for; not in the folders inside. New ones go into
+/// the first.
+pub(crate) const FOLDERS: [&str; 3] = ["/Playlists", "/Music", "/"];
 /// Rows of the library or entries of a folder in one step.
 const ROWS: u32 = 64;
 const ENTRIES: usize = 8;
 /// The longest line that is understood.
-const LINE: usize = 1024;
+pub(crate) const LINE: usize = 1024;
 
 /// A queue that is being put together, and how many songs it has so far.
 pub(crate) struct Fill {
@@ -45,7 +46,7 @@ enum Source {
 
 /// The playlists on the card.
 pub(crate) struct Lists {
-    found: [Option<(Locator, u8)>; LISTS],
+    pub(crate) found: [Option<(Locator, u8)>; LISTS],
     n: usize,
     folder: usize,
     walk: Option<DirCursor>,
@@ -58,7 +59,7 @@ impl Lists {
 }
 
 /// The path that a line of a playlist in `folder` means.
-fn path(folder: &str, line: &[u8]) -> Option<Str<512>> {
+pub(crate) fn path(folder: &str, line: &[u8]) -> Option<Str<512>> {
     let line = line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line).trim_ascii();
     if line.first().is_none_or(|c| *c == b'#') {
         return None;

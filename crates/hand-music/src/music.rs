@@ -199,6 +199,12 @@ impl<'d, M: RawMutex> Music<'d, M> {
         fits
     }
 
+    /// Notes the song in row `i` of a list, or the one that plays, for
+    /// [`add_to_playlist`](Player::add_to_playlist).
+    pub fn pick(&mut self, from: Option<(List, usize)>) {
+        self.press(Press::Pick(from.map(|(l, i)| (l, i as u32))));
+    }
+
     // ---------------------------------------------------------- the queue
 
     /// Puts the song in row `i` behind the present one, or behind all.
@@ -328,6 +334,14 @@ impl<M: RawMutex> Player for Music<'_, M> {
             Some(l) => self.play_list(l, i, shuffle),
             None => self.play_playlist(i),
         }
+    }
+
+    fn pick_song(&mut self, from: Option<(services::Shelf, usize)>) {
+        self.pick(from.and_then(|(s, i)| Some((list(s)?, i))));
+    }
+
+    fn add_to_playlist(&mut self, i: Option<usize>) {
+        self.press(Press::AddTo(i));
     }
 
     /// Which file that is, only the system knows: it calls

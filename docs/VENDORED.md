@@ -38,6 +38,7 @@ Fixes and tests of Orpheus after that revision, from its branch `post-0.1`. None
 | | `48ff4d1e`, the tests of `2ee1198b` | FLAC: seek tables that are wrong, jumps into damaged frames. Large frames are read whole here, as the ring has room; Orpheus reads them in pieces. |
 | | `a558d94f` | WAV: a jump behind the end of a file that does not say its length. |
 | `hand-tags` | `3f83b250`, `b3025828`, `73f8f1fe`, a part of `0e99b8bb` | UTF-8 in WAV and AIFF, the order of `TDOR` and `TDRC`, the lower of two tags, lengths of MP3 files, long lines of lyrics. |
+| `hand-music` | the crate `orpheus-playlist`, its `edit` and `tree` | Putting a song into an M3U file: the way to a song's folder, and the lines. Written anew for a card that is read without waiting. Not taken: taking songs out. |
 | `hand-recorder` | `d62059fc` | One pause of the card is one gap. |
 
 ## Work of others inside these crates

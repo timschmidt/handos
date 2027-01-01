@@ -71,7 +71,7 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         Conversation | Letter | Nodes | Channel | Post | WriteTo => Messages,
         InCall | SimPin => Phone,
         Picture => Pictures,
-        Library | Shelf | Queue => Music,
+        Library | Shelf | Queue | ToPlaylist => Music,
         Page | Contents => Books,
         Terminal | HostEdit => Hosts,
         Secret | SecretEdit => Vault,

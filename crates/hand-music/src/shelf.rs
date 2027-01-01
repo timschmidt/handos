@@ -253,6 +253,17 @@ impl<M: RawMutex> Reader<'_, M> {
             return true;
         };
         let Some(row) = self.deck.with(|f| f.lines.missing(len)) else { return false };
+        let line = self.line_at(card, list, row).await;
+        self.deck.with(|f| {
+            if f.list == list {
+                f.lines.set(row, line);
+            }
+        });
+        true
+    }
+
+    /// A row that cannot be read is empty, and not asked for again.
+    pub(crate) async fn line_at<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, list: List, row: u32) -> Line {
         let line = self.ask(card, |store, l| {
             let Some(item) = l.row(store, list, row)? else { return Ok(Line::default()) };
             let mut b = [0; 128];
@@ -264,14 +275,7 @@ impl<M: RawMutex> Reader<'_, M> {
                 opens,
             })
         });
-        // A row that cannot be read stays empty, and is not asked for again.
-        let line = line.await.unwrap_or_default();
-        self.deck.with(|f| {
-            if f.list == list {
-                f.lines.set(row, line);
-            }
-        });
-        true
+        line.await.unwrap_or_default()
     }
 
     /// The song in a row of a list with songs.

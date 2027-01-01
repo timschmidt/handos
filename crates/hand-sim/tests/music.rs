@@ -85,6 +85,41 @@ fn play(s: &mut Sim<Real>, script: &str) {
     script::run(s, script, 1).unwrap();
 }
 
+/// A song of the library goes into a new playlist, and the one that plays into
+/// the same: by keys, and by touch.
+#[test]
+fn songs_go_into_a_playlist() {
+    let mut s = boot(&Disk::new());
+    until(&mut s, "the songs", |s| s.stage.sys.shelf(Shelf::Songs).is_some_and(|n| n > 1));
+    play(&mut s, "open library; wait 300; key menu; wait 100");
+    assert!(!s.stage.says("Add to a playlist"), "an album is no song");
+    play(&mut s, "key back; tap 200 303; wait 200; key down; key down; key enter; wait 500; key down; wait 300");
+    let second = s.stage.sys.shelf_row(Shelf::Songs, 1).unwrap().title;
+    play(&mut s, "press sym p; wait 500");
+    assert_eq!(s.stage.shell.screen(), Id::ToPlaylist);
+    let lists = s.stage.sys.shelf(Shelf::Playlists).unwrap_or(0);
+    play(&mut s, "key enter; wait 1000");
+    assert_eq!(s.stage.shell.screen(), Id::Library);
+    assert!(s.stage.says("Playlist 1: Song added"));
+
+    s.stage.sys.play_shelf(Shelf::Songs, 0, false);
+    until(&mut s, "a song", |s| s.stage.sys.track().is_some_and(|t| !t.artist.is_empty()));
+    let first = s.stage.sys.track().unwrap().title;
+    play(&mut s, "open music; wait 300; press sym p; wait 1000");
+    assert_eq!(s.stage.sys.shelf(Shelf::Playlists), Some(lists + 1));
+    let row = |s: &Sim<Real>, i| s.stage.sys.shelf_row(Shelf::Playlists, i).is_some_and(|r| &*r.title == "Playlist 1");
+    let at = (0..=lists).find(|i| row(&s, *i)).unwrap();
+    play(&mut s, &format!("tap 100 {}; wait 1000", 24 + 24 * (at + 1) + 12));
+    assert_eq!(s.stage.shell.screen(), Id::Music);
+    assert!(s.stage.says("Playlist 1: Song added"));
+
+    s.stage.sys.play_shelf(Shelf::Playlists, at, false);
+    until(&mut s, "the playlist", |s| title(s) == second.as_str());
+    assert_eq!(s.stage.sys.track().unwrap().of, 2);
+    until(&mut s, "its second song", |s| s.stage.sys.queued(1).is_some());
+    assert_eq!(s.stage.sys.queued(1).unwrap().as_str(), first.as_str());
+}
+
 /// What no decoder is there for is not among the music. Opened from Files it
 /// says so, and no other song of the folder plays in its place.
 #[test]

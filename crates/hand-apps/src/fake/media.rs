@@ -232,6 +232,10 @@ impl Player for Fake {
             (t.album, t.artist, t.of) = (a.0.into(), a.1.into(), a.2);
         }
     }
+    fn pick_song(&mut self, _: Option<(Shelf, usize)>) {}
+    fn add_to_playlist(&mut self, i: Option<usize>) {
+        self.media.trouble = Some((MusicFault::Added, i.and_then(|i| PLAYLISTS.get(i)).unwrap_or(&"Playlist 1")));
+    }
     fn play_file(&mut self, _: usize) -> bool {
         self.media.play();
         true

@@ -95,6 +95,8 @@ pub enum MusicFault {
     TooMany,
     /// A recording runs, and has the player's memory.
     Records,
+    /// No fault: the song is in the playlist.
+    Added,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -131,6 +133,12 @@ pub trait Player {
     /// Plays a list from row `i` on: songs, or all the songs in what the row
     /// stands for.
     fn play_shelf(&mut self, s: Shelf, i: usize, shuffle: bool);
+    /// Notes a song for a playlist: the one in row `i` of a list with songs, or
+    /// the one that plays.
+    fn pick_song(&mut self, from: Option<(Shelf, usize)>);
+    /// Puts it at the end of the playlist in row `i` of their shelf, or into a
+    /// new one. [`music_trouble`](Self::music_trouble) says what came of it.
+    fn add_to_playlist(&mut self, i: Option<usize>);
     /// Plays file `i` of the folder that [`Files`](super::Files) shows, and
     /// what follows it there. False if it is not on the card.
     fn play_file(&mut self, i: usize) -> bool;

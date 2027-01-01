@@ -1448,6 +1448,10 @@ strings! {
     no_music_why: &'static str = "Put it anywhere on the card:\nMP3, FLAC, WAV, Ogg or Opus.",
     no_music_card: &'static str = "The music is on the card.",
     no_playlists: &'static str = "No playlists",
+    add_to_playlist: &'static str = "Add to a playlist",
+    // The title of that page; there is less room.
+    add_song: &'static str = "Add song",
+    new_playlist: &'static str = "New playlist",
     no_playlists_why: &'static str = "Put M3U files into the folder\nPlaylists of the card.",
     music_again: &'static str = "Look for music again",
     stop_looking: &'static str = "Stop looking",
@@ -1457,7 +1461,7 @@ strings! {
     into_inside: &'static str = "The store inside is for HandOS alone",
     not_from_inside: &'static str = "Music plays from the card only",
     // In the order of `MusicFault`.
-    music_faults: [&'static str; 10] = [
+    music_faults: [&'static str; 11] = [
         "This file is damaged",
         "This kind of file cannot be played",
         "Only mono and stereo can be played",
@@ -1468,6 +1472,7 @@ strings! {
         "There is nothing to play here",
         "Too many folders: not all were searched",
         "Stop the recording first",
+        "Song added",
     ],
     recorder: &'static str = "Recorder",
     left_on_card: &'static str = "Left on card:",

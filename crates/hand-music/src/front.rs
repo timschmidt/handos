@@ -34,6 +34,10 @@ pub(crate) enum Press {
     PlayFile(bool),
     /// A row of a list with songs: behind the present song, or at the end.
     Add(List, u32, bool),
+    /// Notes the song in this row of a list, or the one that plays.
+    Pick(Option<(List, u32)>),
+    /// Puts it into this playlist, or into a new one.
+    AddTo(Option<usize>),
     Remove(u32),
     /// Towards the beginning, or the end.
     Move(u32, bool),

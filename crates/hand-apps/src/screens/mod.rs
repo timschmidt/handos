@@ -205,6 +205,7 @@ screens! {
     /// Argument: an artist or an album, see there.
     Shelf: music::Shelves,
     Queue: music::Queue,
+    ToPlaylist: music::ToPlaylist,
     Trash: trash::Trash,
     Recorder: recorder::Recorder,
     Books: books::Books,

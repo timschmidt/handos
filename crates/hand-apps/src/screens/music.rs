@@ -18,6 +18,7 @@ const SHUFFLE: u16 = 0;
 const SONGS: u16 = 1;
 const LOOK: u16 = 2;
 const STOP: u16 = 3;
+const TO_LIST: u16 = 4;
 
 /// Says why something did not play, once.
 pub fn say_trouble(cx: &mut Cx<'_>) {
@@ -129,9 +130,15 @@ impl Screen for Music {
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         shuffle_item(cx, m);
+        if cx.sys.track().is_some() {
+            m.item(cx.s.add_to_playlist, 'P', TO_LIST);
+        }
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if m == Message::Command(TO_LIST) {
+            return to_playlist(cx, None);
+        }
         answer(cx, m);
         Nav::Stay
     }
@@ -237,6 +244,9 @@ fn shelf_menu(cx: &Cx<'_>, m: &mut Menu, shelf: Shelf) {
     if matches!(shelf, Shelf::Albums | Shelf::AlbumsOf(_)) && cx.sys.shelf(shelf).is_some_and(|n| n > 0) {
         m.item(s.shelves[2], 'O', SONGS).group();
     }
+    if matches!(shelf, Shelf::Songs | Shelf::SongsOf(_)) && cx.sys.shelf(shelf).is_some_and(|n| n > 0) {
+        m.item(s.add_to_playlist, 'P', TO_LIST).group();
+    }
     match cx.sys.collection() {
         Collection::NoCard => {}
         Collection::Looking(_) | Collection::Sorting(_) => {
@@ -255,6 +265,7 @@ fn shelf_message(cx: &mut Cx<'_>, m: Message, shelf: Shelf, list: &ListState) ->
                 return Nav::Go(Id::Shelf, pack(to));
             }
         }
+        Message::Command(TO_LIST) => return to_playlist(cx, Some((shelf, list.sel()))),
         Message::Command(c @ (LOOK | STOP)) => {
             cx.sys.find_music(c == LOOK);
             if c == LOOK {
@@ -401,5 +412,47 @@ impl Screen for Queue {
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         answer(cx, m);
         Nav::Stay
+    }
+}
+
+/// Asks for the playlist that this song goes into.
+fn to_playlist(cx: &mut Cx<'_>, song: Option<(Shelf, usize)>) -> Nav {
+    cx.sys.pick_song(song);
+    Nav::Go(Id::ToPlaylist, 0)
+}
+
+/// The playlists of the card, and above them a new one. More of them may be
+/// found while it is open; they come in at the end.
+#[derive(Default)]
+pub struct ToPlaylist {
+    list: ListState,
+}
+
+impl Screen for ToPlaylist {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(s.add_song);
+        let count = 1 + cx.sys.shelf(Shelf::Playlists).unwrap_or(0);
+        let event = ui.autofocus().list(CONTENT, ROW_COMPACT, count, &mut self.list, |c, r, i, on| {
+            let Some(i) = i.checked_sub(1) else {
+                return draw_row(c, r, &Row::new(s.new_playlist).icon(&icons::ADD), on);
+            };
+            if let Some(l) = cx.sys.shelf_row(Shelf::Playlists, i) {
+                draw_row(c, r, &Row::new(&l.title).icon(&icons::FILE), on);
+            }
+        });
+        if let Some(ListEvent::Open(i)) = event {
+            cx.sys.add_to_playlist(i.checked_sub(1));
+            return Nav::Back;
+        }
+        Nav::Stay
+    }
+
+    fn save(&self) -> Resume {
+        save_list(&self.list, 0, 0)
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.list = restore_list(r);
     }
 }

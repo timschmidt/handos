@@ -10,11 +10,14 @@ Plays MP3, FLAC, WAV, Ogg Vorbis and Opus from the card, through the headphones 
 
 The first time, choose **Library** and let it look for your music. Then it is sorted into **Albums**, **Artists**, **Songs** and **Playlists**. Music goes on while you use other apps.
 
+A playlist is an M3U file in the folder `Playlists` or `Music` of the card, or outside of any folder. **Add to a playlist** puts a song at the end of one, or into a **New playlist**: on the page Music the song that plays, in a list of songs the chosen one. New lists are called “Playlist 1” and so on; **Files** can rename them. Songs cannot be taken out on the device yet, only on a computer.
+
 | Keys | What they do |
 |---|---|
 | space | Pause, and on again |
 | `sym` `S` | **Shuffle** |
 | `sym` `O` | **Songs** |
+| `sym` `P` | **Add to a playlist** |
 | `sym` `R` | **Look for music again**, in the library |
 
 On the device the player ran, but nobody has listened to it yet.

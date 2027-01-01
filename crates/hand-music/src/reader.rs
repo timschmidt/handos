@@ -29,6 +29,7 @@ use hand_stream::ByteSource;
 use hand_stream::ring::Target;
 use hand_ui::Str;
 
+use crate::adding::{Adding, Picked};
 use crate::engine::Tape;
 use crate::front::{Front, Press, Shown, Trouble};
 use crate::keep::{Keep, Load};
@@ -133,6 +134,9 @@ pub struct Reader<'d, M: RawMutex> {
     /// For what is left to chance.
     pub(crate) chance: u32,
     pub(crate) lists: crate::lists::Lists,
+    /// The song for a playlist, and on its way there.
+    pub(crate) picked: Option<Picked>,
+    pub(crate) adding: Option<Adding>,
     /// What the rows of the queue on the screen were made for.
     rows_of: (u32, Option<hand_player::Shuffle>),
     there: bool,
@@ -172,6 +176,8 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             scanned: false,
             chance: 0,
             lists: crate::lists::Lists::new(),
+            picked: None,
+            adding: None,
             rows_of: (0, None),
             there: false,
             ms: None,
@@ -194,6 +200,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         (self.scan, self.scanned, self.ending) = (None, false, false);
         (self.handles, self.scan_handles, self.scan_tags) = (Handles::new(), Handles::new(), TagState::new());
         self.lists = crate::lists::Lists::new();
+        (self.picked, self.adding) = (None, None);
         (self.there, self.ms, self.rested) = (there, None, None);
         // Who looks at the library now, asks again.
         self.deck.with(|f| f.clear(there));
@@ -243,7 +250,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         if !did.more && (self.name(card).await || self.fill(card).await || self.title(card).await) {
             (did.more, did.changed) = (true, true);
         }
-        if !did.more && (self.rows(card).await || self.find_lists(card).await) {
+        if !did.more && (self.rows(card).await || self.find_lists(card).await || self.add_step(card).await) {
             (did.more, did.changed) = (true, true);
         }
         did.more = did.more || self.feed(card, false).await || self.save(card).await;
@@ -595,6 +602,8 @@ impl<'d, M: RawMutex> Reader<'d, M> {
                 }
                 return;
             }
+            Press::Pick(from) => return self.pick(card, from).await,
+            Press::AddTo(list) => return self.add_to(card, list),
             Press::PlayList(list, row, shuffle) => return self.fill_from(card, list, row, shuffle).await,
             Press::PlayAll => return self.fill_any(),
             Press::PlayListed(i) => return self.fill_listed(card, i).await,
