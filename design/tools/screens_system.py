@@ -71,6 +71,27 @@ def lock(c):
     c.text(120, 300, "Press space to unlock", "small", align="c")
 
 
+@screen("03b-lock-picture", "Standby with a picture of the owner's. It is the middle of what Pictures showed when it was chosen, and it lies in the device, not on the card. Everybody can see it, which was said before.")
+def lock_picture(c):
+    ui.system_line(c, status=False)
+    for y in range(160):
+        for x in range(W):
+            if story.hills(0, x, y + 38):
+                c.im.putpixel((x, TITLE + y), B)
+    c.rect(0, TITLE + 160, W, 2)
+    x = 28 + F["num48"].width("10:41")
+    c.text(16, 190, "10:41", "num48")
+    c.text(x, 197, "Thursday", "uib")
+    c.text(x, 213, "24 December", "small")
+    c.text(16, 238, "11:30  Lunch with Priya", "uib")
+    c.text(16, 254, "3 new messages", "uib")
+    c.text(24 + F["uib"].width("3 new messages"), 255, "Ridge group, Sam", "small", w=208 - F["uib"].width("3 new messages"))
+    c.icon(I.status("alarm"), 16, 274)
+    c.text(34, 276, "Sat 07:00", "small")
+    ui.status_row(c, 224, 275, ("mesh",), clock="72 %")
+    c.text(120, 300, "Press space to unlock", "small", align="c")
+
+
 @screen("04-quick-panel", "Quick panel. Swipe down from the title bar or hold sym. Radios are switched here, never buried; one that the device cannot work has no tile.")
 def quick(c, light="Screen light"):
     launcher(c, None)

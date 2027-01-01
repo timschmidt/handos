@@ -26,6 +26,7 @@ use crate::sync::Shared;
 use crate::talk::{Mail, Talk, parse_address, parse_key};
 use crate::updates::Updates;
 use crate::vpn::Vpn;
+use crate::wall::Wall;
 use crate::waste;
 use core::cell::RefCell;
 use core::fmt::{self, Write as _};
@@ -64,6 +65,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub folder: Folder<'m>,
     pub reader: Reader<'m>,
     pub gallery: Gallery<'m>,
+    pub(crate) wall: Wall<F>,
     pub dictaphone: Dictaphone<'m>,
     /// What those four read lists with. Nothing is listed before it has
     /// memory: [`NextList::set_slots`].
@@ -187,6 +189,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             folder,
             reader,
             gallery,
+            wall: Wall::new(),
             dictaphone,
             next_list: NextList::new(),
             music,
@@ -742,6 +745,11 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         let done = self.nets.open(flash);
         self.vpn.open(self.nets.drawer());
         done
+    }
+
+    /// The flash for the picture on the lock page, of [`wall::SIZE`](crate::wall::SIZE).
+    pub fn open_wall(&mut self, flash: F) {
+        self.wall.open(flash);
     }
 
     /// Carries orders to the radio of Wi-Fi and its answers back. Call it after
@@ -1785,8 +1793,26 @@ forward!(gallery: Pictures {
     &picture(i: usize) -> Option<Picture>;
     &thumb_row(i: usize, y: i32) -> [u32; 3];
     &picture_shown(i: usize) -> Option<bool>;
-    &picture_row(i: usize, y: i32) -> [u32; 8];
-    = fn picture_of_file(&mut self, i: usize) {
+    &picture_size(i: usize) -> Option<(u32, u32)>;
+    &look_at_picture(i: usize, look: Look) -> bool;
+    &picture_row(i: usize, look: Look, y: i32) -> [u32; 8];
+    = fn set_lock_picture(&mut self, i: usize, look: Look) -> bool {
+        let above = (PICTURE.1 - LOCK_PICTURE.1) / 2;
+        let Self { gallery, wall, .. } = self;
+        gallery.look_at_picture(i, look)
+            && gallery.picture_shown(i) == Some(true)
+            && wall.set(|y| gallery.picture_row(i, look, y + above))
+    }
+    fn has_lock_picture(&self) -> bool {
+        self.wall.is_there()
+    }
+    fn lock_picture_row(&self, y: i32) -> [u32; 8] {
+        self.wall.row(y)
+    }
+    fn drop_lock_picture(&mut self) {
+        self.wall.clear();
+    }
+    fn picture_of_file(&mut self, i: usize) {
         if let Some((folder, index)) = self.folder.place(i) {
             self.gallery.show_folder(folder, index);
         }

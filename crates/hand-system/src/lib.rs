@@ -17,7 +17,7 @@
 //! | [`keeper`] | `Safe` 177 KB, and 2 MB while a code is checked | `Keeper` 2 KB |
 //! | [`dictaphone`] | `Takes` 77 KB, `Tape` 2 KB and 70 KB of the player's | `Dictaphone` 1 KB |
 //! | [`folder`] | `Rows` 171 KB | `Folder` 4 KB |
-//! | [`gallery`] | `Roll` 152 KB, and 394 KB while a picture is made | `Gallery` 1 KB |
+//! | [`gallery`] | `Roll` 88 KB, and 462 KB while a picture is made | `Gallery` 1 KB |
 //! | [`reader`] | `Desk` 61 KB | `Reader` 1 KB |
 //! | [`rune`] | `Memory` 506 KB, `Desk` 214 KB | |
 //! | [`nets`] | `Line` 3 KB | `Nets` 4 KB |
@@ -92,6 +92,7 @@ pub mod tunnel;
 pub mod updates;
 pub mod vpn;
 mod walks;
+pub mod wall;
 pub mod waste;
 pub mod wire;
 

@@ -128,6 +128,8 @@ enum What {
     Date,
     Time,
     Zone,
+    /// The owner's picture on the lock page, if there is one.
+    LockPicture,
     Do(Action),
     Open(Id, u32),
 }
@@ -139,6 +141,7 @@ impl What {
             Self::Switch(p) | Self::Percent(p) | Self::Choice(p) => cx.sys.built(Feature::Pref(p)),
             Self::Flag(f) => cx.sys.built(Feature::Flag(f)),
             Self::Do(a) => cx.sys.built(Feature::Act(a)),
+            Self::LockPicture => cx.sys.has_lock_picture(),
             Self::Slider(_) | Self::Date | Self::Time | Self::Zone | Self::Open(..) => true,
         }
     }
@@ -190,6 +193,7 @@ fn rows(s: &'static Strings, page: u32) -> (&'static [Item], &'static [What]) {
                 Switch(Pref::LockNews),
                 Switch(Pref::EraseVault),
                 Choice(Pref::LockVault),
+                What::LockPicture,
             ],
         ),
         TIME => {
@@ -288,6 +292,12 @@ impl SettingsPage {
                         if p == Pref::Vibrate && is_missed(cx.sys) {
                             cx.toast(cx.s.missed_all);
                         }
+                    }
+                }
+                What::LockPicture => {
+                    if ui.row(r, &base.toggle(true)).clicked {
+                        cx.sys.drop_lock_picture();
+                        cx.toast(cx.s.lock_picture_gone);
                     }
                 }
                 What::Flag(f) => {

@@ -63,7 +63,7 @@ fn memory_is_as_stated() {
         ("the next list", size_of::<[Slot; SLOTS]>(), 80),
         ("books", size_of::<Desk>(), 61),
         ("pictures", size_of::<Roll>(), 95),
-        ("Darkroom", size_of::<Darkroom>(), 390),
+        ("Darkroom", size_of::<Darkroom>(), 465),
         ("recordings", size_of::<Takes>(), 38),
         ("Tape", size_of::<Tape<'_>>(), 3),
         ("Gallery", size_of::<Gallery<'_>>(), 2),

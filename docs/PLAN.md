@@ -196,7 +196,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - `hand-ui` draws into the driver's 1-bit frame and hands over whole frames; the driver finds the changes.
 - Key or touch to first changed pixel: at most 50 ms. App open: at most 150 ms, or at most 300 ms from SD.
 - Dragging runs at 30 fps. After it stops, the driver's own clean-up removes ghosts.
-- The four grey levels are used in Pictures only. The driver's newest commit reports that its grey test now passes under night light; its documents still list it as failing, so re-check before use.
+- The four grey levels are used in Pictures only. The driver's newest commit reports that its grey test now passes under night light; its documents still list it as failing, so re-check before use. Not used yet: it would take two grey frames, some 38 KB of PSRAM, and only the real glass can show whether it is any good.
 - Fonts are rasterised on the PC from the same sources as the packet: Latin, Greek and Cyrillic in 1.0.
 - Text input: sticky modifiers, symbol sheet, key repeat, selection, clipboard, undo, optional word completion.
 - Each packet screen becomes a golden image. A changed image needs a reviewed update of the packet.
@@ -218,7 +218,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **Clock.** World, alarms, timer, stopwatch. *Done when* a timer survives sleep and restart.
 - **Calculator.** Scientific, tape, units, hex and binary. *Done when* it matches a high-precision reference over generated input.
 - **Reader.** EPUB, text, Markdown; bookmarks; remembers place. *Done when* a page turns within 100 ms and a 10 MB book opens within 2 s.
-- **Pictures.** JPEG, PNG, BMP; zoom, pan; set as lock image.
+- **Pictures.** JPEG, PNG, BMP, GIF, QOI; zoom by fingers and keys, pan, turn; one for the lock page. *Built,* without the greys: see "Display".
 - **Recorder.** Opus or WAV, markers, attach to a note. *Done when* one hour records without a gap while the screen is used.
 - **Music** (audio model). Orpheus player, library and codecs. *Done when* FLAC plays without gaps during map dragging and Wi-Fi traffic. If quad PSRAM is too slow, codec state moves to internal memory.
 - **Games.** 4096, Solitaire, Blocks, Bricks, Salvo, re-laid for this screen. One is in memory, and each is kept where it was left. *Done when* all five can be played by keys alone and by touch alone, a restart, the lock or an alarm loses no game, and an hour of play makes at most some 150 records in the flash.

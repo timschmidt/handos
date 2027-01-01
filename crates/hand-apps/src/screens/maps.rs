@@ -15,8 +15,8 @@ use crate::strings::size;
 use hand_map::geo::{distance_mm, scale_bar};
 use hand_ui::font::{NUM26, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Point, Rect, Row, Str, Ui,
-    draw_progress, draw_row, icons, text,
+    BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Input, Key, ListEvent, ListState, Menu, Point, Rect, Row,
+    Str, Ui, draw_progress, draw_row, icons, text,
 };
 
 /// Zoom levels that a map can be drawn at; stored tiles are enlarged beyond
@@ -87,26 +87,26 @@ impl Window {
 
     /// Fingers and keys. True if the owner moved the map.
     pub(super) fn input(&mut self, ui: &mut Ui<'_>, area: Rect) -> bool {
-        let mut moved = true;
         if let Some((dx, dy)) = ui.pulled(area, None) {
             self.shift(dx, dy);
             return true;
         }
-        match ui.gesture(area) {
-            Some(Gesture::Pinch { dx, dy, scale, .. }) => {
-                ui.take();
-                if !ui.is_calm() {
-                    self.shift(dx, dy);
-                }
-                // The fingers go twice as far apart for one level more.
-                let from = i32::from(*self.pinch.get_or_insert(self.zoom));
-                let steps = [(724, 2), (362, 1), (182, 0), (91, -1)];
-                self.set_zoom(from + steps.iter().find(|s| scale >= s.0).map_or(-2, |s| s.1));
-                return true;
-            }
-            Some(Gesture::PinchEnd) => self.pinch = None,
-            _ => moved = false,
+        // It has no place, so it is no gesture in the area.
+        if let Some(Input::Touch(Gesture::PinchEnd)) = ui.input() {
+            self.pinch = None;
         }
+        if let Some(Gesture::Pinch { dx, dy, scale, .. }) = ui.gesture(area) {
+            ui.take();
+            if !ui.is_calm() {
+                self.shift(dx, dy);
+            }
+            // The fingers go twice as far apart for one level more.
+            let from = i32::from(*self.pinch.get_or_insert(self.zoom));
+            let steps = [(724, 2), (362, 1), (182, 0), (91, -1)];
+            self.set_zoom(from + steps.iter().find(|s| scale >= s.0).map_or(-2, |s| s.1));
+            return true;
+        }
+        let mut moved = false;
         for (k, dx, dy) in [(Key::Left, STEP, 0), (Key::Right, -STEP, 0), (Key::Up, 0, STEP), (Key::Down, 0, -STEP)] {
             if ui.key(k) {
                 self.shift(dx, dy);

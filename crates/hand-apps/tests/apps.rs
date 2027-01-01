@@ -2024,6 +2024,31 @@ fn a_map_stops_at_its_edge() {
     assert_eq!(off(&s).0, dx + 60);
 }
 
+/// The second time two fingers come down, the map goes on from where the first
+/// have left it.
+#[test]
+fn two_fingers_zoom_a_map_again_and_again() {
+    let mut s = Stage::new();
+    s.open(Id::Maps, 0);
+    let pinch = |s: &mut Stage, from: i32, to: i32| {
+        for r in [from, (from + to) / 2, to] {
+            s.now += 12;
+            s.shell.touch(&mut s.sys, &[Point::new(120 - r, 140), Point::new(120 + r, 140)], s.now);
+        }
+        s.now += 12;
+        s.shell.touch(&mut s.sys, &[], s.now);
+        // A hold in the middle keeps the place, and asks for a name.
+        s.hold(120, 154);
+        let zoom = s.sys.map_place().1;
+        s.keys(&[Key::Leave]);
+        zoom
+    };
+    let first = s.sys.map_place().1;
+    assert_eq!(pinch(&mut s, 30, 60), first + 1);
+    assert_eq!(pinch(&mut s, 30, 60), first + 2);
+    assert_eq!(pinch(&mut s, 60, 30), first + 1);
+}
+
 #[test]
 fn places_and_tracks_are_shown_and_deleted() {
     let mut s = Stage::new();

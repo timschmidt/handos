@@ -41,15 +41,25 @@ A search begins at the open page. `⏎` goes to the next place.
 
 ## Pictures
 
-Shows what lies in the folders `Pictures` and `DCIM`, in black and white dots.
+Shows what lies in the folders `Pictures` and `DCIM`, in black and white dots: JPEG, PNG, BMP, GIF and QOI, of any size.
 
 ![Pictures](../../design/screens/73-pictures.png)
 
 | Keys | What they do |
 |---|---|
-| `⏎` | Shows the picture |
+| `⏎` | Shows the picture; in the picture, twice as near and back |
+| `O` `I` | **Nearer** and **Farther** |
+| Arrows | Next and last picture; if it is nearer, another place of it |
+| `R` | **Turn** by a quarter |
 | space | Next picture |
+| `sym` `L` | **On lock screen…** |
 | `sym` `T` | **Delete**: it goes to the trash |
+
+Two fingers bring a picture nearer, up to 16 times, and one finger moves it then. HandOS reads the file again for each new place, so after a moment it is as sharp as the file. Of a large photograph that takes a second or two; until then you see the last dots larger, and lines where nothing was read yet.
+
+**On lock screen…** puts the middle of what you see on the lock screen, above the clock. Everybody who sees the device sees that picture, without a PIN. It lies in the device, not on the card, and it is not encrypted. **Lock screen picture** in the settings, **Security**, takes it away.
+
+![A picture on the lock screen](../../design/screens/03b-lock-picture.png)
 
 ## Recorder
 

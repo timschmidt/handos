@@ -4,6 +4,12 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **Pictures can be looked at closely, and one can lie on the lock screen.** Guide: [Books, pictures and sound](guide/media.md#pictures).
+  - Two fingers or `O` and `I` go up to 16 times nearer, a finger or the arrows move the picture, `R` turns it by a quarter. The file is read again for each place, with the 16 KB and the 256 KB that the first look takes, so its size does not matter; until that is done the old dots are shown larger.
+  - **On lock screen…** asks first, as everybody can see that screen without a PIN. The picture, 240 by 160 dots, is kept in the flash beside the settings, so it is there without the card. A switch in Security takes it away and wipes it.
+  - In the simulator: dots compared with the file's own, by keys and by two fingers; the power cut at each write while a picture replaces another leaves the old or the new one. Two pinches in a row on a map jumped back to where the first began; mended with the same test.
+  - No greys. They would take some 38 KB of PSRAM, of which a build with `cellular` has 2 free, and only the glass can show whether they are any good.
+  - Not tried on the unit: how long a near part of a large photograph takes, two fingers on the real glass, and the lock screen.
 - **The LoRa radio has sent for the first time,** with the owner's word for it: three packets of 13 bytes, nothing but a pattern, on 919.3 MHz at -9 dBm, the weakest that the chip can, through the antenna in the case.
   - Each was on the air for 54.5 ms, and the chip reported its end 16 to 19 ms after that, listening first included. No device error, no reset. Afterwards, with the usual firmware again, the least and middle noise on eight frequencies between 916 and 922 MHz was the same as before, -104 to -102 dBm, and the highest differed by up to 3 dB.
   - Not known: whether anybody could hear it, and how far it reaches. That needs a second LoRa device. How well the built-in antenna is matched cannot be seen from the chip.

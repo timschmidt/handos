@@ -166,7 +166,7 @@ fn stores([mut records, lock, messages]: [Place; 3]) -> Option<Stores> {
 /// Who lies where in the partition of the settings: offset and size. All of
 /// them stand here, or two would take the same place.
 mod small {
-    use hand_system::{games, kept};
+    use hand_system::{games, kept, wall};
 
     pub const SETTINGS: (u32, u32) = (0, kept::SIZE as u32);
     pub const HOSTS: (u32, u32) = after(SETTINGS, kept::SIZE);
@@ -176,8 +176,10 @@ mod small {
     /// What pairing with keyboards has left.
     #[cfg(feature = "bluetooth")]
     pub const KEYBOARDS: (u32, u32) = after(GAMES, kept::SIZE);
+    /// The picture on the lock page, behind the place of the keyboards.
+    pub const WALL: (u32, u32) = (GAMES.0 + GAMES.1 + kept::SIZE as u32, wall::SIZE as u32);
     // As in partitions.csv.
-    const _: () = assert!(GAMES.0 + GAMES.1 + kept::SIZE as u32 <= 0x2_0000);
+    const _: () = assert!(WALL.0 + WALL.1 <= 0x2_0000);
 
     const fn after(before: (u32, u32), size: usize) -> (u32, u32) {
         (before.0 + before.1, size as u32)
@@ -345,6 +347,9 @@ pub fn start() -> System {
         }
     }
     all.load();
+    if let Some(place) = small(small::WALL).filter(|_| on_flash) {
+        all.open_wall(place);
+    }
     if let Some(e) = all.mail_problem() {
         println!("hand_error store messages: {e:?}");
     }

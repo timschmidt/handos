@@ -44,7 +44,8 @@ pub fn decode(data: &[u8]) {
     let fit = match (sel >> 2) & 3 {
         0 => Fit::Contain,
         1 => Fit::Cover,
-        _ => Fit::Actual { x: 7, y: 3 },
+        2 => Fit::Actual { x: 7, y: 3 },
+        _ => Fit::Part { x: 5, y: 9, w: 13, h: 200 },
     };
     let rotate = Orient::from_exif(u16::from((sel >> 4) & 7) + 1);
     let p = Placement { fit, rotate, ..Placement::fit(40, 30) };

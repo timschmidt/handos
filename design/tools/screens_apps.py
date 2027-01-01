@@ -1201,7 +1201,7 @@ def book_find(c):
 
 
 @screen("73-pictures", "Pictures, the only place that uses the panel's four grey levels. Shown with the driver's exact mode after the page has settled. The bin deletes the picture, and the next one takes its place.", MED)
-def pictures(c):
+def pictures(c, zoom=1):
     from PIL import Image
     w, h = W, 236
     im = Image.new("L", (w, h))
@@ -1209,8 +1209,9 @@ def pictures(c):
     r = random.Random(5)
     ridge = [118 + 26 * math.sin(x / 31) + 12 * math.sin(x / 11 + 1) for x in range(w)]
     ridge2 = [160 + 16 * math.sin(x / 40 + 2) + 6 * math.sin(x / 9) for x in range(w)]
-    for y in range(h):
-        for x in range(w):
+    for sy in range(h):
+        for sx in range(w):
+            x, y = (w - w // zoom) // 2 + sx // zoom, (h - h // zoom) // 2 + sy // zoom
             v = 250 - 60 * (1 - y / 130) if y < 130 else 220
             if (x - 178) ** 2 + (y - 48) ** 2 < 18 ** 2:
                 v = 255
@@ -1218,7 +1219,7 @@ def pictures(c):
                 v = 150 - (y - ridge[x]) * .5 + 18 * math.sin((x + y) / 7)
             if y > ridge2[x]:
                 v = 70 - (y - ridge2[x]) * .4 + 12 * math.sin(x / 5)
-            p[x, y] = max(0, min(255, int(v)))
+            p[sx, sy] = max(0, min(255, int(v)))
     pal = [0, 85, 170, 255]
     e = [[float(p[x, y]) for x in range(w)] for y in range(h)]
     for y in range(h):
@@ -1234,7 +1235,14 @@ def pictures(c):
     ui.title(c, "ridge.jpg", back=True)
     c.rect(0, TOP + h, W, BOT - TOP - h, Wh)
     c.text(8, TOP + h + 10, "1 of 14 · 22 Dec 2026, 15:06", "small")
+    if zoom > 1:
+        c.text(232, TOP + h + 10, f"{zoom}.0 ×", "small", align="r")
     ui.bar(c, "icon:back", "icon:forward", "icon:trash", right=("icon:share|Send",))
+
+
+@screen("73c-picture-near", "A picture twice as near, by two fingers, by O or by Enter. A finger or the arrows move it then, and the edge of the picture stops at the edge of the page. The file is read again for it, so it is as sharp as it can be.", MED)
+def picture_near(c):
+    pictures(c, 2)
 
 
 @screen("35-channel", "A channel. Shows what protects it in plain words, and who can read it.", COM)

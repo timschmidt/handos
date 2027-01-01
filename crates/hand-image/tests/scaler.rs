@@ -110,7 +110,7 @@ fn screen_golden_psnr() {
     let mut report = String::from("\nfile                       mode      PSNR dB\n");
     let mut failed = Vec::new();
     for c in cases() {
-        for fit in [Fit::Contain, Fit::Cover, Fit::Actual { x: 20, y: 10 }] {
+        for fit in [Fit::Contain, Fit::Cover, Fit::Actual { x: 20, y: 10 }, Fit::Part { x: 9, y: 14, w: 50, h: 40 }] {
             let p = Placement { background: 0, ..Placement::fit(SIDE, SIDE) };
             let p = Placement { fit, ..p };
             let r = render(&c.data, p, ARENA);

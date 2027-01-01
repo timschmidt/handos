@@ -21,6 +21,13 @@
   "grey": false
  },
  {
+  "id": "03b-lock-picture",
+  "group": "System",
+  "note": "Standby with a picture of the owner's. It is the middle of what Pictures showed when it was chosen, and it lies in the device, not on the card. Everybody can see it, which was said before.",
+  "black": 0.349,
+  "grey": false
+ },
+ {
   "id": "04-quick-panel",
   "group": "System",
   "note": "Quick panel. Swipe down from the title bar or hold sym. Radios are switched here, never buried; one that the device cannot work has no tile.",
@@ -1132,6 +1139,13 @@
   "note": "Pictures. Three across, in black and white; the open picture gets the greys.",
   "black": 0.355,
   "grey": false
+ },
+ {
+  "id": "73c-picture-near",
+  "group": "Media",
+  "note": "A picture twice as near, by two fingers, by O or by Enter. A finger or the arrows move it then, and the edge of the picture stops at the edge of the page. The file is read again for it, so it is as sharp as it can be.",
+  "black": 0.085,
+  "grey": true
  },
  {
   "id": "74-game",

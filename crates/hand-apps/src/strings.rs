@@ -650,12 +650,13 @@ strings! {
         item("Light on pick-up", "Uses a little battery", &[]),
         item("External keyboard", "What is printed on it", &["US", "UK", "German"]),
     ],
-    security: [Item; 5] = [
+    security: [Item; 6] = [
         item("PIN", "Six digits", &[]),
         item("Lock after", "Without touch or key", &["1 min", "5 min", "15 min", "Never"]),
         item("News on lock screen", "Names only, never text", &[]),
         item("Erase after 10 wrong", "Vault, private notes; rest stays", &[]),
         item("Lock vault", "Also when the screen locks", &["1 min", "5 min", "15 min"]),
+        item("Lock screen picture", "Everybody can see it", &[]),
     ],
     card: &'static str = "Card",
     inside: &'static str = "Inside",
@@ -1541,6 +1542,17 @@ strings! {
     opening_picture: &'static str = "Opening the picture",
     bad_picture: &'static str = "This picture cannot be shown",
     picture_deleted: &'static str = "Picture deleted",
+    // A menu has room for some 20 letters beside the key.
+    nearer: &'static str = "Nearer",
+    farther: &'static str = "Farther",
+    turn_picture: &'static str = "Turn",
+    to_lock_screen: &'static str = "On lock screen…",
+    lock_picture_head: &'static str = "On the lock screen?",
+    lock_picture_ask: &'static str = "Everybody who sees the device sees this picture, without a PIN. The clock, news and the next event stand below it.",
+    lock_picture_yes: &'static str = "Use it",
+    lock_picture_set: &'static str = "It is on the lock screen now",
+    lock_picture_failed: &'static str = "The picture could not be kept",
+    lock_picture_gone: &'static str = "Gone from the lock screen",
 
     weekdays: [&'static str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     weekdays_short: [&'static str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],

@@ -12,13 +12,13 @@ use crate::joined::User;
 use crate::listing::{NextList, Slot};
 use crate::put::{Cards, Failed};
 use core::cell::Cell;
-use hand_apps::services::{DateTime, Listing, PICTURE, Picture, Pictures, THUMB};
+use hand_apps::services::{DateTime, Listing, Look, PICTURE, Picture, Pictures, THUMB};
 use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, Locator, OpenMode, Volume};
 use hand_image::dither::{self, diffuse};
 use hand_image::thumb::{CacheFile, CacheKind, ThumbKey, ThumbMeta, crc32};
-use hand_image::{ByteSource, Decoder, Fit, Options, Placement, Scaler, Step, Target};
+use hand_image::{ByteSource, Decoder, Fit, Options, Orient, Placement, Scaler, Step, Target};
 use hand_stream::StreamRing;
-use hand_ui::Str;
+use hand_ui::{Fill, Str};
 
 /// Pictures that the list has room for: the newest.
 pub const ROWS: usize = 600;
@@ -42,8 +42,19 @@ const CACHE: CacheKind =
     CacheKind { dir: "/.handos/cache/thumbs", prefix: b'Q', w: THUMB as u8, h: THUMB as u8, buckets: 64, slots: 64 };
 
 type Path = Str<192>;
-type SmallBits = [[u32; 3]; SIDE];
-type LargeBits = [[u32; W.div_ceil(32)]; H];
+/// Words of a small picture, and of all of them.
+const SMALL_WORDS: usize = SIDE.div_ceil(32) * SIDE;
+const ALL_SMALL: usize = SMALL * SMALL_WORDS;
+/// Words of a large one that is seen as a whole, and those that one which was
+/// brought nearer may have: it takes the place of the small ones, too. With
+/// them there is a third of a screen around what is seen, so a finger can move
+/// it a little before the file has to be read again.
+const WHOLE_WORDS: usize = W.div_ceil(32) * H;
+const WORDS: usize = ALL_SMALL + WHOLE_WORDS;
+/// The longest side of a part that was brought nearer, and the height that it
+/// has at least if the picture is large enough.
+const LONGEST: i32 = 640;
+const TALL: i32 = 400;
 
 /// A picture's file, as it was when the folder was read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -68,18 +79,91 @@ struct Places {
     len: usize,
 }
 
-struct Small {
-    of: Shot,
-    bits: SmallBits,
+/// What of a large picture was made, and how large.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Part {
+    turn: u8,
+    /// Width and height of the whole picture at this size, in dots.
+    paper: (i32, i32),
+    /// Where this part begins on it: before it, if it has a margin.
+    at: (i32, i32),
+    /// Width and height of the part.
+    size: (i32, i32),
+    /// The same in pixels of the turned picture: place and size.
+    pixels: [u32; 4],
 }
+
+impl Part {
+    const NONE: Self = Self { turn: 0, paper: (0, 0), at: (0, 0), size: (0, 0), pixels: [0; 4] };
+
+    /// All of it, in the middle of the screen's area.
+    fn whole(turn: u8, size: (u32, u32)) -> Self {
+        let look = Look { turn, ..Look::WHOLE };
+        let (x, y) = look.corner(size);
+        Self { turn, paper: look.paper(size), at: (-x, -y), size: PICTURE, pixels: [0; 4] }
+    }
+
+    /// What is seen, and as much around it as there is room for.
+    fn around(look: Look, size: (u32, u32)) -> Self {
+        let (paper, corner) = (look.paper(size), look.corner(size));
+        let size = if look.turn.is_multiple_of(2) { size } else { (size.1, size.0) };
+        let words = |w: i32| (w + 31) / 32;
+        let h = paper.1.min(TALL);
+        let w = paper.0.min(WORDS as i32 / h * 32).min(LONGEST);
+        let h = paper.1.min(WORDS as i32 / words(w)).min(LONGEST);
+        // From whole pixels to whole pixels, or what is made would not lie
+        // where it belongs.
+        let one = |corner: i32, side: i32, paper: i32, long: i32, size: u32| {
+            let from = (side / 2 - corner - long / 2).clamp(0, paper - long);
+            let (paper, size) = (i64::from(paper), i64::from(size));
+            let first = (i64::from(from) * size + paper - 1) / paper;
+            let end = (i64::from(from + long) * size / paper).max(first + 1);
+            let dots = |v: i64| (v * paper + size / 2) / size;
+            (dots(first) as i32, (dots(end) - dots(first)).max(1) as i32, first as u32, (end - first) as u32)
+        };
+        let x = one(corner.0, PICTURE.0, paper.0, w, size.0);
+        let y = one(corner.1, PICTURE.1, paper.1, h, size.1);
+        Self { turn: look.turn, paper, at: (x.0, y.0), size: (x.1, y.1), pixels: [x.2, y.2, x.3, y.3] }
+    }
+
+    /// It has all that is seen so, at its size.
+    fn shows(&self, look: Look, size: (u32, u32)) -> bool {
+        let (paper, corner) = (look.paper(size), look.corner(size));
+        let one = |corner: i32, side: i32, paper: i32, at: i32, long: i32| {
+            (-corner).max(0) >= at && (side - corner).min(paper) <= at + long
+        };
+        (self.turn, self.paper) == (look.turn, paper)
+            && one(corner.0, PICTURE.0, paper.0, self.at.0, self.size.0)
+            && one(corner.1, PICTURE.1, paper.1, self.at.1, self.size.1)
+    }
+
+    /// Words of a row.
+    fn stride(&self) -> usize {
+        self.size.0 as usize / 32 + usize::from(self.size.0 % 32 != 0)
+    }
+}
+
+/// The large picture that there is.
+struct Large {
+    of: Shot,
+    /// Whether it could be read.
+    ok: bool,
+    /// Its pixels, before anybody turns it.
+    size: (u32, u32),
+    part: Part,
+}
+
+const NO_LARGE: Large = Large { of: NONE, ok: false, size: (1, 1), part: Part::NONE };
 
 /// The large part, for PSRAM: 87 KB.
 pub struct Roll {
     rows: [Row; ROWS],
     /// Those of the rows, and those that are being read.
     places: [Places; 2],
-    small: [Small; SMALL],
-    large: LargeBits,
+    small: [Shot; SMALL],
+    /// The pixels: those of the small ones and then the large one, or a part of
+    /// a large one alone.
+    bits: [u32; WORDS],
 }
 
 impl Roll {
@@ -88,8 +172,8 @@ impl Roll {
         Self {
             rows: [Row { shown: Picture::default(), shot: NONE, folder: 0 }; ROWS],
             places: [const { Places { all: [Path::new(); FOLDERS], len: 0 } }; 2],
-            small: [const { Small { of: NONE, bits: [[0; 3]; SIDE] } }; SMALL],
-            large: [[0; W.div_ceil(32)]; H],
+            small: [NONE; SMALL],
+            bits: [0; WORDS],
         }
     }
 }
@@ -104,7 +188,15 @@ impl Default for Roll {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Job {
     shot: Shot,
-    large: bool,
+    what: What,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum What {
+    Small,
+    /// Turned so often. Nobody has to know how large the picture is for it.
+    Whole(u8),
+    Near(Part),
 }
 
 /// See the [module's](self) description.
@@ -126,10 +218,9 @@ pub struct Gallery<'m> {
     only: Option<Path>,
     asked: Option<u32>,
     entry: DirEntry,
-    /// What the large picture is of, and whether it could be read.
-    large: (Shot, bool),
+    large: Large,
     want_small: Cell<Option<usize>>,
-    want_large: Cell<Option<usize>>,
+    want_large: Cell<Option<(usize, Look)>>,
 }
 
 impl<'m> Gallery<'m> {
@@ -147,7 +238,7 @@ impl<'m> Gallery<'m> {
             only: None,
             asked: None,
             entry: DirEntry::new(),
-            large: (NONE, false),
+            large: NO_LARGE,
             want_small: Cell::new(None),
             want_large: Cell::new(None),
         }
@@ -156,11 +247,9 @@ impl<'m> Gallery<'m> {
     /// There is a card now, perhaps another one; or there is none.
     pub fn set_card(&mut self, there: bool) {
         (self.has_card, self.listed, self.scan, self.walk) = (there, false, false, None);
-        (self.only, self.asked, self.large) = (None, None, (NONE, false));
+        (self.only, self.asked, self.large) = (None, None, NO_LARGE);
         (self.len, self.seen) = (0, 0);
-        for s in &mut self.roll.small {
-            s.of = NONE;
-        }
+        self.roll.small = [NONE; SMALL];
     }
 
     /// Files have changed. If pictures were listed before, they are looked
@@ -265,36 +354,58 @@ impl<'m> Gallery<'m> {
     /// [done](Gallery::done) or somebody looks at something else.
     #[must_use]
     pub fn want(&self) -> Option<Job> {
-        let job = |i: &Cell<Option<usize>>, large| Some(Job { shot: self.row(i.get()?)?.shot, large });
-        job(&self.want_large, true).or_else(|| job(&self.want_small, false))
+        if let Some((i, look)) = self.want_large.get()
+            && let Some(Row { shot, .. }) = self.row(i)
+        {
+            let known = self.large.ok && self.large.of == *shot;
+            let what = match known && look.is_near() {
+                true => What::Near(Part::around(look, self.large.size)),
+                false => What::Whole(look.turn),
+            };
+            return Some(Job { shot: *shot, what });
+        }
+        Some(Job { shot: self.row(self.want_small.get()?)?.shot, what: What::Small })
     }
 
     /// Takes over what the darkroom made; `None` if it cannot be shown.
     pub fn done(&mut self, job: &Job, made: Option<&Darkroom>) {
         let ok = made.is_some();
-        if job.large {
-            self.large = (job.shot, ok);
+        if job.what != What::Small {
             self.want_large.set(None);
-            match made {
-                Some(from) => pack(&from.work[..W * H], W, &mut self.roll.large),
-                None => self.roll.large = [[0; _]; H],
+            let size = made.map_or((1, 1), |m| m.size);
+            let (part, to) = match job.what {
+                What::Near(p) => {
+                    self.roll.small = [NONE; SMALL];
+                    (p, 0)
+                }
+                What::Whole(turn) => (Part::whole(turn, size), ALL_SMALL),
+                What::Small => return,
+            };
+            self.large = Large { of: job.shot, ok, size, part };
+            if let Some(from) = made {
+                let dots = (part.size.0 * part.size.1) as usize;
+                pack(&from.grey[..dots], part.size.0 as usize, &mut self.roll.bits[to..]);
             }
             return;
+        }
+        if matches!(self.large, Large { part, .. } if part.pixels != [0; 4]) {
+            self.large = NO_LARGE;
         }
         let i = self.want_small.take().unwrap_or(0);
         let rows = &self.roll.rows[..self.len];
         // In place of the one that is farthest from here.
-        let far = |s: &Small| match rows.iter().position(|r| r.shot == s.of) {
-            Some(j) if s.of != job.shot => j.abs_diff(i),
+        let far = |s: &Shot| match rows.iter().position(|r| r.shot == *s) {
+            Some(j) if *s != job.shot => j.abs_diff(i),
             _ => usize::MAX,
         };
-        let Some(to) = self.roll.small.iter_mut().max_by_key(|s| far(s)) else { return };
-        to.of = job.shot;
+        let Some((to, of)) = self.roll.small.iter_mut().enumerate().max_by_key(|s| far(s.1)) else { return };
+        *of = job.shot;
+        let bits = &mut self.roll.bits[to * SMALL_WORDS..][..SMALL_WORDS];
         match made {
-            Some(from) => pack(&from.work[..SIDE * SIDE], SIDE, &mut to.bits),
-            None => to.bits = [[0; 3]; SIDE],
+            Some(from) => pack(&from.grey[..SIDE * SIDE], SIDE, bits),
+            None => bits.fill(0),
         }
-        for (y, row) in to.bits.iter_mut().enumerate() {
+        for (y, row) in bits.chunks_mut(SMALL_WORDS / SIDE).enumerate() {
             for x in 0..SIDE {
                 let cross = !ok && (x == y || x + y == SIDE - 1);
                 if cross || edge(x, y) {
@@ -309,14 +420,28 @@ fn edge(x: usize, y: usize) -> bool {
     x == 0 || y == 0 || x == SIDE - 1 || y == SIDE - 1
 }
 
-/// Greys of 0 and 255 to bits, black as ones from the left.
-fn pack<const N: usize>(grey: &[u8], width: usize, out: &mut [[u32; N]]) {
-    for (row, bits) in grey.chunks(width).zip(out) {
-        *bits = [0; N];
+/// Greys of 0 and 255 to bits, black as ones from the left. Each row begins
+/// with a new word.
+fn pack(grey: &[u8], width: usize, out: &mut [u32]) {
+    for (row, bits) in grey.chunks(width).zip(out.chunks_mut(width.div_ceil(32))) {
+        bits.fill(0);
         for (x, g) in row.iter().enumerate() {
             bits[x / 32] |= u32::from(*g < 128) << (31 - x % 32);
         }
     }
+}
+
+/// 32 dots of a row from column `x` on, which may lie outside.
+fn word_at(row: &[u32], x: i32) -> u32 {
+    let get = |i: i32| usize::try_from(i).ok().and_then(|i| row.get(i)).copied().unwrap_or(0);
+    let (i, by) = (x.div_euclid(32), x.rem_euclid(32) as u32);
+    get(i) << by | get(i + 1).checked_shr(32 - by).unwrap_or(0)
+}
+
+/// Ones for the columns from `a` to before `b` in the word that begins at `x`.
+fn mask(x: i32, a: i32, b: i32) -> u32 {
+    let from = |v: i32| u32::MAX.checked_shr((v - x).max(0) as u32).unwrap_or(0);
+    from(a) & !from(b)
 }
 
 /// Reads the next entries of folder `i`. False at its end. `deep`: folders in
@@ -406,8 +531,8 @@ impl Pictures for Gallery<'_> {
     }
     fn thumb_row(&self, i: usize, y: i32) -> [u32; 3] {
         let (Some(r), Ok(y @ 0..SIDE)) = (self.row(i), usize::try_from(y)) else { return [0; 3] };
-        if let Some(s) = self.roll.small.iter().find(|s| s.of == r.shot) {
-            return s.bits[y];
+        if let Some(at) = self.roll.small.iter().position(|s| *s == r.shot) {
+            return core::array::from_fn(|w| self.roll.bits[at * SMALL_WORDS + y * 3 + w]);
         }
         // The first one that is missing on the page that is shown now.
         if self.want_small.get().is_none_or(|w| i < w || w + 9 <= i) {
@@ -421,17 +546,84 @@ impl Pictures for Gallery<'_> {
     }
     fn picture_shown(&self, i: usize) -> Option<bool> {
         let shot = self.row(i)?.shot;
-        if self.large.0 == shot {
-            return Some(self.large.1);
+        if self.large.of == shot {
+            return Some(self.large.ok);
         }
-        self.want_large.set(Some(i));
+        if self.want_large.get().is_none_or(|w| w.0 != i) {
+            self.want_large.set(Some((i, Look::WHOLE)));
+        }
         None
     }
-    fn picture_row(&self, i: usize, y: i32) -> [u32; 8] {
-        let y = usize::try_from(y).unwrap_or(usize::MAX);
-        let row = self.roll.large.get(y).filter(|_| self.picture_shown(i) == Some(true));
-        row.copied().unwrap_or_default()
+    fn picture_size(&self, i: usize) -> Option<(u32, u32)> {
+        (self.picture_shown(i)? && self.large.ok).then_some(self.large.size)
     }
+    fn look_at_picture(&self, i: usize, look: Look) -> bool {
+        // One that cannot be read does not get any sharper.
+        let sharp = match self.picture_shown(i) {
+            None => false,
+            Some(false) => true,
+            Some(true) => self.large.part.shows(look, self.large.size),
+        };
+        self.want_large.set((!sharp).then_some((i, look)));
+        sharp
+    }
+    fn picture_row(&self, i: usize, look: Look, y: i32) -> [u32; 8] {
+        if !(0..PICTURE.1).contains(&y) || self.picture_shown(i) != Some(true) {
+            return [0; 8];
+        }
+        let Large { size, part, .. } = &self.large;
+        let (paper, (left, top)) = (look.paper(*size), look.corner(*size));
+        let y_on = y - top;
+        if !(0..paper.1).contains(&y_on) {
+            return [0; 8];
+        }
+        let stride = part.stride();
+        let start = if part.pixels == [0; 4] { ALL_SMALL } else { 0 };
+        let row = |y: i32| {
+            let from = (0..part.size.1).contains(&y).then(|| start + y as usize * stride);
+            from.and_then(|f| self.roll.bits.get(f..f + stride))
+        };
+        let lines = |x| Fill::Lines.row(x, y) & mask(x, left, left + paper.0);
+        if (part.turn, part.paper) == (look.turn, paper) {
+            let row = row(y_on - part.at.1);
+            // What of it is there.
+            let from = left + part.at.0;
+            return core::array::from_fn(|w| {
+                let x = w as i32 * 32;
+                let Some(row) = row else { return lines(x) };
+                let there = mask(x, from, from + part.size.0);
+                word_at(row, x - from) & there | lines(x) & !there
+            });
+        }
+        // Another size or another way up: the next dot, until the darkroom is
+        // done.
+        let turn = Orient::quarter_turns((part.turn + 4 - look.turn) % 4);
+        let (w, h) = (paper.0 as u32, paper.1 as u32);
+        let (tw, th) = turn.size(w, h);
+        let mut out: [u32; 8] = core::array::from_fn(|w| lines(w as i32 * 32));
+        for x in left.max(0)..(left + paper.0).min(PICTURE.0) {
+            let (a, b) = turn.apply((x - left) as u32, y_on as u32, w, h);
+            let on = |v: u32, paper: i32, of: u32, at: i32| (v * paper as u32 / of) as i32 - at;
+            let (a, b) = (on(a, part.paper.0, tw, part.at.0), on(b, part.paper.1, th, part.at.1));
+            if let Some(row) = row(b).filter(|_| (0..part.size.0).contains(&a)) {
+                let (word, bit) = (&mut out[x as usize / 32], 1 << (31 - x % 32));
+                let black = row[a as usize / 32] & 1 << (31 - a % 32) != 0;
+                *word = if black { *word | bit } else { *word & !bit };
+            }
+        }
+        out
+    }
+    /// The next three are [`Wall`](crate::wall::Wall)'s work.
+    fn set_lock_picture(&mut self, _: usize, _: Look) -> bool {
+        false
+    }
+    fn has_lock_picture(&self) -> bool {
+        false
+    }
+    fn lock_picture_row(&self, _: i32) -> [u32; 8] {
+        [0; 8]
+    }
+    fn drop_lock_picture(&mut self) {}
     /// The folder's work, by [`Gallery::take_out`].
     fn trash_picture(&mut self, _: usize) -> Option<u32> {
         None
@@ -442,37 +634,24 @@ impl Pictures for Gallery<'_> {
 const ARENA: usize = 256 * 1024;
 const RING: usize = 16 * 1024;
 
-/// What a picture is made in, for PSRAM: 394 KB. Only numbers, so it can lie
+/// What a picture is made in, for PSRAM: 462 KB, whatever the size of its file.
+/// Only numbers, so it can lie
 /// where something else was before.
 pub struct Darkroom {
     arena: [u8; ARENA],
     ring: [u8; RING],
-    /// The large picture in 256 greys.
-    grey: [u8; W * H],
-    /// The last picture in black and white.
-    work: [u8; W * H],
-    lines: [u32; Scaler::need_words(if W > H { W } else { H })],
-    errors: [i16; dither::need_words(W)],
+    /// The last picture: first in greys, then in black and white.
+    grey: [u8; WORDS * 32],
+    /// The pixels in its file, as they are seen before anybody turns it.
+    size: (u32, u32),
+    lines: [u32; Scaler::need_words(LONGEST as usize)],
+    errors: [i16; dither::need_words(LONGEST as usize)],
 }
 
 impl Darkroom {
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            arena: [0; ARENA],
-            ring: [0; RING],
-            grey: [255; W * H],
-            work: [255; W * H],
-            lines: [0; _],
-            errors: [0; _],
-        }
-    }
-
-    /// The last large picture, 255 for white, in rows of [`PICTURE`]'s width:
-    /// for a panel that shows greys.
-    #[must_use]
-    pub fn grey(&self) -> &[u8] {
-        &self.grey
+        Self { arena: [0; ARENA], ring: [0; RING], grey: [0; _], size: (1, 1), lines: [0; _], errors: [0; _] }
     }
 
     /// Makes what the [`Gallery`] wants. False if it cannot be shown, if there
@@ -481,11 +660,12 @@ impl Darkroom {
     /// lets others go on there.
     pub async fn develop(&mut self, cards: &mut impl Cards, job: &Job, pause: impl AsyncFn() -> bool) -> bool {
         let ok = self.try_develop(cards, job, pause).await.unwrap_or(false);
-        let (width, from) = if job.large { (W, &self.grey[..]) } else { (SIDE, &self.arena[..SIDE * SIDE]) };
         if ok {
-            let work = &mut self.work[..from.len()];
-            work.copy_from_slice(from);
-            diffuse(work, width, 2, &mut self.errors);
+            let (w, h) = job.what.dots();
+            if job.what == What::Small {
+                self.grey[..w * h].copy_from_slice(&self.arena[..w * h]);
+            }
+            diffuse(&mut self.grey[..w * h], w, 2, &mut self.errors);
         }
         ok
     }
@@ -507,7 +687,7 @@ impl Darkroom {
                     return Err(Failed::Path);
                 }
                 let key = key(card.serial(), entry);
-                if !job.large
+                if job.what == What::Small
                     && let Ok(f) = open_bucket(card, &key, false).await
                     && let Ok(Some(m)) = CACHE.lookup(&mut Bucket(card, f), &key, small).await
                 {
@@ -519,9 +699,9 @@ impl Darkroom {
         if let Some(ok) = kept {
             return Ok(ok);
         }
-        let made = self.decode(cards, entry, job.large, pause).await?;
+        let made = self.decode(cards, entry, job.what, pause).await?;
         // A card that is full or write-protected keeps no small pictures.
-        if let Some(meta) = made.filter(|_| !job.large) {
+        if let Some(meta) = made.filter(|_| job.what == What::Small) {
             let small = &self.arena[..SIDE * SIDE];
             cards
                 .with(async |card| {
@@ -544,14 +724,19 @@ impl Darkroom {
         &mut self,
         cards: &mut impl Cards,
         entry: &DirEntry,
-        large: bool,
+        what: What,
         pause: impl AsyncFn() -> bool,
     ) -> Result<Option<ThumbMeta>, Failed> {
         let mut f = cards.with(async |card| Ok(card.open_entry(entry)?)).await?;
         let (small, arena) = self.arena.split_at_mut(SIDE * SIDE);
-        let (buf, w, h, fit) =
-            if large { (&mut self.grey[..], W, H, Fit::Contain) } else { (small, SIDE, SIDE, Fit::Cover) };
-        let place = Placement { fit, upscale: !large, ..Placement::fit(w as u16, h as u16) };
+        let (w, h) = what.dots();
+        let (buf, fit, turn) = match what {
+            What::Small => (small, Fit::Cover, 0),
+            What::Whole(turn) => (&mut self.grey[..], Fit::Contain, turn),
+            What::Near(Part { pixels: [x, y, w, h], turn, .. }) => (&mut self.grey[..], Fit::Part { x, y, w, h }, turn),
+        };
+        let (rotate, upscale) = (Orient::quarter_turns(turn), !matches!(what, What::Whole(_)));
+        let place = Placement { fit, rotate, upscale, ..Placement::fit(w as u16, h as u16) };
         let out = Target { buf, stride: w, x: 0, y: 0 };
         let Ok(mut to) = Scaler::new(&mut self.lines, place, out) else { return Ok(None) };
         to.clear();
@@ -594,8 +779,22 @@ impl Darkroom {
         if !whole && to.layout().ow == 0 {
             return Ok(None);
         }
+        if let Some(i) = decoder.info() {
+            self.size = i.orient.size(i.width, i.height);
+        }
         let short = |v: u32| u16::try_from(v).unwrap_or(u16::MAX);
         Ok(decoder.info().map(|i| ThumbMeta { orig_w: short(i.width), orig_h: short(i.height), approximate: !whole }))
+    }
+}
+
+impl What {
+    /// Width and height of what is made.
+    fn dots(self) -> (usize, usize) {
+        match self {
+            Self::Small => (SIDE, SIDE),
+            Self::Whole(_) => (W, H),
+            Self::Near(p) => (p.size.0 as usize, p.size.1 as usize),
+        }
     }
 }
 

@@ -18,11 +18,9 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{Receiver, Sender};
 
-/// The partitions, in the order of their numbers in the page's store. The card
-/// comes after them.
-const PARTITIONS: usize = 7;
-/// The number of the card there.
-pub const CARD: usize = PARTITIONS;
+/// The number of the card in the page's store. Nobody who was here before
+/// loses what is theirs: no number ever gets another meaning.
+pub const CARD: usize = 7;
 /// Bytes of one piece in the page's store.
 pub const PIECE: usize = 4096;
 const SECTORS: usize = PIECE / 512;
@@ -79,12 +77,15 @@ impl Saved {
             return true;
         }
         let at = (piece as usize).checked_mul(PIECE);
-        partitions(&self.disk).get(part).zip(at).is_some_and(|(f, at)| f.restore(at, bytes))
+        let flash = partitions(&self.disk).into_iter().find(|p| p.0 == part);
+        flash.zip(at).is_some_and(|((_, f), at)| f.restore(at, bytes))
     }
 }
 
-fn partitions(d: &Disk) -> [&hand_sim::flash::Flash; PARTITIONS] {
-    [&d.store, &d.messages, &d.lock, &d.settings, &d.hosts, &d.games, &d.keyboards]
+/// The partitions, each with its number in the page's store.
+fn partitions(d: &Disk) -> [(usize, &hand_sim::flash::Flash); 8] {
+    let Disk { store, messages, lock, settings, hosts, games, keyboards, wall, .. } = d;
+    [(0, store), (1, messages), (2, lock), (3, settings), (4, hosts), (5, games), (6, keyboards), (8, wall)]
 }
 
 /// What the page has to do, as [`Device::take_wish`] tells it.
@@ -324,11 +325,11 @@ impl Device {
         let Saved { disk, card, any } = saved;
         let card = Watched::new(card);
         if !any {
-            partitions(&disk).iter().for_each(|p| p.watch());
+            partitions(&disk).iter().for_each(|p| p.1.watch());
         }
         let (sys, helpers) = start_unit_with(disk.clone(), vec![map], Card::Watched(card.clone()), equip)?;
         if any {
-            partitions(&disk).iter().for_each(|p| p.watch());
+            partitions(&disk).iter().for_each(|p| p.1.watch());
         }
         let mut sim = Sim::at((sys, helpers), unix);
         sim.helpers.jukebox.sound = Some(Sound::default());
@@ -546,7 +547,7 @@ impl Device {
     /// together, as the power could go between two.
     pub fn take_changes(&mut self) -> Vec<(usize, u32, Vec<u8>)> {
         let mut all = Vec::new();
-        for (i, p) in partitions(&self.disk).into_iter().enumerate() {
+        for (i, p) in partitions(&self.disk) {
             all.extend(p.take_changed().into_iter().map(|(at, b)| (i, (at / PIECE) as u32, b)));
         }
         let pieces: BTreeSet<u32> = self.card.take_written().iter().map(|lba| lba / SECTORS as u32).collect();

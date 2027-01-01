@@ -399,7 +399,7 @@ fn dark(s: &Sim<Real>, i: usize, x: i32, y: i32) -> bool {
 
 /// The same in the large picture.
 fn large_dark(s: &Sim<Real>, i: usize, x: i32, y: i32) -> bool {
-    let row = s.stage.sys.picture_row(i, y);
+    let row = s.stage.sys.picture_row(i, Look::WHOLE, y);
     (x - 8..x + 8).filter(|u| row[*u as usize / 32] >> (31 - u % 32) & 1 != 0).count() > 8
 }
 

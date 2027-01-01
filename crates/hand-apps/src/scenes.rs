@@ -9,9 +9,9 @@ use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
     Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Delivery, Drawer, Errand,
-    Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post, Pref,
-    Receiving, Record, Records, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested,
-    Times, Trip, Trouble, UpdateState, Verdict, VpnFile, VpnWay, Wants,
+    Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Look, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post,
+    Pref, Receiving, Record, Records, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test,
+    Tested, Times, Trip, Trouble, UpdateState, Verdict, VpnFile, VpnWay, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -46,13 +46,18 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 246] = [
+pub static SCENES: [(&str, Scene); 248] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
         s.keys(&[Key::Right, Key::Right, Key::Right, Key::Down]);
     }),
     ("03-lock", |s| {
+        s.home();
+        s.keys(&[Key::Lock]);
+    }),
+    ("03b-lock-picture", |s| {
+        s.sys.media.on_lock = Some((0, Look::WHOLE));
         s.home();
         s.keys(&[Key::Lock]);
     }),
@@ -740,6 +745,10 @@ pub static SCENES: [(&str, Scene); 246] = [
     ("72b-books", |s| s.open(Id::Books, 0)),
     ("73-pictures", |s| s.open(Id::Picture, 0)),
     ("73b-pictures", |s| s.open(Id::Pictures, 0)),
+    ("73c-picture-near", |s| {
+        s.open(Id::Picture, 0);
+        s.keys(&[Key::Enter]);
+    }),
     ("80-switcher", |s| {
         for (id, arg) in [
             (Id::Terminal, 0),
