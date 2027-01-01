@@ -12,6 +12,7 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - A picture can no longer claim a size and keep the decoder busy with it: a file of 4 KB claimed 783 megapixels. More than 268 megapixels in a JPEG and 100 in others are refused. Nobody has tried a real photograph near those limits.
   - A picture that the card did not give has no cross any more after the first time. It is made again twice, and anew when Pictures is opened.
   - "CHAPTER I." is read as chapter one.
+  - Measured on the built firmware: 14 KB more flash, 0.2 KB of PSRAM, no internal memory; the stack of `main` is as large as before. Not built with `bluetooth` or `cellular`.
 - **How fast apps open on the unit,** one tap on each of 14 apps, from the finger to the start of the refresh; the first dots have changed 25 ms after that.
   - The pressed icon after 41 or 42 ms, the app itself after 62 to 65 ms, the calculator after 94 ms. Notes came without a picture in between, after 49 ms. Drawing takes 15 to 23 ms of it.
   - So from rest the first dots change about 67 ms after the tap, where the plan asks for 50. The panel's supply is off at rest and is switched on at once with the finger; the picture is ready long before. While the supply is on, a key was answered after 13 ms at best.
