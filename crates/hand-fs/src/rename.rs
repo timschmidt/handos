@@ -12,7 +12,7 @@ use crate::dir::{
     ATTR_ARCHIVE, ATTR_DIR, DirSpec, EntryInfo, EntryLoc, NewEntry, NoSink, Plan, components, set_checksum,
     validate_name,
 };
-use crate::volume::{FsKind, Volume, rd16, rd32, rd64};
+use crate::volume::{Chain, FsKind, Volume, rd16, rd32, rd64};
 use crate::{Error, Result};
 
 const FOLDER: &str = ".handos";
@@ -419,7 +419,7 @@ impl<D: BlockDevice> Volume<'_, D> {
         let ne = NewEntry { attr, first: c, size: 512, valid: 512, contig: false, created: now, modified: now };
         let mut parent = file.parent;
         if let Err(e) = self.create_entry(&mut parent, FILE, ne).await {
-            self.free_chain(c, Some(1), None).await?;
+            self.free_chain(c, Chain::Row(1), None).await?;
             return Err(e);
         }
         self.settle().await?;

@@ -285,6 +285,16 @@ pub(crate) fn region_of<E>(s0: &Sector, dev_sectors: u32, partition: Option<u8>)
 /// Zero sector used for zero-filling.
 pub(crate) static ZERO: Sector = [0; SECTOR_SIZE];
 
+/// How the clusters of a file or folder hang together, for [`Volume::free_chain`].
+#[derive(Clone, Copy)]
+pub(crate) enum Chain {
+    /// So many in a row, without links.
+    Row(u32),
+    /// By the links of the FAT, and no more than this. On exFAT that has to be what the size says: a power cut while
+    /// the file became longer can leave a link to one that is free by the bitmap, and then belongs to another file.
+    Links(u32),
+}
+
 impl<'c, D: BlockDevice> Volume<'c, D> {
     /// Mount the volume on `dev`, using `cache` (at least 2 slots) for
     /// metadata.
@@ -741,19 +751,23 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         Ok(self.g.classify(v))
     }
 
-    /// What was done to the FAT so far goes to the card before a change at `c`, if that lies in another sector than
-    /// `other`. With the link to a cluster and not that cluster's own, a file could be read after a power cut, but
-    /// neither made longer nor removed without an error.
-    pub(crate) async fn fat_order(&mut self, c: u32, other: u32) -> Result<(), D::Error> {
+    /// Whether the links of both clusters lie in one sector.
+    fn same_fat_sector(&self, a: u32, b: u32) -> bool {
         // A link of FAT12 can lie in two sectors.
         let (bits, more) = match self.g.kind {
             FsKind::Fat12 => (12, 1),
             FsKind::Fat16 => (16, 0),
             FsKind::Fat32 | FsKind::ExFat => (32, 0),
         };
-        let sector = |c: u32, more: u32| (u64::from(c) * bits / 8 + u64::from(more)) / 512;
-        let same = sector(c.min(other), 0) == sector(c.max(other), more);
-        if same { Ok(()) } else { self.cache.flush_kinds(&mut self.dev, false).await }
+        let sector = |c: u32, more: u64| (u64::from(c) * bits / 8 + more) / 512;
+        sector(a.min(b), 0) == sector(a.max(b), more)
+    }
+
+    /// What was done to the FAT so far goes to the card before a change at `c`, if that lies in another sector than
+    /// `other`. With the link to a cluster and not that cluster's own, a file could be read after a power cut, but
+    /// neither made longer nor removed without an error.
+    pub(crate) async fn fat_order(&mut self, c: u32, other: u32) -> Result<(), D::Error> {
+        if self.same_fat_sector(c, other) { Ok(()) } else { self.cache.flush_kinds(&mut self.dev, false).await }
     }
 
     pub(crate) async fn fat_set(&mut self, c: u32, v: u32) -> Result<(), D::Error> {
@@ -843,8 +857,14 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
 
     // ----------------------------------------------------------- allocation
 
+    /// FAT12: the link of `c` lies in two sectors, and a power cut between them makes it lead anywhere. Such clusters,
+    /// 2 of 1024, are never given to a file, nor counted as free.
+    fn is_split(&self, c: u32) -> bool {
+        self.g.kind == FsKind::Fat12 && (c + c / 2) % 512 == 511
+    }
+
     pub(crate) async fn is_free(&mut self, c: u32) -> Result<bool, D::Error> {
-        if !self.g.valid_cluster(c) {
+        if !self.g.valid_cluster(c) || self.is_split(c) {
             return Ok(false);
         }
         if self.g.is_exfat() { Ok(!self.bitmap_get(c).await?) } else { Ok(self.fat_get(c).await? == Link::Free) }
@@ -891,7 +911,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                     }
                 }
                 FsKind::Fat12 => {
-                    if self.fat_get(c).await? == Link::Free {
+                    if !self.is_split(c) && self.fat_get(c).await? == Link::Free {
                         return Ok(Some(c));
                     }
                     c += 1;
@@ -1026,6 +1046,9 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             self.bitmap_set(c, false).await?;
         } else {
             self.fat_set(c, 0).await?;
+            if self.is_split(c) {
+                return Ok(());
+            }
         }
         self.recount(c, true);
         if self.free != u32::MAX {
@@ -1051,47 +1074,56 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     /// or replaced by a rename, and what was taken for a new entry that
     /// could not be written. Formatting and mounting make a new [`Volume`],
     /// for which no old [`File`](crate::File) is good.
-    pub(crate) async fn free_chain(
-        &mut self,
-        first: u32,
-        contig_len: Option<u32>,
-        after: Option<u32>,
-    ) -> Result<(), D::Error> {
+    pub(crate) async fn free_chain(&mut self, first: u32, chain: Chain, after: Option<u32>) -> Result<(), D::Error> {
         if !self.g.valid_cluster(first) {
             return Ok(());
         }
         self.cut();
         if let Some(last) = after {
             self.fat_set(last, self.g.eoc()).await?;
-            self.fat_order(first, last).await?;
         }
-        let r = self.free_chain_inner(first, contig_len).await;
+        let r = self.free_chain_inner(first, chain, after).await;
         self.next_free = first;
         self.fsinfo_dirty = true;
         r
     }
 
-    async fn free_chain_inner(&mut self, first: u32, contig_len: Option<u32>) -> Result<(), D::Error> {
-        if let Some(n) = contig_len {
-            // The size is wrong: nobody knows what is the file's, so nothing is freed. `free_chain` checked `first`.
-            if n > self.g.cluster_count + 2 - first {
-                return Err(Error::Corrupt);
+    async fn free_chain_inner(&mut self, first: u32, chain: Chain, mut after: Option<u32>) -> Result<(), D::Error> {
+        let mut left = match chain {
+            Chain::Row(n) => {
+                // The size is wrong: nobody knows what is the file's, so nothing is freed. `free_chain` checked
+                // `first`.
+                if n > self.g.cluster_count + 2 - first {
+                    return Err(Error::Corrupt);
+                }
+                for c in first..first + n {
+                    self.release_cluster(c).await?;
+                }
+                return Ok(());
             }
-            for c in first..first + n {
-                self.release_cluster(c).await?;
-            }
-            return Ok(());
-        }
+            Chain::Links(n) => n,
+        };
         let mut p = Place::start(first);
-        loop {
+        while left > 0 {
             let next = self.fat_get(p.cluster).await?;
+            if let Some(last) = after {
+                // The new end of the chain is on the card before the first change in another sector of the FAT.
+                // Otherwise the file could lead into free clusters after a power cut.
+                let same = self.same_fat_sector(last, p.cluster);
+                self.fat_order(p.cluster, last).await?;
+                after = after.filter(|_| same);
+            }
             self.release_cluster(p.cluster).await?;
+            left -= 1;
             match next {
                 Link::Next(n) if p.step(n) => {}
                 Link::End => return Ok(()),
+                // What follows the last one of exFAT is not the file's, see `Chain::Links`.
+                _ if left == 0 => return Ok(()),
                 _ => return Err(Error::Corrupt),
             }
         }
+        Ok(())
     }
 
     /// Zero a cluster on the device (direct writes).
