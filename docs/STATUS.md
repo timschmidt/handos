@@ -2,6 +2,17 @@
 
 Newest first. Each entry says what was done, how it was checked, and what is still open.
 
+## 2027-01-01
+
+- **The music player has what Orpheus had mended since it was copied, and three things more:** songs go into playlists, the words of a song are shown, and songs play slower or faster with the same pitch. Guide: [Music](guide/media.md#music). What was taken: [VENDORED](VENDORED.md).
+  - Some twenty faults, each with a test that failed first. The worst: a cut while the queue was written lost it; a new file could be played in the place of a deleted song; one bad sector ended every scan; with "repeat all" songs that fail went round for ever; some MP3 files ended at once or had the length 0:00.
+  - After the update the library is shown as before. The next **Look for music again** reads all tags once more, which takes as long as the first time.
+  - The power cut at every sector that is written while a song goes into a playlist leaves the old list or the new one, on FAT16, FAT32 and exFAT.
+  - At its own speed no sample of a song changes. At others the pitch is right within 0.3 %, and two songs follow each other without a gap. The memory for it is what the decoder leaves; where that is too little, the song plays on at its own speed and the page says so.
+  - FLAC decodes in 33 to 57 % of the time on the PC, with the same samples. For the filter that brings 96 and 192 kHz down the instructions for the ESP32-S3 were counted: about half.
+  - **None of it has run on the device,** and nobody has listened to it. Not known: whether a FLAC file of 96 kHz keeps up at twice the speed.
+  - Not on the device: Ogg Vorbis and Opus, which the firmware leaves out, though the library lists them; and FLAC in blocks of more than 4,608 samples, for which it has too little memory. Both play in the simulator.
+
 ## 2026-12-31
 
 - **How fast apps open on the unit,** one tap on each of 14 apps, from the finger to the start of the refresh; the first dots have changed 25 ms after that.
