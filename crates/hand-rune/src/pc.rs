@@ -79,13 +79,16 @@ impl Wire {
     }
 }
 
+/// Miri takes some thousand times as long for everything, and the limits of a program count time.
+const SLOWER: u64 = if cfg!(miri) { 5000 } else { 1 };
+
 impl Port for Wire {
     fn link(&self) -> Link<'_> {
         Link::join(&self.words).expect("made in `run`")
     }
 
     fn now(&self) -> u64 {
-        self.start.elapsed().as_millis() as u64
+        self.start.elapsed().as_millis() as u64 / SLOWER
     }
 
     /// A PC with a lot to do may give this thread only now and then a moment.
@@ -93,7 +96,7 @@ impl Port for Wire {
         let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
         // SAFETY: it only writes the time into `t`.
         let ms = match unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) } {
-            0 => t.tv_sec as u64 * 1000 + t.tv_nsec as u64 / 1_000_000,
+            0 => (t.tv_sec as u64 * 1000 + t.tv_nsec as u64 / 1_000_000) / SLOWER,
             _ => self.now(),
         };
         self.worked.store(ms, Ordering::Relaxed);
@@ -322,10 +325,11 @@ impl Stage<'_> {
     /// Works until the program has nothing to do any more: no news for a
     /// while, and the page shows the last event. A pause alone does not say
     /// that: on a PC with a lot to do, Rune may not even have begun. A loop without
-    /// end is left after a second of its own time.
+    /// end is left after a second of its own time, a page that moves by itself after two.
     pub fn settle(&mut self) {
         let rests = |s: &Self| s.wire.rests.load(Ordering::Acquire);
         let mut quiet = (self.now(), self.worked(), rests(self));
+        let begun = quiet;
         loop {
             // Asked before the messages are taken: what Rune sent before it
             // rested is then among them.
@@ -337,6 +341,10 @@ impl Stage<'_> {
             // was sent.
             let rested = rested.wrapping_sub(quiet.2) >= 2 || worked > quiet.1 + 1000 || now > quiet.0 + 120_000;
             if rested && now >= quiet.0 + 60 {
+                return;
+            }
+            // A page that changes by itself every 50 ms is never quiet.
+            if rests(self).wrapping_sub(begun.2) >= 20 && now >= begun.0 + 2000 {
                 return;
             }
             self.wire.to_hand.wait(5);

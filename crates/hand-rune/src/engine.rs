@@ -892,8 +892,15 @@ fn compile(s: &Shared<'_>, context: &rune::Context, uses: &mut Uses, run: &Run<'
     let out = |e: rune::alloc::Error| {
         _ = env::was_refused();
         env::limit(None);
-        let text = format!("The program is too large for the device: {e}");
-        s.problem(&Problem { trouble: Trouble::Memory, file: run.file, text: &text, ..Problem::default() });
+        // Whoever is to end gets no memory any more: then it is not the size.
+        let text = match s.halted.get() {
+            Some(Trouble::Stopped) => return Failed,
+            halted => condemned(halted, false, false).map_or_else(
+                || (Trouble::Memory, format!("The program is too large for the device: {e}")),
+                |(t, m)| (t, m.into()),
+            ),
+        };
+        s.problem(&Problem { trouble: text.0, file: run.file, text: &text.1, ..Problem::default() });
         Failed
     };
     let mut sources = Sources::new();
