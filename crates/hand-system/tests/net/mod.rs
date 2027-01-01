@@ -301,7 +301,7 @@ impl Device {
                 }
             }
             if let Some(n) = self.line.wanted() {
-                self.line.give(n, &self.texts[&n]);
+                self.line.give(n, &self.texts[&n], b"");
             }
             self.large.extend(std::iter::from_fn(|| self.line.too_large()));
             self.became.extend(std::iter::from_fn(|| self.line.became()));

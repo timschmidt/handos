@@ -91,6 +91,9 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
     /// What the owner has asked of the card for an app. True if it was
     /// something.
     pub(crate) async fn app_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> bool {
+        if self.ask_step(card).await {
+            return true;
+        }
         let Some(errand) = self.rune.courier.errand.take() else { return false };
         match errand {
             Errand::Take { folder, index, name } => {
@@ -109,7 +112,7 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
     /// The buffer in which programs leave their state is free for a file.
     /// False if that is not possible now.
     pub(crate) fn borrow_buffer(&mut self) -> bool {
-        let free = self.rune.keep(&mut self.organiser);
+        let free = !self.rune.side.asks.lent && self.rune.keep(&mut self.organiser);
         if free {
             (self.rune.side.state_of, self.rune.side.state_len) = (0, 0);
         }

@@ -1526,3 +1526,52 @@ fn a_blank_engine_is_a_new_one_after_setting_it_up() {
     e.set_up(LADDER);
     assert_eq!(told(&e), told(&new));
 }
+
+/// A page that stood when the device was switched off, and the next start that
+/// goes on from there.
+#[test]
+fn another_run_goes_on_from_a_page_that_stood() {
+    let (mut e, mut panel) = (engine(), Panel::new());
+    (e.boosts, e.boost_units) = (4, 1);
+    let mut page = Frame::white();
+    for y in 40..200 {
+        for x in 30..90 {
+            page.set(x, y, (x + y) % 3 != 0);
+        }
+    }
+    assert_eq!(e.stands(&page), None, "it is not there yet");
+    while let Some(r) = e.begin(&mut page) {
+        panel.run(&mut e, &page, &r);
+    }
+    panel.check(&e);
+    let charge = e.stands(&page).expect("all alike in the end");
+    assert_eq!(charge, LADDER.black + e.boosts.min(LADDER.max_boosts()));
+    assert_eq!(e.stands(&Frame::white()), None, "another page");
+
+    // What lies in the controller's memory is not known any more.
+    panel.old.fill(0);
+    panel.new.fill(0);
+    let mut e = Engine::new(LADDER);
+    (e.boosts, e.boost_units) = (4, 1);
+    assert!(!e.take_up(&mut page, LADDER.black - 1) && !e.take_up(&mut page, 32));
+    assert!(e.take_up(&mut page, charge));
+    assert!(e.settled());
+    assert!(e.begin(&mut page).is_none(), "nothing to do for the page that is there");
+    let mut next = Frame::white();
+    for y in 100..300 {
+        for x in 60..200 {
+            next.set(x, y, x % 5 != 0);
+        }
+    }
+    while let Some(r) = e.begin(&mut next) {
+        panel.run(&mut e, &next, &r);
+        panel.check(&e);
+    }
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            let got = panel.net[y * WIDTH + x];
+            assert_eq!(got, i32::from(e.charge(x, y)), "{x} {y}");
+            assert_eq!(got, if next.get(x as i32, y as i32) { charge.into() } else { 0 }, "{x} {y}");
+        }
+    }
+}

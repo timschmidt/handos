@@ -598,7 +598,7 @@ pub enum HostState {
     Connected,
 }
 
-/// How to reach a host by SSH.
+/// How to reach a host, by SSH if nothing else is said.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HostForm {
     pub name: Str<24>,
@@ -617,6 +617,15 @@ pub struct HostForm {
     /// one, and through it to this. If it is not in the list any more, there
     /// is no connection.
     pub via: Option<u8>,
+    /// By Telnet, which protects nothing: for equipment that knows no better.
+    /// User, key and command are not used then; the host asks for what it wants.
+    pub telnet: bool,
+}
+
+/// The port that a host is reached at if nobody says another.
+#[must_use]
+pub fn usual_port(telnet: bool) -> u16 {
+    if telnet { 23 } else { 22 }
 }
 
 /// How SSH agrees on the keys of a connection.

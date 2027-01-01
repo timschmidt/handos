@@ -61,14 +61,13 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=build.rs");
     check_addresses();
-    if env::var_os("CARGO_FEATURE_MEASURE").is_none() {
-        return;
+    if env::var_os("CARGO_FEATURE_MEASURE").is_some() {
+        // A file from `cargo xtask maps build`, to time its drawing.
+        println!("cargo:rerun-if-env-changed=HANDOS_MAP");
+        let map = env::var_os("HANDOS_MAP").map_or(Vec::new(), |f| fs::read(f).unwrap());
+        fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("test.hmap"), map).unwrap();
     }
-    // A file from `cargo xtask maps build`, to time its drawing.
-    println!("cargo:rerun-if-env-changed=HANDOS_MAP");
-    let map = env::var_os("HANDOS_MAP").map_or(Vec::new(), |f| fs::read(f).unwrap());
-    fs::write(Path::new(&env::var("OUT_DIR").unwrap()).join("test.hmap"), map).unwrap();
-    if env::var_os("CARGO_FEATURE_LAB").is_none() {
+    if env::var_os("CARGO_FEATURE_GLASS").is_none() {
         return;
     }
     // Panel measurements set HAND_SCREENS to a folder of pages that stay put.
@@ -82,6 +81,9 @@ fn main() {
         .filter(|p| p.extension().is_some_and(|e| e == "png"))
         .collect();
     files.sort();
+    if env::var_os("CARGO_FEATURE_LAB").is_none() {
+        files.truncate(8);
+    }
     let (mut bits, mut names) = (Vec::new(), String::new());
     for f in &files {
         let mut d = png::Decoder::new(std::io::BufReader::new(fs::File::open(f).unwrap()));

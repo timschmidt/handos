@@ -223,7 +223,7 @@ impl Setup {
             }
             // Its own page has stored it.
             ZONE => {}
-            REGION => cx.sys.set_pref(Pref::Region, picked),
+            REGION => super::radios::set_region(cx, picked),
             NAME => cx.sys.set_mesh_name(&self.name),
             // In the order of the setting, but for the first there.
             MODEL => {

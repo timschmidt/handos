@@ -55,11 +55,12 @@ The editor writes the closing brackets and some of the semicolons for you, so lo
 |---|---|
 | `sym` `R` | **Run** |
 | `sym` `E` | **Next error** |
-| `sym` `Z` | **Undo** |
+| `sym` `Z` | **Undo**; with `Y` in place of `Z` it is done again |
 | `sym` `L` | **Look up word**: what a function does |
 | `sym` `T` | **Tidy**: puts the lines in order |
 | `sym` `W` | **Sideways**: longer lines |
-| `sym` `F` | **Find, replace…** |
+| `sym` `F` | **Find, replace…**; `⏎` goes on to the next place, `shift` `⏎` back |
+| `sym` `G` | **Go to function…**; digits lead to the line with that number |
 | `sym` `P` | **Add to launcher…** |
 
 `start` runs only the first time: after that the app goes on with what it has saved. If you have changed `start`, press `sym` `O` for **Output**, there `sym` `D` for **Clear data…**, and run it again.
@@ -87,6 +88,21 @@ The app now stands in Home with the others. On its pages a small diamond in the 
 By itself an app sees nothing of yours. If it wants the calendar, your position or the network, HandOS asks you the first time. You can take it back on the page **About, access…**.
 
 ![An app asks](../../design/screens/r17-permission.png)
+
+### Files, recordings and messages
+
+After you have allowed it, an app can ask for three things that you do yourself each time. HandOS shows a page for it, with its own black line at the top, and the app gets only what comes of it.
+
+![An app wants a file](../../design/screens/r27-app-file.png)
+
+| The app | What you do |
+|---|---|
+| wants a file or a folder | You choose it on the card. The app gets that one and sees nothing else; files of a folder it can read until it is closed. Only texts up to 32 KB can be opened. |
+| saves a file | You choose where, and may change the name. What is there already stays: the new file gets a number. |
+| records | You see the level and the time. **Stop** ends it, and so do the lock, a call, and leaving the app; 10 minutes are the most. The recording is in **Recorder** too, and only you can delete it there. |
+| writes a message | You may change it and choose who gets it. It goes only if you press **Send**, or `shift` `⏎`. |
+
+![An app records](../../design/screens/r28-app-records.png)
 
 ## Apps from other people
 
@@ -122,7 +138,7 @@ On the page **About, access…** of an app of yours, `sym` `S` is **Save to card
 
 ## Apps that come with HandOS
 
-Five small apps are in the firmware. In the app **Rune** press `sym` `S` for **Samples** while the list is empty; later it is a button of the page **New**. Choose one and press `⏎`: it is in Home then, and it is yours, with its whole text. Change what you like. If it goes wrong, delete it and take a fresh one.
+Six small apps are in the firmware. In the app **Rune** press `sym` `S` for **Samples** while the list is empty; later it is a button of the page **New**. Choose one and press `⏎`: it is in Home then, and it is yours, with its whole text. Change what you like. If it goes wrong, delete it and take a fresh one.
 
 ![Samples](../../design/screens/r02b-samples.png)
 
@@ -131,10 +147,11 @@ Five small apps are in the firmware. In the app **Rune** press `sym` `S` for **S
 | Tip | Divides a bill among several people, and rounds as you wish. |
 | Habits | You tick what you did today. It says for how long you have kept it up. |
 | Weather | Now and the next days, from a server that you name. |
+| Tables | Shows CSV files of the card, as spreadsheets save them, and finds rows. A row can go out as a message. |
 | Track | Measures a walk while it is open, and reads tracks in GPX from files that you give it. |
 | Mines | The game with the hidden mines, by finger or keys. |
 
-An app asks before it uses your position or the network, as any other does.
+An app asks before it uses your position, your files or the network, as any other does.
 
 ### The server for Weather
 

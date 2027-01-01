@@ -82,6 +82,11 @@ pub trait Cards {
         &mut self,
         f: impl AsyncFnOnce(&mut Volume<'_, Self::Device>) -> Result<T, Failed>,
     ) -> impl Future<Output = Result<T, Failed>>;
+    /// Bytes of the picture of a message from `at` on, which lies on no card: how many there were, 0 at its end. `None`
+    /// if it is not there, or not any more.
+    fn letter(&mut self, _number: u32, _at: usize, _out: &mut [u8]) -> Option<usize> {
+        None
+    }
 }
 
 /// A card that nobody else uses.

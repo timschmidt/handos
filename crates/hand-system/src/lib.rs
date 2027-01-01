@@ -20,7 +20,7 @@
 //! | [`folder`] | `Rows` 171 KB | `Folder` 4 KB |
 //! | [`gallery`] | `Roll` 88 KB, and 462 KB while a picture is made | `Gallery` 1 KB |
 //! | [`reader`] | `Desk` 61 KB | `Reader` 1 KB |
-//! | [`rune`] | `Memory` 506 KB, `Desk` 214 KB | |
+//! | [`rune`] | `Memory` 506 KB, `Desk` 216 KB | |
 //! | [`nets`] | `Line` 3 KB | `Nets` 4 KB |
 //! | [`keyboards`] | `Line` 3 KB | `Keyboards` 2 KB |
 //! | [`games`] | `hand_games::Shelf` 5 KB | |
@@ -43,6 +43,8 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "mesh-sends")]
+pub mod air;
 pub mod backup;
 pub mod bare;
 pub mod care;
@@ -80,6 +82,7 @@ pub mod organiser;
 mod outgoing;
 pub mod part;
 pub mod pieces;
+mod png;
 pub mod port;
 pub mod post;
 mod proof;

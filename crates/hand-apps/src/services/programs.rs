@@ -8,7 +8,7 @@ pub use hand_rune_abi::calls::Permission;
 pub use hand_rune_abi::host::{Services, Session};
 pub use hand_rune_abi::package::Icon;
 pub use hand_rune_abi::view::{AppView, MapPainter};
-use hand_ui::Str;
+use hand_ui::{Str, TextBuf};
 
 /// How a project stands, as its list says in words.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -122,6 +122,35 @@ pub struct Former {
     /// Both are certainly from the same author. If not, the owner decides, and
     /// is asked for every permission again.
     pub proven: bool,
+}
+
+/// What the running program wants of the owner, on a sheet that is HandOS's
+/// own: the program sees only what comes of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AppAsk {
+    File,
+    Folder,
+    /// A name for it, which the owner can change.
+    Save(Str<40>),
+    /// It records, for so many seconds at most.
+    Sound(u32),
+    /// For whom; the text is [`Programs::ask_text`].
+    Message(Str<32>),
+}
+
+/// What the owner does on that sheet. To leave it is to cancel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Give<'a> {
+    /// File `i` of the folder that [`Files`](crate::services::Files) shows.
+    File(usize),
+    /// The folder that is shown.
+    Folder,
+    /// Into the folder that is shown, under this name.
+    SaveAs(&'a str),
+    /// What was recorded.
+    Sound,
+    /// The message goes to this conversation.
+    Message(u32),
 }
 
 /// What the last start came to.
@@ -240,4 +269,16 @@ pub trait Programs {
     }
     /// The screen and its argument that the running program wants to open.
     fn way_news(&mut self) -> Option<(crate::Id, u32)>;
+
+    /// What the running program waits for, until it has its answer, and the
+    /// number of this question.
+    fn app_ask(&self) -> Option<(u32, AppAsk)>;
+    /// The message that it has written, for the owner to change.
+    fn ask_text(&mut self) -> Option<&mut dyn TextBuf>;
+    /// A notice tells when it did not work; otherwise the question is gone.
+    fn give(&mut self, what: Give<'_>);
+    /// The shell tells after each event what the owner sees: the screen, and
+    /// the sheet over it. Nothing is recorded but under its sheet, and a
+    /// question that nobody sees any more is cancelled.
+    fn show_ask(&mut self, top: Option<crate::Id>, sheet: Option<crate::Id>);
 }

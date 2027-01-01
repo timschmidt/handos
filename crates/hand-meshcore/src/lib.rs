@@ -23,6 +23,7 @@
 //! it again: [`Freshness`](model::Freshness) tells which messages of persons and rooms may be such copies. In a channel
 //! nothing tells, but a copy has the same time, name and text as the message that came first.
 #![no_std]
+#![cfg_attr(not(test), forbid(unsafe_code))]
 
 #[cfg(test)]
 extern crate std;
@@ -33,6 +34,8 @@ pub mod model;
 mod node;
 pub mod presets;
 mod request;
+#[cfg(feature = "server")]
+pub mod server;
 #[cfg(test)]
 mod tests;
 mod text;

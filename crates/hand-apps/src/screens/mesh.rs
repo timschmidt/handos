@@ -2,6 +2,7 @@
 
 use super::Id;
 use super::contacts::hops_text;
+use super::mesh_send::can_send;
 use super::parts::{choose, restore_list, save_list};
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
 use crate::services::{Away, Feature, Net, Node, NodeKind, Pref, Radio, Traced};
@@ -20,12 +21,6 @@ pub(super) fn distance(cx: &Cx<'_>, metres: u32) -> Str<16> {
     if tenths < 100 { text!("{}.{} {unit}", tenths / 10, tenths % 10) } else { text!("{} {unit}", (tenths + 5) / 10) }
 }
 
-/// Whether the radio of the mesh sends. One that only listens shows who is near, and offers nothing else. Its region is
-/// asked for only if it does, while messages may also go by telephone.
-fn can_send(cx: &Cx<'_>) -> bool {
-    cx.sys.built(Feature::Pref(Pref::Region))
-}
-
 /// The nearest of eight directions.
 pub(super) fn compass(degrees: u16) -> usize {
     (usize::from(degrees % 360) * 2 + 45) / 90 % 8
@@ -36,6 +31,7 @@ const ROW: i32 = 34;
 // Of the menu.
 const KEEP: u16 = 0;
 const DELETE: u16 = 1;
+const DETAILS: u16 = 2;
 
 #[derive(Default)]
 pub struct Nodes {
@@ -110,7 +106,13 @@ impl Nodes {
         // What the radio cannot send may still go to those on the other network.
         let sends = can_send(cx) && count > 0;
         let writes = sends || node.is_some_and(|n| n.1.chat.is_some_and(|c| cx.sys.can_write(c)));
-        let message = writes && (bar.left(s.message) || matches!(open, Some(ListEvent::Open(_))));
+        let opened = matches!(open, Some(ListEvent::Open(_)));
+        // To one who reads no messages leads its own page, and so does the door of a room.
+        let has_page = |n: &Node| can_send(cx) && n.net == Net::MeshCore && n.kind != NodeKind::Person;
+        if let Some((_, n)) = node.filter(|n| opened && has_page(&n.1)) {
+            return Nav::Go(Id::MeshNode, n.id);
+        }
+        let message = writes && (bar.left(s.message) || opened);
         let traced = node.filter(|n| n.1.net == Net::MeshCore);
         if sends
             && bar.left(if traced.is_some() { s.trace.into() } else { Button::new(s.trace).disabled(s.nets[0]) })
@@ -149,8 +151,13 @@ impl Nodes {
             let sub: Str<48> = if ch.public {
                 s.everyone_reads.into()
             } else {
-                text!("{} · {}", s.private_channel, s.count(ch.people.into(), s.people))
+                match ch.people {
+                    // Nobody counts to whom a key was given.
+                    0 => s.private_channel.into(),
+                    n => text!("{} · {}", s.private_channel, s.count(n.into(), s.people)),
+                }
             };
+            let sub = if ch.notify < 2 { sub } else { text!("{sub} · {}", s.muted) };
             let when = ch.heard.map_or(Str::new(), |h| cx.when(today, h));
             let lock = (!ch.public).then_some(&icons::STATUS_LOCK);
             draw_row(c, r, &Row::new(&ch.name).second(&sub).corner(&when).mark(lock), on);
@@ -159,8 +166,13 @@ impl Nodes {
             ui.empty(&icons::APP_MESH, s.no_channels, "", None);
         }
         let mut bar = ui.bar();
-        if cx.planned() {
-            _ = bar.left(s.new) | bar.left(s.join_channel);
+        if can_send(cx) {
+            if bar.left(s.new) {
+                return Nav::Go(Id::ChannelAdd, 0);
+            }
+            if bar.left(s.join_channel) {
+                return Nav::Go(Id::ChannelAdd, 1);
+            }
         }
         _ = bar.pop(s.nets[0]);
         match open {
@@ -194,6 +206,9 @@ impl Screen for Nodes {
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         let Some((_, n)) = self.chosen(cx).filter(|_| self.tab == 0) else { return };
+        if can_send(cx) && n.net == Net::MeshCore {
+            m.item(cx.s.node_word, 'D', DETAILS);
+        }
         if n.stranger {
             m.item(cx.s.keep_node, 'K', KEEP);
         }
@@ -211,6 +226,7 @@ impl Screen for Nodes {
                 cx.sys.keep_node(n.id);
                 cx.toast(&text!("{} {}", n.name, s.node_kept) as &Str<64>);
             }
+            (Message::Command(DETAILS), Some(n)) => return Nav::Go(Id::MeshNode, n.id),
             (Message::Command(_), Some(n)) => {
                 cx.sys.delete_node(n.id);
                 cx.toast_undo(s.node_deleted, Gone::Chat);
@@ -233,7 +249,6 @@ impl Screen for Nodes {
 const NEW_KEY: u32 = 0;
 const LEAVE: u32 = 1;
 const NOTIFY: u16 = 0;
-const POSITION: u16 = 16;
 
 /// What protects a channel, in plain words. Argument: its id.
 #[derive(Default)]
@@ -259,6 +274,8 @@ impl Screen for Channel {
         ui.c.label(8, 80, 224, s.who_reads, &SMALL_BOLD, Ink::Black);
         let who: Str<160> = if ch.public {
             s.reads_public.into()
+        } else if ch.people == 0 {
+            s.reads_all.into()
         } else {
             let [before, after] = s.reads_private;
             text!("{before}{}{after}", s.count(ch.people.into(), s.people))
@@ -273,8 +290,7 @@ impl Screen for Channel {
             Some(h) => s.day(h.day).as_str().into(),
         };
         let key: Str<32> = text!("{}{}", ch.key_bits, s.key_made[usize::from(ch.public)]);
-        let shared = if ch.share_position { s.shared } else { s.not_shared };
-        // The other two are about writing to it.
+        // How to tell of messages is for a radio that is used for them.
         let rows = if can_send(cx) { s.channel_rows.len() } else { 2 };
         for (i, name) in s.channel_rows[..rows].iter().enumerate() {
             let y = 146 + i as i32 * 28;
@@ -289,20 +305,16 @@ impl Screen for Channel {
                         choose(cx, NOTIFY, s.notify, Some(on));
                     }
                 }
-                _ => {
-                    if ui.wide_popup(74, y + 11, 158, shared) {
-                        choose(cx, POSITION, [s.not_shared, s.shared], Some(usize::from(ch.share_position)));
-                    }
-                }
+                _ => {}
             }
         }
-        ui.c.dots(8, 258, 224, Ink::Black);
+        ui.c.dots(8, 146 + rows as i32 * 28, 224, Ink::Black);
         let mut bar = ui.bar();
-        if cx.planned() {
-            _ = bar.left(s.invite);
-        }
         if !can_send(cx) {
             return Nav::Stay;
+        }
+        if bar.left(s.invite) {
+            return Nav::Go(Id::MeshLink, self.id);
         }
         let key = Button::new(s.new_key);
         if bar.left(if ch.public { key.disabled(s.reads_public) } else { key }) {
@@ -324,7 +336,6 @@ impl Screen for Channel {
                 cx.sys.leave(self.id);
                 return Nav::Back;
             }
-            Message::Chosen(i) if i >= POSITION => cx.sys.set_channel(self.id, ch.notify, i > POSITION),
             Message::Chosen(i) => cx.sys.set_channel(self.id, (i - NOTIFY) as u8, ch.share_position),
             _ => {}
         }

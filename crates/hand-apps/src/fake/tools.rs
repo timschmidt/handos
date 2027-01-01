@@ -109,6 +109,7 @@ impl Tools {
         let mut prefs = Pref::FIRST;
         prefs[Pref::Zone as usize] = crate::zones::by_name("Europe/London").unwrap_or(0);
         prefs[Pref::Model as usize] = crate::services::MODEL_AUDIO;
+        prefs[Pref::MeshPreset as usize] = 1;
         Self {
             prefs,
             mesh_name: "Heron".into(),

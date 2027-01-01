@@ -560,6 +560,22 @@ fn an_alarm_during_the_start_ends_in_home() {
     }
 }
 
+/// Switched on and put down: nobody has touched it since.
+#[test]
+fn a_device_that_nobody_touched_since_the_start_locks_itself() {
+    let mut s = Stage::new();
+    s.shell.notify(&mut s.sys, Notice::Started, s.now);
+    assert_eq!(s.shell.screen(), Id::Launcher);
+    let mut rounds = 0;
+    while s.shell.screen() != Id::Lock {
+        s.frame();
+        s.now = s.shell.due().expect("it has to lock itself some time").max(s.now);
+        s.shell.tick(&mut s.sys, s.now);
+        rounds += 1;
+        assert!(rounds < 100 && s.now < 3_600_000, "{rounds} {}", s.now);
+    }
+}
+
 /// Random input of every kind must never panic, and Home must always work.
 #[test]
 fn random_input_does_no_harm() {

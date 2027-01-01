@@ -8,6 +8,8 @@ use device::{Parts, Unit};
 use hand_apps::Id;
 use hand_apps::screen::Notice;
 use hand_apps::services::*;
+use hand_fs::host::{SparseDisk, blank, block_on};
+use hand_fs::{CacheSlot, FsKind, MountOptions, OpenMode, Volume};
 use hand_rns::announce::{Contents, Stamp};
 use hand_rns::frame::{Decoder, Framing};
 use hand_rns::identity::Identity;
@@ -15,7 +17,10 @@ use hand_rns::lxmf::{self, Draft, Profile};
 use hand_rns::node::{Least, Node};
 use hand_rns::packet::{Kind, Packet};
 use hand_rns::stamp::Work;
+use hand_system::gallery::Darkroom;
+use hand_system::listing::{NextList, SLOTS, Slot};
 use hand_system::post::FRIENDS;
+use hand_system::put::{Cards, Failed};
 use hand_ui::{Key, Point};
 use hand_vault::Block;
 use net::{Clock, DAY, Device, all, pass};
@@ -285,9 +290,13 @@ impl Stranger {
 
     /// To whoever has sent this announce.
     fn message(&mut self, theirs: &[u8], text: &str) -> Vec<u8> {
+        self.message_with(theirs, text, DAY, &[])
+    }
+
+    fn message_with(&mut self, theirs: &[u8], text: &str, time: u32, fields: &[u8]) -> Vec<u8> {
         _ = self.node.receive(theirs, 0, 0, &mut net::Dice, &mut [0; 500]);
         let to = Packet::parse(theirs).unwrap().header.address;
-        let d = Draft { to, time: DAY.into(), title: &[], content: text.as_bytes(), fields: &[] };
+        let d = Draft { to, time: time.into(), title: &[], content: text.as_bytes(), fields };
         let mut b = vec![0; 1000];
         let n = d.write(&self.me, &mut b).unwrap().0;
         self.node.send_to(&to, &[&b[16..n]], &mut net::Dice).unwrap().0.as_bytes().to_vec()
@@ -1013,4 +1022,293 @@ fn long_messages_with_the_reference_program() {
     while let Ok(l) = r.said.try_recv() {
         assert!(!l.starts_with("message"), "one more: {l:.80}");
     }
+}
+
+// -- pictures -----------------------------------------------------------------
+
+type Card = Volume<'static, SparseDisk>;
+
+/// What the darkroom has on a device: a card, if there is one, and the pictures of the messages.
+struct Desk<'a>(Option<&'a mut Card>, &'a net::Line);
+
+impl Cards for Desk<'_> {
+    type Device = SparseDisk;
+    async fn with<T>(
+        &mut self,
+        f: impl AsyncFnOnce(&mut Volume<'_, SparseDisk>) -> Result<T, Failed>,
+    ) -> Result<T, Failed> {
+        f(self.0.as_mut().ok_or(Failed::NoCard)?).await
+    }
+    fn letter(&mut self, number: u32, at: usize, out: &mut [u8]) -> Option<usize> {
+        self.1.picture(number, at, out)
+    }
+}
+
+/// A card with one picture: a ramp from black to white, and a white corner at the top on the left.
+fn card() -> Card {
+    let (w, h) = (400u32, 300u32);
+    let mut b = b"BM".to_vec();
+    for v in [54 + w * h * 3, 0, 54, 40, w, h, 24 << 16 | 1, 0, w * h * 3, 0, 0, 0, 0] {
+        b.extend(v.to_le_bytes());
+    }
+    // From the bottom up.
+    b.extend(
+        (0..h)
+            .rev()
+            .flat_map(|y| (0..w).map(move |x| if x < 80 && y < 80 { 255 } else { x * 255 / w } as u8))
+            .flat_map(|v| [v; 3]),
+    );
+    let cache = vec![CacheSlot::EMPTY; 16].leak();
+    let mut card = block_on(Volume::mount(blank(FsKind::ExFat, 8, 64 << 11), cache, MountOptions::default())).unwrap();
+    block_on(card.create_dir("/Pictures")).unwrap();
+    let mut f = block_on(card.open("/Pictures/ramp.bmp", OpenMode::CreateNew)).unwrap();
+    block_on(card.write(&mut f, &b)).unwrap();
+    block_on(card.close(f)).unwrap();
+    card
+}
+
+impl Whole {
+    /// Its card comes in, and the folders are read.
+    fn insert(&mut self, card: &mut Card) {
+        let g = &mut self.sys().gallery;
+        g.set_card(true);
+        g.look_for_pictures();
+        let (mut slots, mut next) = (vec![Slot::NEW; SLOTS], NextList::new());
+        next.set_slots(&mut slots);
+        for _ in 0..200 {
+            block_on(g.step(card, &mut next));
+        }
+        assert_eq!(g.pictures(), 1);
+    }
+
+    /// Makes what the page shows, as the firmware does it, until nothing is missing.
+    fn develop(&mut self, mut card: Option<&mut Card>) {
+        let mut room = Box::new(Darkroom::new());
+        for _ in 0..10 {
+            self.unit.stage.settle();
+            let (line, online) = (self.net.line, self.net.online);
+            _ = self.sys().exchange_post(line, online);
+            let Some(job) = self.sys().gallery.want() else { break };
+            let done = block_on(room.develop(&mut Desk(card.as_deref_mut(), line), &job, async || false));
+            let g = &mut self.sys().gallery;
+            match done {
+                Some(ok) => g.done(&job, ok.then_some(&*room)),
+                None => g.missed(&job),
+            }
+            self.unit.stage.shell.notify(&mut self.unit.stage.sys, Notice::Changed, self.unit.stage.now);
+        }
+    }
+
+    /// Opens the newest message of a conversation, and its picture: all black dots, and whether it can be shown.
+    fn look(&mut self, chat: u32) -> (Vec<(i32, i32)>, bool) {
+        let number = self.lines(chat)[0].picture.expect("a picture").1;
+        if self.unit.stage.shell.screen() == Id::Lock {
+            self.unit.stage.keys(&[Key::Char(' ')]);
+        }
+        self.unit.stage.open(Id::Conversation, chat);
+        self.unit.stage.keys(&[Key::Command('O')]);
+        assert_eq!(self.unit.stage.shell.screen(), Id::LetterPicture);
+        self.develop(None);
+        let ok = self.sys().letter_picture(number).expect("it was tried");
+        assert_eq!(self.unit.stage.says("This picture cannot be shown"), !ok);
+        let rows = (0..PICTURE.1).map(|y| self.sys().letter_picture_row(y));
+        (dots(&rows.collect::<Vec<_>>()), ok)
+    }
+}
+
+/// The black ones.
+fn dots<const N: usize>(rows: &[[u32; N]]) -> Vec<(i32, i32)> {
+    let row = |(y, r): (usize, &[u32; N])| {
+        let r = *r;
+        (0..32 * N).filter(move |x| r[x / 32] & 1 << (31 - x % 32) != 0).map(move |x| (x as i32, y as i32))
+    };
+    rows.iter().enumerate().flat_map(row).collect()
+}
+
+/// As the owners do it: from the card of one to the screen of the other, which has no card.
+#[test]
+fn a_picture_goes_from_screen_to_screen() {
+    let (clock, parts, mut a, mut b) = two();
+    let mut card = card();
+    a.insert(&mut card);
+    a.unit.stage.open(Id::Picture, 0);
+    a.develop(Some(&mut card));
+    a.unit.stage.keys(&[Key::Command('S')]);
+    assert_eq!(a.unit.stage.shell.screen(), Id::Picture, "there is nobody to send it to");
+    let to = b.address();
+    let chat = a.sys().write_to(&to, "Ben").unwrap();
+    a.unit.stage.keys(&[Key::Command('S')]);
+    assert_eq!(a.unit.stage.shell.screen(), Id::SendPicture);
+    assert!(a.unit.stage.says("Opening the picture"));
+    // Not before it can be seen.
+    a.unit.stage.tap(30, 303);
+    assert_eq!(a.lines(chat).len(), 0);
+    a.develop(Some(&mut card));
+    // What the button said goes by itself.
+    a.unit.wait(6_000);
+    a.unit.stage.settle();
+    assert!(a.unit.stage.says("Ben") && !a.unit.stage.says("Opening the picture"));
+    let size = a.sys().mail_picture(0, 0).unwrap();
+    assert_eq!(size, (192, 144));
+    let seen = dots(&(0..size.1).map(|y| a.sys().mail_picture_row(y)).collect::<Vec<_>>());
+    a.unit.stage.tap(30, 303);
+    assert!(a.unit.stage.shell.screen() == Id::Conversation && a.unit.stage.says("Picture · 4 kB"));
+    go(&clock, &mut [&mut a, &mut b], 90_000, all);
+    assert_eq!(a.lines(chat)[0].delivery, Some(Delivery::Delivered));
+    let theirs = b.chat_of("Anna").unwrap();
+    assert!(theirs.picture && theirs.text.is_empty() && b.banners() == 1);
+    b.unit.stage.open(Id::Messages, 0);
+    assert!(b.unit.stage.says("Picture"));
+    // The same dots, in the middle of the page.
+    let middle = |p: &(i32, i32)| (p.0 + (PICTURE.0 - size.0) / 2, p.1 + (PICTURE.1 - size.1) / 2);
+    let seen: Vec<_> = seen.iter().map(middle).collect();
+    assert!(seen.len() > 5_000);
+    assert!(b.look(theirs.id) == (seen.clone(), true));
+    // The sender sees it, too; and all of it is there after a restart.
+    assert!(a.look(chat) == (seen.clone(), true));
+    b.save();
+    drop(b);
+    let mut b = Whole::start(&parts[1], &clock);
+    let theirs = b.chat_of("Anna").unwrap().id;
+    assert!(b.look(theirs) == (seen, true));
+    // Gone with its conversation, also for whoever is just looking at it.
+    b.sys().delete_chat(theirs);
+    b.unit.stage.shell.notify(&mut b.unit.stage.sys, Notice::Changed, b.unit.stage.now);
+    b.unit.stage.settle();
+    assert_ne!(b.unit.stage.shell.screen(), Id::LetterPicture);
+}
+
+/// Each size and way up fits into a message, and keeps its shape.
+#[test]
+fn a_picture_of_any_shape_fits() {
+    let (_clock, _parts, mut a, mut b) = two();
+    let mut card = card();
+    let to = b.address();
+    let chat = a.sys().write_to(&to, "Ben").unwrap();
+    a.insert(&mut card);
+    for turn in 0..4 {
+        a.sys().picture_shown(0);
+        a.develop(Some(&mut card));
+        assert_eq!(a.sys().mail_picture(0, turn), None);
+        assert!(!a.sys().send_picture(chat, 0, turn), "nobody has seen it yet");
+        a.develop(Some(&mut card));
+        assert_eq!(a.sys().mail_picture(0, turn), Some(if turn % 2 == 0 { (192, 144) } else { (144, 192) }));
+        assert!(a.sys().send_picture(chat, 0, turn));
+        // The white corner is where it was turned to.
+        let corner = [(5, 5), (138, 5), (186, 138), (5, 186)][usize::from(turn)];
+        let black = dots(&(0..192).map(|y| a.sys().mail_picture_row(y)).collect::<Vec<_>>());
+        assert!(!black.iter().any(|p| (p.0 - corner.0).abs() < 4 && (p.1 - corner.1).abs() < 4), "{turn}");
+    }
+    assert_eq!(a.lines(chat).len(), 4);
+}
+
+/// A PNG of another program, 24 dots wide and high: black on the left, white on the right.
+const SMALL: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x18\x00\x00\x00\x18\x08\x00\x00\x00\x00\xc5\x1cb$\x00\x00\x00\x15IDATx\xdac`@\x02\xff\x91\x00\xc3\xa8\xc4\xa8\x04\xf9\x12\x00\x8a\xdf\x1e\xf0TE\xc8\xc6\x00\x00\x00\x00IEND\xaeB`\x82";
+/// One that says it has 3.6 billion pixels, and ends early.
+const HUGE: &[u8] = b"\x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\xea`\x00\x00\xea`\x08\x02\x00\x00\x00\x0f\xb0\xe2\x15\x00\x00\x00dIDATx\xda\xed\xc11\x01\x00\x00\x00\xc2\xa0\xf5Om\x06\x7f\xa0\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00R\x89\x86\x86\x00\x00\x00\x00IEND\xaeB`\x82";
+
+/// Whatever somebody puts where a picture belongs: the text is there, and the device goes on.
+#[test]
+fn what_is_no_picture_harms_nobody() {
+    let (clock, parts) = (Clock::default(), Parts::new());
+    let mut a = Whole::new(&parts, &clock, "Anna");
+    let me = told(&clock, &mut a);
+    let mut s = Stranger::new();
+    a.net.give(&s.announce("Fox"));
+    go(&clock, &mut [&mut a], 1_000, all);
+    let field = |key: u8, format: &[u8], bytes: &[u8]| {
+        let mut f = vec![0x81, key, 0x92, 0xa0 | format.len() as u8];
+        f.extend(format);
+        f.extend([0xc5, (bytes.len() >> 8) as u8, bytes.len() as u8]);
+        f.extend(bytes);
+        f
+    };
+    let n = SMALL.len();
+    let long = field(6, b"png", SMALL);
+    // What is there, and whether it can be shown; `None` if the message has no picture at all.
+    let tries: &[(Vec<u8>, Option<bool>)] = &[
+        (field(6, b"png", SMALL), Some(true)),
+        // The bytes say better what it is.
+        (field(6, b"webp", SMALL), Some(true)),
+        (field(6, b"webp", b"RIFF\x20\0\0\0WEBPVP8 "), Some(false)),
+        (field(6, b"png", &SMALL[..20]), Some(false)),
+        (field(6, b"png", HUGE), Some(false)),
+        (field(6, b"", &[0; 200]), Some(false)),
+        (field(6, b"png", b""), None),
+        (field(5, b"png", SMALL), None),
+        (field(6, b"png", SMALL)[..n].to_vec(), None),
+        // No list, one that is too short, keys that are lists, and one that never ends.
+        (vec![0x81, 6, 0xc4, 2, 1, 2], None),
+        (vec![0x81, 6, 0x91, 0xa1, b'x'], None),
+        ([&[0x82, 0x92, 1, 2, 3][..], &long[1..]].concat(), Some(true)),
+        (vec![0xdf, 0xff, 0xff, 0xff, 0xff, 6], None),
+        (vec![0x81, 6, 0xdd, 0xff, 0xff, 0xff, 0xff, 0xa0], None),
+    ];
+    for (i, (fields, shown)) in tries.iter().enumerate() {
+        let text = format!("Number {i}");
+        a.net.give(&s.message_with(&me, &text, DAY + i as u32, fields));
+        go(&clock, &mut [&mut a], 30_000, all);
+        let fox = a.chat_of("Fox");
+        let Some(chat) = fox.filter(|c| c.text == text) else {
+            // What cannot be read as a message at all is none.
+            assert_eq!(*shown, None, "{i}");
+            continue;
+        };
+        assert_eq!(a.lines(chat.id)[0].picture.is_some(), shown.is_some(), "{i}");
+        if shown.is_some() {
+            let (black, ok) = a.look(chat.id);
+            assert_eq!(Some(ok), *shown, "{i}");
+            if ok {
+                assert_eq!(black.len(), 12 * 24, "{i}");
+            }
+        }
+    }
+    // Without a word it says what it is.
+    a.notices.clear();
+    a.net.give(&s.message_with(&me, "", DAY + 99, &long));
+    go(&clock, &mut [&mut a], 30_000, all);
+    assert!(a.notices.iter().any(|n| matches!(n, Notice::Message { text, .. } if text == "Picture")));
+}
+
+/// The power goes at each change of the flash, here while it is written and there while it arrives: it is there once and
+/// whole, or not at all.
+#[test]
+fn a_power_cut_leaves_no_half_picture() {
+    let mut gone = [0; 2];
+    // More than it takes on either side.
+    for changes in 0..8 {
+        for side in 0..2 {
+            let (clock, parts, mut a, mut b) = two();
+            let (to, mut card) = (b.address(), card());
+            let chat = a.sys().write_to(&to, "Ben").unwrap();
+            a.save();
+            b.save();
+            a.insert(&mut card);
+            for _ in 0..2 {
+                a.sys().mail_picture(0, 0);
+                a.develop(Some(&mut card));
+            }
+            a.sys().mail_picture(0, 0).unwrap();
+            parts[side].cut_after(Some(changes));
+            let sent = a.sys().send_picture(chat, 0, 0);
+            go(&clock, &mut [&mut a, &mut b], 40_000, all);
+            let told = a.lines(chat).first().and_then(|l| l.delivery) == Some(Delivery::Delivered);
+            drop((a, b));
+            gone[side] += u32::from(parts[side].cut_after(None));
+            let (mut a, mut b) = (Whole::start(&parts[0], &clock), Whole::start(&parts[1], &clock));
+            let n = a.lines(chat).len();
+            assert!(n == 1 || !sent, "{side} {changes}");
+            assert!(!told || b.sys().chats() > 1, "{side} {changes}");
+            go(&clock, &mut [&mut a, &mut b], 300_000, all);
+            if n == 1 {
+                let l = a.lines(chat)[0];
+                assert_eq!((l.delivery, l.picture.is_some()), (Some(Delivery::Delivered), true), "{side} {changes}");
+                let chat = (0..b.sys().chats()).filter_map(|i| b.sys().chat_row(i)).find(|c| c.net == Net::Reticulum);
+                let chat = chat.unwrap().id;
+                let (black, ok) = b.look(chat);
+                assert!(b.lines(chat).len() == 1 && ok && black.len() > 5_000, "{side} {changes}");
+            }
+        }
+    }
+    assert!(gone[0] > 1 && gone[1] > 1, "{gone:?}");
 }

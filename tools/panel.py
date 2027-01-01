@@ -1,5 +1,5 @@
 """Measuring the panel with the bench webcam: library for experiments. It needs
-firmware built with the feature `lab`.
+firmware built with the feature `glass`.
 
 A `Bench` holds the serial port and the camera. `calibrate` photographs a
 factory-white and a fully deepened black panel; `measure` then returns each

@@ -2,7 +2,7 @@
 
 A pocket organiser for the LilyGO T-Deck Pro (ESP32-S3, e-paper, keyboard, LoRa, GPS), in the spirit of Palm OS: instant, legible, days of battery. Calendar, contacts, tasks and notes, offline OpenStreetMap maps, an SSH terminal, mesh messaging, and small apps written on the device itself in [Rune](https://rune-rs.github.io).
 
-**In development.** Most apps run in the simulator on a PC. The interface runs on the device with real services and the owner's own records; what has no service yet says so. There is no release yet, and the radio does not transmit.
+**In development.** HandOS runs on one real device, a V1.1 board of the audio model, and in a simulator on a PC. Much was tried on the device only briefly: [what is not there yet](docs/guide/not-yet.md) says what. There is no release yet, the battery is not charged, and the LoRa radio only listens.
 
 ![HandOS screens drawn on the device](design/sheets/device.png)
 
@@ -12,6 +12,7 @@ The website lets you [try HandOS in the browser](https://timschmidt.github.io/ha
 
 - [User guide](docs/guide/README.md): first start, keys, every app, the lock, your first own app
 - [Development plan](docs/PLAN.md) and [status](docs/STATUS.md)
+- [Contributing](CONTRIBUTING.md), and [what is protected and how to report a hole](SECURITY.md)
 - [Design packet](design/README.md): every screen, and the rules behind them
 - `crates/uc8253`: display driver, 30 frames a second on the T-Deck Pro's panel
 - `crates/hand-map`: map format, one-bit drawing and name search, without allocation
@@ -35,7 +36,7 @@ Map data is © OpenStreetMap contributors, under the [Open Database Licence](htt
 
 ## Licence
 
-MIT or Apache-2.0, at your choice. `crates/uc8253` is MIT only. The Spleen fonts in `design/fonts` are BSD-2-Clause.
+MIT or Apache-2.0, at your choice. `crates/uc8253` is MIT only. Fonts and some parts of others have their own licences: [CONTRIBUTING](CONTRIBUTING.md#licence) says where they stand.
 
 ## Try it on a PC
 

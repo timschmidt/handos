@@ -123,6 +123,10 @@ msgctxt "nothing_to_undo"
 msgid "Nothing to undo"
 msgstr "Rien à annuler"
 
+msgctxt "nothing_to_redo"
+msgid "Nothing to redo"
+msgstr "Rien à rétablir"
+
 msgctxt "text_full"
 msgid "No room for more text"
 msgstr "Plus de place pour du texte"
@@ -510,6 +514,54 @@ msgstr "Mode avion"
 msgctxt "lora_mesh"
 msgid "LoRa mesh"
 msgstr "Mesh LoRa"
+
+msgctxt "air_rows.0"
+msgid "Region"
+msgstr "Région"
+
+msgctxt "air_rows.1"
+msgid "Network"
+msgstr "Réseau"
+
+msgctxt "air_rows.2"
+msgid "Name"
+msgstr "Nom"
+
+msgctxt "air_most"
+msgid "MHz, up to"
+msgstr "MHz, jusqu’à"
+
+msgctxt "air_free"
+msgid "No limit on the time"
+msgstr "Pas de limite de temps"
+
+msgctxt "air_share.0"
+msgid "Sends at most"
+msgstr "Émet au plus"
+
+msgctxt "air_share.1"
+msgid "min in an hour"
+msgstr "min par heure"
+
+msgctxt "air_note"
+msgid "All radios of a network need the same one. Announce tells the others your name."
+msgstr "Toutes les radios d’un réseau ont besoin du même. Annoncer dit votre nom aux autres."
+
+msgctxt "no_region_short"
+msgid "No region chosen"
+msgstr "Région non choisie"
+
+msgctxt "no_region"
+msgid "Nothing is sent before you choose a region."
+msgstr "Rien n’est émis avant le choix d’une région."
+
+msgctxt "my_code"
+msgid "My code"
+msgstr "Mon code"
+
+msgctxt "my_code_note"
+msgid "Others scan it to write to you."
+msgstr "On le scanne pour vous écrire."
 
 msgctxt "not_fitted"
 msgid "Not fitted"
@@ -6101,6 +6153,130 @@ msgctxt "join_channel"
 msgid "Join…"
 msgstr "Rejoindre…"
 
+msgctxt "join_title"
+msgid "Join a channel"
+msgstr "Rejoindre"
+
+msgctxt "new_channel"
+msgid "New channel"
+msgstr "Nouveau"
+
+msgctxt "new_channel_note"
+msgid "It gets a key of its own. Only who has the key can read it: invite them from its page."
+msgstr "Il reçoit sa propre clé. Seul qui a la clé peut lire : invitez depuis sa page."
+
+msgctxt "make_it"
+msgid "Make"
+msgstr "Créer"
+
+msgctxt "needs_name"
+msgid "It needs a name"
+msgstr "Il faut un nom"
+
+msgctxt "link_or_key"
+msgid "Link or key"
+msgstr "Lien ou clé"
+
+msgctxt "name_from_link"
+msgid "a link has one"
+msgstr "un lien en a un"
+
+msgctxt "join_note"
+msgid "A link from a code, or a key of 32 digits. A name like #hikers is open to all who know it."
+msgstr "Un lien tiré d’un code, ou une clé de 32 chiffres. Un nom comme #hikers est ouvert à tous ceux qui le connaissent."
+
+msgctxt "bad_link"
+msgid "This is no link and no key"
+msgstr "Ce n’est ni un lien ni une clé"
+
+msgctxt "invite_note"
+msgid "Whoever scans it can read and write here."
+msgstr "Qui le scanne peut lire et écrire ici."
+
+msgctxt "copy_link"
+msgid "Copy link"
+msgstr "Copier le lien"
+
+msgctxt "node_word"
+msgid "Node"
+msgstr "Nœud"
+
+msgctxt "login"
+msgid "Login"
+msgstr "Accès"
+
+msgctxt "log_in"
+msgid "Log in"
+msgstr "Entrer"
+
+msgctxt "logins.0"
+msgid "Not yet"
+msgstr "Pas encore"
+
+msgctxt "logins.1"
+msgid "Asking…"
+msgstr "Demande…"
+
+msgctxt "logins.2"
+msgid "No answer. Password?"
+msgstr "Mot de passe refusé ?"
+
+msgctxt "logins.3"
+msgid "Logged in"
+msgstr "Connecté"
+
+msgctxt "logins.4"
+msgid "Logged in as admin"
+msgstr "Connecté comme admin"
+
+msgctxt "way_word"
+msgid "Way"
+msgstr "Chemin"
+
+msgctxt "way_unknown"
+msgid "Not known. Messages go to all."
+msgstr "Inconnu. Les messages vont à tous."
+
+msgctxt "way_runs"
+msgid "Looking for it…"
+msgstr "Recherche…"
+
+msgctxt "find_way"
+msgid "Find a way"
+msgstr "Chercher un chemin"
+
+msgctxt "forget_way"
+msgid "Forget the way"
+msgstr "Oublier le chemin"
+
+msgctxt "mesh_silent"
+msgid "No answer"
+msgstr "Pas de réponse"
+
+msgctxt "trace_done"
+msgid "There and back:"
+msgstr "Aller et retour :"
+
+msgctxt "trace_home"
+msgid "Back here"
+msgstr "De retour ici"
+
+msgctxt "status"
+msgid "Status"
+msgstr "État"
+
+msgctxt "up_for"
+msgid "on for"
+msgstr "allumé depuis"
+
+msgctxt "heard_packets"
+msgid "heard"
+msgstr "entendus"
+
+msgctxt "sent_packets"
+msgid "sent"
+msgstr "émis"
+
 msgctxt "position"
 msgid "Position"
 msgstr "Position"
@@ -6269,6 +6445,10 @@ msgctxt "reads_private.1"
 msgid " you added. Repeaters pass it on but cannot read it."
 msgstr " que vous avez ajoutées. Les répéteurs le relaient sans pouvoir le lire."
 
+msgctxt "reads_all"
+msgid "Anyone who has the channel key. Repeaters pass it on but cannot read it."
+msgstr "Qui a la clé du canal. Les répéteurs transmettent sans pouvoir lire."
+
 msgctxt "reads_public"
 msgid "Everyone near the mesh: the key of this channel is known to all."
 msgstr "Tous ceux près du mesh : la clé de ce canal est connue de tous."
@@ -6285,10 +6465,6 @@ msgctxt "channel_rows.2"
 msgid "Notify"
 msgstr "Avertir"
 
-msgctxt "channel_rows.3"
-msgid "Position"
-msgstr "Position"
-
 msgctxt "key_made.0"
 msgid "-bit, made here"
 msgstr " bits, créée ici"
@@ -6296,6 +6472,10 @@ msgstr " bits, créée ici"
 msgctxt "key_made.1"
 msgid "-bit, known to all"
 msgstr " bits, connue de tous"
+
+msgctxt "muted"
+msgid "quiet"
+msgstr "muet"
 
 msgctxt "notify.0"
 msgid "Sound"
@@ -6312,14 +6492,6 @@ msgstr "Afficher"
 msgctxt "notify.3"
 msgid "Nothing"
 msgstr "Rien"
-
-msgctxt "not_shared"
-msgid "Not shared"
-msgstr "Non partagée"
-
-msgctxt "shared"
-msgid "Shared"
-msgstr "Partagée"
 
 msgctxt "invite"
 msgid "Invite"
@@ -7174,6 +7346,23 @@ msgctxt "login_note"
 msgid "The password is asked for each time, also if the host does not take the key."
 msgstr "Le mot de passe est demandé chaque fois, aussi si l’hôte refuse la clé."
 
+msgctxt "telnet"
+msgid "Telnet, unprotected"
+msgstr "Telnet, non protégé"
+
+msgctxt "by_telnet"
+msgid " · Telnet"
+msgstr " · Telnet"
+
+msgctxt "telnet_note"
+msgid "Everybody on the way can read and change all of it, passwords too. Only for old equipment close by."
+msgstr "En chemin, chacun peut tout lire et modifier, mots de passe aussi. Seulement pour un vieil appareil tout près."
+
+#. The first line in the terminal.
+msgctxt "telnet_opens"
+msgid "Telnet: others on the way can read this."
+msgstr "Telnet : d’autres en chemin peuvent lire ceci."
+
 msgctxt "link_closed"
 msgid "Connection closed"
 msgstr "Connexion fermée"
@@ -7241,8 +7430,8 @@ msgid "The shell of this device. It reads and\nchanges nothing. Type \x1b[1mhelp
 msgstr "Le shell de cet appareil. Il lit et\nne change rien. Tapez \x1b[1mhelp\x1b[0m.\n\n"
 
 msgctxt "inside_help"
-msgid "ls [FOLDER]     what is on the card\ncd FOLDER       go there\npwd             where we are\ncat FILE        show a text\nstatus          how the device is\ndns NAME        its address\ntcp HOST PORT   does it answer?\nhttp ADDRESS    ask a web server\nclear, exit\nCtrl-C stops what runs.\n"
-msgstr "ls [DOSSIER]    ce qui est sur la SD\ncd DOSSIER      y aller\npwd             où nous sommes\ncat FICHIER     montrer un texte\nstatus          état de l'appareil\ndns NOM         son adresse\ntcp HÔTE PORT   répond-il ?\nhttp ADRESSE    demander à un site\nclear, exit\nCtrl-C arrête ce qui tourne.\n"
+msgid "ls [FOLDER]     what is on the card\ncd FOLDER       go there\npwd             where we are\ncat FILE        show a text\nstatus          how the device is\nradio           what the radios do\nlog             what has failed\ndns NAME        its address\ntcp HOST PORT   does it answer?\nhttp ADDRESS    ask a web server\nclear, exit\nCtrl-C stops what runs.\n"
+msgstr "ls [DOSSIER]    ce qui est sur la SD\ncd DOSSIER      y aller\npwd             où nous sommes\ncat FICHIER     montrer un texte\nstatus          état de l'appareil\nradio           ce que font les radios\nlog             ce qui a échoué\ndns NOM         son adresse\ntcp HÔTE PORT   répond-il ?\nhttp ADRESSE    demander à un site\nclear, exit\nCtrl-C arrête ce qui tourne.\n"
 
 msgctxt "inside_what"
 msgid "No such command. See help."
@@ -7275,6 +7464,10 @@ msgstr "La carte SD ne répond pas"
 msgctxt "inside_no_name"
 msgid "Nobody knows this name"
 msgstr "Personne ne connaît ce nom"
+
+msgctxt "inside_no_fault"
+msgid "Nothing has failed since the last start."
+msgstr "Rien n’a échoué depuis le dernier démarrage."
 
 #. In front of the time that it took.
 msgctxt "inside_open"
@@ -8921,6 +9114,18 @@ msgctxt "bad_picture"
 msgid "This picture cannot be shown"
 msgstr "Cette image ne peut être montrée"
 
+msgctxt "a_picture"
+msgid "Picture"
+msgstr "Image"
+
+msgctxt "send_picture"
+msgid "Send picture"
+msgstr "Envoyer"
+
+msgctxt "picture_goes"
+msgid "It goes small and in black and white, as you see it."
+msgstr "Elle part petite et en noir et blanc, telle que vous la voyez."
+
 msgctxt "picture_deleted"
 msgid "Picture deleted"
 msgstr "Image supprimée"
@@ -9343,10 +9548,14 @@ msgid "From a server that you choose"
 msgstr "D’un serveur que vous choisissez"
 
 msgctxt "sample_about.3"
+msgid "CSV files of the card, row by row"
+msgstr "Fichiers CSV, ligne par ligne"
+
+msgctxt "sample_about.4"
 msgid "How far, how long and how fast"
 msgstr "La distance, la durée et la vitesse"
 
-msgctxt "sample_about.4"
+msgctxt "sample_about.5"
 msgid "A game: find the fields without one"
 msgstr "Un jeu : trouver les champs sûrs"
 
@@ -9454,6 +9663,14 @@ msgstr "Vers une fonction…"
 msgctxt "go_to"
 msgid "Go to"
 msgstr "Aller à"
+
+msgctxt "replaced"
+msgid "replaced"
+msgstr "remplacés"
+
+msgctxt "go_to_number"
+msgid "A number leads to that line"
+msgstr "Un nombre mène à cette ligne"
 
 msgctxt "look_up_word"
 msgid "Look up word"
@@ -9847,6 +10064,22 @@ msgctxt "may.27"
 msgid "At a time that it sets"
 msgstr "À une heure qu’elle fixe"
 
+msgctxt "may.28"
+msgid "Ask for files"
+msgstr "Demander des fichiers"
+
+msgctxt "may.29"
+msgid "It gets only what you choose"
+msgstr "Elle ne reçoit que votre choix"
+
+msgctxt "may.30"
+msgid "Write messages"
+msgstr "Écrire des messages"
+
+msgctxt "may.31"
+msgid "Only you can send them"
+msgstr "Vous seul les envoyez"
+
 #. What it could pass on, if it may use the network as well.
 msgctxt "may_tell.0"
 msgid "your calendar"
@@ -9879,6 +10112,64 @@ msgstr "ce qu’elle entend"
 msgctxt "may_tell.12"
 msgid "what you copied"
 msgstr "ce que vous copiez"
+
+msgctxt "may_tell.14"
+msgid "the files you choose"
+msgstr "les fichiers choisis"
+
+#. What it asks on a sheet, behind the app's name: for a file, for a folder,
+#. to save, while it records, with a message.
+msgctxt "app_asks.0"
+msgid "wants a file"
+msgstr "veut un fichier"
+
+msgctxt "app_asks.1"
+msgid "wants a folder"
+msgstr "veut un dossier"
+
+msgctxt "app_asks.2"
+msgid "saves a file"
+msgstr "garde un fichier"
+
+msgctxt "app_asks.3"
+msgid "records"
+msgstr "enregistre"
+
+msgctxt "app_asks.4"
+msgid "writes a message"
+msgstr "écrit un message"
+
+msgctxt "use_word"
+msgid "Use"
+msgstr "Utiliser"
+
+msgctxt "use_folder"
+msgid "Use this folder"
+msgstr "Choisir ce dossier"
+
+msgctxt "save_here"
+msgid "Save here"
+msgstr "Garder ici"
+
+msgctxt "no_text_file"
+msgid "This is not a text"
+msgstr "Ce n’est pas un texte"
+
+msgctxt "large_text"
+msgid "It is larger than 32 KB"
+msgstr "Plus de 32 KB"
+
+msgctxt "records_why"
+msgid "It ends when you leave the app. Afterwards it is in Recorder too."
+msgstr "L’enregistrement finit quand vous quittez l’app. Il est ensuite aussi dans Dictaphone."
+
+msgctxt "to_whom"
+msgid "To"
+msgstr "À"
+
+msgctxt "own_draft"
+msgid "You have begun a message there. Send or delete it first."
+msgstr "Vous y avez commencé un message. Envoyez-le ou effacez-le d’abord."
 
 msgctxt "used"
 msgid "used"
@@ -9915,6 +10206,11 @@ msgstr "de plus"
 msgctxt "together"
 msgid "Together: it could tell"
 msgstr "Ensemble : elle pourrait dire à"
+
+#. The same if it may write messages.
+msgctxt "goes_by_you"
+msgid "It cannot use the network. A message that it writes goes only if you send it."
+msgstr "Elle ne peut pas utiliser le réseau. Un message qu’elle écrit ne part que si vous l’envoyez."
 
 msgctxt "stays_here"
 msgid "It cannot use the network: what it learns stays here."

@@ -27,6 +27,7 @@ use hand_ssh::known::{KnownHost, Verdict};
 use hand_ssh::link::{Link as Tunnel, LinkRead, LinkWrite};
 use hand_ssh::sftp::{Sftp, SftpError};
 use hand_ssh::{Client, Config, Error, Event, Memory, Open, PublicKey, Random, Terminal, Time};
+use hand_term::telnet::{ANSWER_MAX, Telnet, echo};
 use hand_ui::{Str, text};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -129,6 +130,8 @@ pub struct Target {
     pub size: (usize, usize),
     /// For the files of the host, and not for a shell.
     pub files: bool,
+    /// By Telnet and not by SSH, at least from the jump host on.
+    pub telnet: bool,
     /// No SSH at all, but one question to the network.
     pub probe: Option<Probe>,
 }
@@ -670,6 +673,9 @@ async fn connect<M: RawMutex, D: Dial, T: Time>(
         Either::First(None) => return Some(words.ssh_no_way.into()),
         Either::Second(()) => return None,
     };
+    if t.telnet && t.jump.is_none() {
+        return plain(line, (r, w), &t, words).await;
+    }
     let Buffers { input, output, window } = buffers;
     // What goes to the far host is packed twice, and needs room in both.
     let (i, o, w2) = if t.jump.is_some() { (4000, 2048, 4096) } else { (input.len(), output.len(), window.len()) };
@@ -721,6 +727,9 @@ async fn through<M: RawMutex, R: Read, W: Write, T: Time>(
     let inside = async {
         let mut client = None;
         let (r, w) = tunnel.ends();
+        if t.telnet {
+            return plain(line, (r, w), t, words).await;
+        }
         let cfg = Config::new(&t.to.at.address, t.to.at.port, &t.to.user);
         begin(&mut client, (In::<R>::Inside(r), Out::<W>::Inside(w)), time, random, memory, cfg);
         let Some(c) = &mut client else { return Some(words.ssh_bad_host.into()) };
@@ -757,6 +766,90 @@ fn told<R: Read, W: Write, T: Time, M: RawMutex>(
         }
         End::Failed(e) => Some(why(e, c.last_words(), words)),
     }
+}
+
+/// Telnet, from the first byte to the last. Why it has ended, unless the person
+/// has left it.
+async fn plain<M: RawMutex>(
+    line: &Line<M>,
+    (mut r, mut w): (impl Read, impl Write),
+    t: &Target,
+    words: &Strings,
+) -> Option<Str<48>> {
+    if t.files {
+        return Some(words.far_none.into());
+    }
+    line.tell(Link::Open);
+    line.show(words.telnet_opens.as_bytes());
+    line.show(b"\r\n");
+    let as_told = |(columns, rows): (usize, usize)| (columns as u16, rows as u16);
+    let mut telnet = Telnet::new(as_told(t.size));
+    // What has come and was not looked at yet, and what is to go.
+    let (mut came, mut at, mut len) = (Zeroizing::new([0; 256]), 0, 0);
+    let (mut out, mut waits) = (Zeroizing::new([0; 256]), 0);
+    let end = loop {
+        let fits = waits + ANSWER_MAX <= out.len();
+        let (leave, size) = line.with(|s| (s.leave, s.size.take_if(|_| fits)));
+        if leave {
+            return None;
+        }
+        if let Some(size) = size {
+            let answer = telnet.resize(as_told(size));
+            out[waits..waits + answer.len()].copy_from_slice(&answer);
+            waits += answer.len();
+        }
+        let mut seen = Zeroizing::new([0; 256]);
+        let (mut n, room) = (0, line.with(|s| s.shown.room()));
+        while at < len && n < room.min(seen.len()) && waits + ANSWER_MAX <= out.len() {
+            let (letter, answer) = telnet.hear(came[at]);
+            at += 1;
+            out[waits..waits + answer.len()].copy_from_slice(&answer);
+            waits += answer.len();
+            if let Some(b) = letter {
+                (seen[n], n) = (b, n + 1);
+            }
+        }
+        if n > 0 {
+            line.show(&seen[..n]);
+        }
+        let most = out.len() - ANSWER_MAX;
+        if waits < most {
+            let n = line.with(|s| s.typed.copy(&mut *seen));
+            let (took, more) = Telnet::say(&seen[..n], &mut out[waits..most]);
+            waits += more;
+            if !telnet.host_echoes() {
+                seen[..took].iter().for_each(|b| line.show(echo(*b)));
+            }
+            line.with(|s| s.typed.done(took));
+            if took > 0 {
+                line.news.signal(());
+            }
+        }
+        // One after the other: the two halves may share what wakes them.
+        if waits > 0 {
+            match select(w.write(&out[..waits]), line.poke.wait()).await {
+                Either::First(Ok(n)) if n > 0 => {
+                    out.copy_within(n..waits, 0);
+                    waits -= n;
+                }
+                Either::First(_) => break false,
+                Either::Second(()) => {}
+            }
+        } else if at < len {
+            // The terminal has no room, and tells when it has.
+            line.poke.wait().await;
+        } else {
+            match select(r.read(&mut *came), line.poke.wait()).await {
+                Either::First(Ok(n)) if n > 0 => (at, len) = (0, n),
+                Either::First(r) => break r.is_ok(),
+                Either::Second(()) => {}
+            }
+        }
+    };
+    if waits > 0 || line.with(|s| s.typed.len > 0) {
+        return Some(words.ssh_typing_lost.into());
+    }
+    Some(if end { Str::new() } else { words.ssh_errors[0].into() })
 }
 
 /// Not in the future: what is made there and then moved lies on the stack below

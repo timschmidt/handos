@@ -748,6 +748,10 @@ impl Cards for Lent {
         let _due = Due::soon();
         f(files.as_mut().ok_or(put::Failed::NoCard)?).await
     }
+
+    fn letter(&mut self, number: u32, at: usize, out: &mut [u8]) -> Option<usize> {
+        crate::post::LINE.try_get()?.picture(number, at, out)
+    }
 }
 
 /// The card for the maps' painter. It keeps it, but for the times when the way to a place in a file is long.

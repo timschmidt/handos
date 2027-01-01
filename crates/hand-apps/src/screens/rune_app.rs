@@ -647,11 +647,12 @@ impl Screen for Received {
         }
         // The page has room for three; more are told as a number.
         let shown = if count > 3 { 2 } else { count };
-        let (mut told, mut hosts, mut host) = (None, 0, Str::<48>::new());
+        let (mut told, mut hosts, mut host, mut writes) = (None, 0, Str::<48>::new(), false);
         for i in 0..count {
             let Some(a) = cx.sys.access(p.id, i) else { break };
             match a.what {
                 Permission::Http => (hosts, host) = (hosts + 1, a.host),
+                Permission::Messages => writes = true,
                 w if told.is_none() => told = s.may_tell.get(w as usize).copied().filter(|t| !t.is_empty()),
                 _ => {}
             }
@@ -661,6 +662,7 @@ impl Screen for Received {
                     Permission::Http => &icons::SEND,
                     Permission::Gps => &icons::LOCATE,
                     Permission::Mic => &icons::RECORD,
+                    Permission::Files => &icons::FILE,
                     _ => &icons::PERSON,
                 };
                 ui.c.image(8, y + 7, im, Ink::Black);
@@ -676,6 +678,7 @@ impl Screen for Received {
         ui.c.dots(8, y, 224, Ink::Black);
         // What it adds up to: something of the owner's, and a way out.
         let sum: Str<128> = match told {
+            _ if hosts == 0 && writes => s.goes_by_you.into(),
             _ if hosts == 0 => s.stays_here.into(),
             // It names several, or none yet.
             Some(t) if hosts > 1 || host.is_empty() => text!("{} {} {t}.", s.together, s.any_host),

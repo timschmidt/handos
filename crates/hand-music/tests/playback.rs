@@ -104,8 +104,8 @@ fn every_rate_of_a_file() {
             rig.run_ms(3000);
             assert_eq!(rig.rate, 44_100);
             let frames: usize = rig.sound().len();
-            let same = if out == 44_100 { 0 } else { n * out as usize / rate as usize };
-            let whole = if out == 44_100 { n * 44_100 / rate as usize } else { same } + 30_000;
+            let same = if out == 44_100 { 0 } else { n as u64 * u64::from(out) / u64::from(rate) };
+            let whole = if out == 44_100 { n as u64 * 44_100 / u64::from(rate) } else { same } + 30_000;
             // With a change of rate there is a rest while the clocks change.
             let rest = frames as i64 - whole as i64;
             assert!((-200..=3000).contains(&rest), "{rate}: {frames} instead of {whole}");

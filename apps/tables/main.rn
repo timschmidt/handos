@@ -1,0 +1,318 @@
+// Tables: looks into CSV files, the
+// form in which every spreadsheet can
+// save a table.
+//
+// The card belongs to the owner: they
+// choose a file, or a folder of files,
+// and the app gets only that. A row can
+// go out as a message, which they send
+// themselves.
+
+// An app can keep 28 KB between two
+// starts. A long table is cut here, and a
+// long list of files.
+const MOST = 21000;
+const NAMES = 5000;
+// A list should stay short, or it gets
+// slow.
+const ROWS = 200;
+
+pub fn start() {
+    #{
+        name: "",
+        // The first row: what stands in
+        // each column.
+        head: [],
+        // A list of cells for each row.
+        rows: [],
+        cut: false,
+        // Only rows with this are shown.
+        find: "",
+        // The row that is open.
+        at: 0,
+        // The files of a folder that the
+        // owner has chosen.
+        files: [],
+    }
+}
+
+pub fn view(s) {
+    if s.name.is_empty() {
+        return ui::page("Tables", [
+            ui::text(
+                "Open a CSV file from the card.",
+            ),
+        ])
+            .button("Open file", open_file)
+            .button("Folder", open_folder);
+    }
+    let rows = [];
+    for i in found(s) {
+        let row = s.rows[i];
+        rows.push(
+            ui::row(cell(row, 0))
+                .sub(cell(row, 1))
+                .value(cell(row, 2)),
+        );
+    }
+    let parts = [
+        ui::text(note(s, rows.len())).small(),
+        ui::list(rows)
+            .open(show)
+            .menu("Send", send_found)
+            .empty("No row has this."),
+    ];
+    ui::page(s.name, parts)
+        .button("Find", find)
+        .button("Open file", open_file)
+        .button("Folder", open_folder)
+}
+
+// The line over the list.
+fn note(s, shown) {
+    if !s.find.is_empty() {
+        return `${shown} with "${s.find}"`;
+    }
+    if s.cut || s.rows.len() > shown {
+        return `The first ${shown} rows`;
+    }
+    `${shown} rows`
+}
+
+// The numbers of the rows to show.
+fn found(s) {
+    let word = s.find.to_lowercase();
+    let all = [];
+    for i in 0..s.rows.len() {
+        if all.len() == ROWS {
+            break;
+        }
+        let fits = word.is_empty();
+        for c in s.rows[i] {
+            if fits {
+                break;
+            }
+            fits = c.to_lowercase()
+                .contains(word);
+        }
+        if fits {
+            all.push(i);
+        }
+    }
+    all
+}
+
+// Not every row is as long as the first.
+fn cell(row, i) {
+    match row.get(i) {
+        Some(text) => text,
+        None => "",
+    }
+}
+
+async fn find(s) {
+    let word = ui::input("Find", s.find)
+        .await?;
+    s.find = word.trim();
+}
+
+// ---- One row ----
+
+fn show(s, i) {
+    s.at = found(s)[i];
+    nav::open(one);
+}
+
+fn one(s) {
+    let rows = [];
+    let row = s.rows[s.at];
+    for k in 0..row.len() {
+        rows.push(
+            ui::row(row[k])
+                .sub(cell(s.head, k)),
+        );
+    }
+    ui::page(cell(row, 0), [ui::list(rows)])
+        .button("Send", send)
+}
+
+async fn send_found(s, i) {
+    s.at = found(s)[i];
+    send(s).await;
+}
+
+// "Name: Ash, Height: 4"
+async fn send(s) {
+    let text = "";
+    let row = s.rows[s.at];
+    for k in 0..row.len() {
+        if row[k].is_empty() {
+            continue;
+        }
+        if !text.is_empty() {
+            text += ", ";
+        }
+        let head = cell(s.head, k);
+        if !head.is_empty() {
+            text += `${head}: `;
+        }
+        text += row[k];
+    }
+    // Without a name the owner chooses
+    // who gets it.
+    if messages::write("", text).await {
+        ui::toast("Sent");
+    }
+}
+
+// ---- Files ----
+
+async fn open_file(s) {
+    // After Cancel there is nothing to do.
+    let f = files::open().await?;
+    take(s, f.name, f.text);
+}
+
+async fn open_folder(s) {
+    let f = files::folder().await?;
+    s.files = [];
+    let size = 0;
+    for name in f.files {
+        let end = name.to_lowercase();
+        if end.ends_with(".csv")
+            || end.ends_with(".tsv")
+        {
+            size += name.len() + 3;
+            if size > NAMES {
+                break;
+            }
+            s.files.push(name);
+        }
+    }
+    s.files.sort();
+    nav::open(folder);
+}
+
+fn folder(s) {
+    let rows = [];
+    for name in s.files {
+        rows.push(ui::row(name));
+    }
+    ui::page("Folder", [
+        ui::list(rows)
+            .open(read)
+            .empty(
+                "There is no CSV file in it.",
+            ),
+    ])
+}
+
+async fn read(s, i) {
+    let name = s.files[i];
+    // After a new start the folder has to
+    // be chosen again, and the card may be
+    // gone: the error says so.
+    match files::read(name).await {
+        Ok(text) => {
+            take(s, name, text);
+            nav::back();
+        }
+        Err(why) => ui::toast(`${why}`),
+    }
+}
+
+// Makes a table of the text.
+fn take(s, name, text) {
+    let mark = separator(text);
+    let rows = [];
+    let cut = false;
+    let size = 0;
+    let open = "";
+    for line in text.split("\n") {
+        // Between quotes a line can end
+        // without ending the row.
+        if !open.is_empty() {
+            line = `${open} ${line}`;
+        }
+        if line.split("\"").count() % 2 == 0 {
+            open = line;
+            continue;
+        }
+        open = "";
+        line = line.trim_end();
+        if line.is_empty() {
+            continue;
+        }
+        let row = cells(line, mark);
+        // Every text and every list takes
+        // 3 bytes more than its letters.
+        size += line.len() + 3
+            + row.len() * 3;
+        if size > MOST {
+            cut = true;
+            break;
+        }
+        rows.push(row);
+    }
+    let head = rows.get(0).unwrap_or([]);
+    // One column is a list, not a table.
+    if rows.len() < 2 || head.len() < 2 {
+        ui::toast("There is no table in it");
+        return;
+    }
+    rows.remove(0);
+    s.head = head;
+    s.rows = rows;
+    s.name = name;
+    s.cut = cut;
+    s.find = "";
+}
+
+// What stands between the cells: that
+// of these which the first line has most.
+fn separator(text) {
+    let line = text.split("\n").next()?;
+    let best = ",";
+    let most = 0;
+    for mark in [",", ";", "\t"] {
+        let n = line.split(mark).count();
+        if n > most {
+            best = mark;
+            most = n;
+        }
+    }
+    best
+}
+
+// A cell can stand in quotes, and a quote
+// in it is there twice: "a ""b"", c"
+fn cells(line, mark) {
+    let all = [];
+    let cell = "";
+    let first = true;
+    for piece in line.split(mark) {
+        if !first {
+            piece = `${cell}${mark}${piece}`;
+        }
+        // With an odd number of quotes the
+        // mark belongs to the cell.
+        let even = piece.split("\"")
+            .count() % 2 == 1;
+        first = even;
+        cell = if even { "" } else { piece };
+        if even {
+            all.push(plain(piece));
+        }
+    }
+    all
+}
+
+fn plain(text) {
+    let text = text.trim();
+    if !text.starts_with("\"") {
+        return text;
+    }
+    text.get(1..text.len() - 1)
+        .unwrap_or(text)
+        .replace("\"\"", "\"")
+}

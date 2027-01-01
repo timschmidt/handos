@@ -239,10 +239,18 @@ set `display.engine_mut().clean_after = 0`.
 
 `cleanup` (factory waveform, with flashing) is the exact reset.
 
+A device that sleeps without power for the panel can leave the cleaning out
+when it wakes. Before the sleep, when `sleep` has returned,
+`display.engine().stands(frame)` tells the charge of the black pixels if the
+image is settled and they are all alike. Keep that number, and have the same
+image again at the next start: `display.take_up(frame, charge).await?` goes on
+from there in place of `cleanup`. If anybody may have drawn in between, clean.
+
 ## Temperature
 
 Setting `temperature_compensation = true` reads the controller's internal
-sensor at each factory refresh (`cleanup`, `full_refresh`, `set_preset`).
+sensor at each factory refresh (`cleanup`, `full_refresh`, `set_preset`) and in
+`take_up`.
 At 15 °C and below it lengthens the pulses as the factory waveform tables do: 1.25×
 up to 15 °C, 1.8× up to 10 °C, and 2.8× at 5 °C and below. This needs an
 `SpiDevice` that supports 3-wire reads on the data line.

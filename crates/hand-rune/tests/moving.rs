@@ -391,3 +391,19 @@ pub fn view(s) {{
         }
     }
 }
+
+/// Its page is never quiet. On a PC with nothing else to do, which misses none of these 20 ms, the test of the
+/// examples in the reference waited for hours for such a one to come to rest.
+#[test]
+fn a_page_that_moves_by_itself_does_not_hold_up_the_tests() {
+    let source = r#"
+pub fn start() { #{ n: 0 } }
+pub fn view(s) { ui::page("A", [ui::text(`${s.n}`)]).every(20, step) }
+fn step(s) { s.n += 1; }
+"#;
+    app(source, |s| {
+        let begun = s.now();
+        s.settle();
+        assert!(s.now() - begun < 60_000);
+    });
+}

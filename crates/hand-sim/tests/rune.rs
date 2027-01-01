@@ -5,7 +5,6 @@
 use hand_apps::Id;
 use hand_apps::fake::Fake;
 use hand_apps::services::{Agenda, Permission, Programs, RunState, Standing, Tasks};
-use hand_rune_abi::host::CANNOT;
 use hand_rune_abi::msg::Trouble;
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_sim::pixels;
@@ -344,26 +343,6 @@ fn a_rune_that_hangs_is_replaced() {
     real_until(&mut s, "the page of another Rune", |s| {
         s.engine.as_ref().is_some_and(|e| e.process() != old) && s.stage.sys.progress().1 == RunState::Open
     });
-}
-
-/// What HandOS cannot do yet is an error for the app and never silence, and
-/// nobody is asked to permit it.
-#[test]
-fn what_cannot_be_done_is_said() {
-    let Some(mut s) = real(&Disk::new()) else { return };
-    let source = r#"pub async fn main() {
-    files::open().await;
-    println!("not reached");
-}
-"#;
-    let id = s.stage.sys.create_program("Wishes", source).unwrap();
-    s.stage.open(Id::Code, id);
-    s.stage.keys(&[Key::Command('R')]);
-    real_until(&mut s, "the output", |s| s.stage.shell.screen() == Id::Output);
-    real_until(&mut s, "the end", |s| s.stage.sys.progress().1 == RunState::Ended);
-    s.wait(300);
-    let r = s.stage.sys.report().unwrap();
-    assert_eq!(printed(&s), [CANNOT], "{:?} {:?}", r.failure, r.flaws());
 }
 
 /// Day 0 is a day like any other: the first tick counts there too.

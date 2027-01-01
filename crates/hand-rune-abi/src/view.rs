@@ -1213,6 +1213,8 @@ pub fn permission_text(p: Permission, what: &str) -> Str<160> {
         Mic => "record sound",
         Clip => "read what you copied",
         Wake => "run by itself at set times",
+        Files => return "May it ask you for files and folders of the card? It gets only what you choose.".into(),
+        Messages => return "May it write messages? Only you can send them.".into(),
     };
     text!("May it {words}?")
 }

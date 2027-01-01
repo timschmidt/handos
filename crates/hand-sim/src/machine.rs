@@ -285,7 +285,7 @@ pub struct Helpers {
     second: i64,
     /// The player.
     pub jukebox: Jukebox,
-    air: Neighbours,
+    pub air: Neighbours,
     /// There is no radio for a mesh, so nobody is heard.
     pub is_alone: bool,
     /// When we last told the others that we are here.
@@ -893,7 +893,9 @@ impl<R: Outside> Machine for Real<R> {
                 news = Some(Notice::Changed);
             }
         }
-        self.talk.set_silent(!self.rest.mesh());
+        let on = self.rest.mesh();
+        let plan = self.tune_mesh(on);
+        h.air.tune(on, plan);
         if h.introduced.is_none_or(|t| utc - t >= 1800) && self.talk.introduce(false) {
             h.introduced = Some(utc);
         }
@@ -1476,7 +1478,7 @@ impl<S: Machine> Sim<S> {
     /// Tells the system what time it is now, and lets it do what waits.
     pub fn beat(&mut self) {
         let s = &mut self.stage;
-        s.sys.look_at(s.shell.screen());
+        s.sys.look_at(s.shell.front());
         if languages::follow(&mut s.sys) {
             s.shell.notify(&mut s.sys, Notice::Changed, s.now);
         }

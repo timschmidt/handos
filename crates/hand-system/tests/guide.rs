@@ -337,6 +337,10 @@ fn what_is_not_built_is_in_the_list() {
         (Feature::Planned, EN.send_by_mesh),
         // Until the radio of the mesh sends.
         (Feature::Pref(Pref::Region), EN.region_head),
+        (Feature::App(Id::MeshRadio), EN.region_head),
+        (Feature::App(Id::MeshNode), EN.region_head),
+        (Feature::App(Id::MeshLink), EN.region_head),
+        (Feature::App(Id::ChannelAdd), EN.region_head),
         (Feature::Pref(Pref::LookForUpdates), EN.updates[0].name),
         (Feature::Pref(Pref::EarlyVersions), EN.updates[1].name),
         // Only a firmware with the feature `bluetooth` has it.

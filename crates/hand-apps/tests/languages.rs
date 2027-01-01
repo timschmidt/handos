@@ -80,7 +80,9 @@ fn worse(name: &str, scene: fn(&mut Stage), size: i32, code: &str, words: &'stat
     // Some of what lies over each other is meant so, or is there in English too.
     let kind = |f: &str| f.split(": ").next().unwrap_or("").to_string();
     let many = |of: &BTreeSet<String>, k: &str| of.iter().filter(|f| kind(f) == k).count();
-    new.retain(|f| matches!(kind(f).as_str(), "cut" | "outside") || many(&all, &kind(f)) > many(&old, &kind(f)));
+    new.retain(|f| {
+        matches!(kind(f).as_str(), "cut" | "outside" | "not filled in") || many(&all, &kind(f)) > many(&old, &kind(f))
+    });
     let texts = hand_words::texts(words).iter().copied().chain(ours.texts.iter().map(|t| t.text.as_str()));
     let known: BTreeSet<&str> = texts.flat_map(parts).collect();
     new.extend(theirs.texts.iter().filter(|t| is_short(&t.text, &known)).map(|t| format!("short: {}", t.text)));

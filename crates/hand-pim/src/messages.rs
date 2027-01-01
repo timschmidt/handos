@@ -119,9 +119,12 @@ pub struct Message<'a> {
     /// What the network needs to know it again, for example when a proof of
     /// delivery comes after a restart.
     pub data: &'a [u8],
+    /// A picture that belongs to it, as a file; or nothing. Versions that do not know it show the text.
+    pub picture: &'a [u8],
 }
 
 const DATA: u8 = 6;
+const PICTURE: u8 = 9;
 const AUTHOR: u8 = 0x41;
 const RELAY: u8 = 0x42;
 
@@ -205,6 +208,7 @@ impl<'a> Message<'a> {
             o.field(RELAY, by.as_bytes())?;
         }
         o.field(DATA, self.data)?;
+        o.field(PICTURE, self.picture)?;
         o.field(TITLES, self.title.as_bytes())?;
         o.field(TEXTS, self.text.as_bytes())?;
         Ok(o.finish())
@@ -230,6 +234,7 @@ impl<'a> Message<'a> {
                 7 => state = v.byte(),
                 RELAY => by = text(b),
                 DATA => m.data = b,
+                PICTURE => m.picture = b,
                 TITLES => m.title = text(b),
                 TEXTS => m.text = text(b),
                 _ => {}

@@ -99,6 +99,14 @@ const FORMER_MAX: usize = 3;
 /// Calls of functions inside each other, from which on it is a mistake.
 const DEEP: usize = 2000;
 
+/// A call whose reply is wanted.
+struct Slot {
+    number: u32,
+    reply: Option<Vec<u8>>,
+    /// Who waits for it.
+    waits: Option<Waker>,
+}
+
 /// What native functions share with the engine.
 pub(crate) struct Shared<'a> {
     pub port: &'a dyn Port,
@@ -110,7 +118,7 @@ pub(crate) struct Shared<'a> {
     out: RefCell<Vec<u8>>,
     inbox: RefCell<Vec<u8>>,
     number: Cell<u32>,
-    replies: RefCell<Vec<(u32, Option<Vec<u8>>)>>,
+    replies: RefCell<Vec<Slot>>,
     /// Events, and the page on which they happened, by its number.
     events: RefCell<VecDeque<(Vec<u8>, u32)>>,
     /// Pages sent, and the last one that is on the screen.
@@ -303,7 +311,7 @@ impl<'a> Shared<'a> {
         })
         .map_err(|_| crate::api::fail("That is too long to be sent"))?;
         if reply {
-            self.replies.borrow_mut().push((number, None));
+            self.replies.borrow_mut().push(Slot { number, reply: None, waits: None });
         }
         Ok(number)
     }
@@ -333,8 +341,20 @@ impl<'a> Shared<'a> {
 
     pub fn take_reply(&self, number: u32) -> Option<Vec<u8>> {
         let mut all = self.replies.borrow_mut();
-        let i = all.iter().position(|r| r.0 == number && r.1.is_some())?;
-        all.swap_remove(i).1
+        let i = all.iter().position(|r| r.number == number && r.reply.is_some())?;
+        all.swap_remove(i).reply
+    }
+
+    /// The same for something that waits. `join` looks again only at those of
+    /// its futures that were woken, so the reply does that.
+    pub fn poll_reply(&self, number: u32, cx: &Cx<'_>) -> Poll<Vec<u8>> {
+        if let Some(reply) = self.take_reply(number) {
+            return Poll::Ready(reply);
+        }
+        if let Some(slot) = self.replies.borrow_mut().iter_mut().find(|s| s.number == number) {
+            slot.waits = Some(cx.waker().clone());
+        }
+        Poll::Pending
     }
 
     /// Sorts everything that has come. True if there was something.
@@ -366,8 +386,13 @@ impl<'a> Shared<'a> {
                 }
                 to_rune::REPLY => {
                     let number = r.u32().unwrap_or(0);
-                    if let Some(slot) = self.replies.borrow_mut().iter_mut().find(|s| s.0 == number) {
-                        slot.1 = Some(r.rest().into());
+                    let mut waits = None;
+                    if let Some(slot) = self.replies.borrow_mut().iter_mut().find(|s| s.number == number) {
+                        slot.reply = Some(r.rest().into());
+                        waits = slot.waits.take();
+                    }
+                    if let Some(w) = waits {
+                        w.wake();
                     }
                 }
                 to_rune::SHOWN => self.on_screen.set(self.sent_pages.get()),
@@ -401,6 +426,11 @@ impl<'a> Shared<'a> {
 
     /// An error that ends the handler and is shown to the owner, not one that
     /// ends the app.
+    /// A line of the console: it changes and shows nothing.
+    pub fn only_reads(&self) -> bool {
+        self.only_reads
+    }
+
     pub fn refuse(&self, why: &str) -> VmError {
         *self.refusal.borrow_mut() = Some(why.into());
         env::condemn();
@@ -892,8 +922,15 @@ fn compile(s: &Shared<'_>, context: &rune::Context, uses: &mut Uses, run: &Run<'
     let out = |e: rune::alloc::Error| {
         _ = env::was_refused();
         env::limit(None);
-        let text = format!("The program is too large for the device: {e}");
-        s.problem(&Problem { trouble: Trouble::Memory, file: run.file, text: &text, ..Problem::default() });
+        // Whoever is to end gets no memory any more: then it is not the size.
+        let text = match s.halted.get() {
+            Some(Trouble::Stopped) => return Failed,
+            halted => condemned(halted, false, false).map_or_else(
+                || (Trouble::Memory, format!("The program is too large for the device: {e}")),
+                |(t, m)| (t, m.into()),
+            ),
+        };
+        s.problem(&Problem { trouble: text.0, file: run.file, text: &text.1, ..Problem::default() });
         Failed
     };
     let mut sources = Sources::new();

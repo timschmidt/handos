@@ -550,6 +550,19 @@ impl Pictures for Fake {
             })
         })
     }
+    fn mail_picture(&self, _: usize, _: u8) -> Option<(i32, i32)> {
+        Some((168, 165))
+    }
+    fn mail_picture_row(&self, y: i32) -> [u32; 6] {
+        let row = self.picture_row(0, Look::WHOLE, y * PICTURE.1 / 165);
+        core::array::from_fn(|i| row[i] & if i < 5 { u32::MAX } else { 0xff << 24 })
+    }
+    fn letter_picture(&self, _: u32) -> Option<bool> {
+        Some(true)
+    }
+    fn letter_picture_row(&self, y: i32) -> [u32; 8] {
+        self.picture_row(1, Look::WHOLE, y)
+    }
     fn set_lock_picture(&mut self, i: usize, look: Look) -> bool {
         self.media.on_lock = Some((i, look));
         true

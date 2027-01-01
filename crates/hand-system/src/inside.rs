@@ -31,9 +31,18 @@ enum Job {
     Show(Option<File>),
 }
 
+/// What is known where the radios, the battery and the last crash are.
+#[derive(Clone, Copy)]
+pub(crate) enum Tell {
+    Status,
+    Radios,
+    /// What has failed.
+    Faults,
+}
+
 /// What somebody else has to say or do.
 pub(crate) enum Ask {
-    Status,
+    Tell(Tell),
     Probe(Probe, hosts::Place, Str<64>),
     /// What was asked about is not wanted any more.
     Stop,
@@ -380,9 +389,13 @@ impl Inside {
                 return Ok(None);
             }
             "exit" => return Ok(Some(Next::Exit)),
-            "status" => {
+            "status" | "radio" | "log" => {
                 self.waits = true;
-                return Ok(Some(Next::Ask(Ask::Status)));
+                return Ok(Some(Next::Ask(Ask::Tell(match word {
+                    "status" => Tell::Status,
+                    "radio" => Tell::Radios,
+                    _ => Tell::Faults,
+                }))));
             }
             "ls" | "cd" | "cat" => {
                 if !card {

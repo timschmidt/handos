@@ -245,7 +245,20 @@ impl NewProject {
         let t = &TEMPLATES[self.on];
         let name = if self.name.trim().is_empty() { t.name } else { self.name.trim() };
         match cx.sys.create_program(name, t.text) {
-            Some(id) => Nav::Replace(Id::Code, id),
+            Some(id) => {
+                // The page has the name of the app, not that of the template.
+                // What means something else in a text of Rune stays out.
+                let (old, new): (Str<48>, Str<48>) = (text!("ui::page(\"{}\"", t.name), text!("ui::page(\"{}\"", name));
+                if name != t.name && !name.contains(['"', '\\']) && cx.sys.edit_program(id) {
+                    cx.sys.workshop(&mut |w| {
+                        // A template has room for it.
+                        _ = w.ed.replace_all(&old, &new, hand_edit::Find { case: true, word: false });
+                        w.ed.go_line(0, 0);
+                        w.changed(false);
+                    });
+                }
+                Nav::Replace(Id::Code, id)
+            }
             None => {
                 cx.toast(cx.s.store_full);
                 Nav::Stay
@@ -313,7 +326,7 @@ pub struct Samples {
 
 impl Screen for Samples {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
-        const TILE: i32 = 42;
+        const TILE: i32 = 38;
         let s = cx.s;
         ui.title_back(s.samples);
         let area = Rect::new(0, CONTENT.y, CONTENT.w, TILE * SAMPLES.len() as i32);
@@ -323,18 +336,18 @@ impl Screen for Samples {
             if on {
                 c.fill(r, Ink::Black);
             }
-            crate::workshop::draw_icon(c, 8, r.y + 5, app.icon, ink);
-            c.label(50, r.y + 9, 130, name, &UI_BOLD, ink);
+            crate::workshop::draw_icon(c, 8, r.y + 3, app.icon, ink);
+            c.label(50, r.y + 7, 130, name, &UI_BOLD, ink);
             let have = (0..cx.sys.programs()).filter_map(|i| cx.sys.program(i)).any(|p| !p.foreign && p.name == name);
             if have {
-                c.label_right(232, r.y + 9, 48, s.sample_yours, &SMALL, ink);
+                c.label_right(232, r.y + 7, 48, s.sample_yours, &SMALL, ink);
             }
-            c.label(50, r.y + 25, 182, s.sample_about.get(i).copied().unwrap_or(""), &SMALL, ink);
+            c.label(50, r.y + 23, 182, s.sample_about.get(i).copied().unwrap_or(""), &SMALL, ink);
             if !on {
                 c.dots(8, r.bottom() - 1, 224, Ink::Black);
             }
         });
-        ui.c.prose((8, area.bottom() + 10), 224, 13, s.samples_note, &SMALL, Ink::Black, BAR_TOP);
+        ui.c.prose((8, area.bottom() + 8), 224, 13, s.samples_note, &SMALL, Ink::Black, BAR_TOP);
         if ui.bar().left(s.sample_add) {
             event = Some(ListEvent::Open(self.list.sel()));
         }

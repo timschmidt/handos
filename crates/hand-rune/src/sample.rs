@@ -78,6 +78,8 @@ enum Reply {
     Cancelled,
     Done,
     File,
+    Folder,
+    Read,
     Here,
     Recorded,
     Fetched(u16, String),
@@ -229,11 +231,13 @@ impl Hand {
             Reply::Cancelled => Answer::Cancelled,
             Reply::Done => Answer::Done,
             Reply::File => Answer::File { name: &self.file.0, text: &self.file.1 },
+            Reply::Folder => Answer::Folder { name: "Trees", files: &self.file.0 },
+            Reply::Read => Answer::Text(&self.file.1),
             Reply::Here => match self.place {
                 Some(p) => Answer::Place(p),
                 None => Answer::Failed("No satellites are in sight"),
             },
-            Reply::Recorded => Answer::Recorded("rec-1.wav"),
+            Reply::Recorded => Answer::Text("rec-1.wav"),
             Reply::Fetched(status, text) => Answer::Fetched { status: *status, text },
             Reply::Failed(why) => Answer::Failed(why),
         };
@@ -444,6 +448,9 @@ impl Services for Hand {
         self.log.push(format!("begin {what:?}"));
         let reply = match what {
             Later::OpenFile => Reply::File,
+            Later::OpenFolder => Reply::Folder,
+            Later::ReadFile { name } if name == self.file.0 => Reply::Read,
+            Later::ReadFile { .. } => Reply::Failed("There is no such file in the folder"),
             Later::SaveFile { .. } => Reply::Done,
             Later::Position => Reply::Here,
             Later::Record { .. } => Reply::Recorded,

@@ -61,14 +61,15 @@ hand-rune-abi = { path = "../hand-rune-abi" }
 hand-blue = { path = "../hand-blue" }
 hand-hid = { path = "../hand-hid" }
 hand-music = { path = "../hand-music" }
-hand-meshcore = { path = "../hand-meshcore" }
+hand-meshcore = { path = "../hand-meshcore", features = ["server"] }
+hand-radio = { path = "../hand-radio" }
 hand-term = { path = "../hand-term" }
 hand-map = { path = "../hand-map" }
 hand-games = { path = "../hand-games" }
 hand-net = { path = "../hand-net" }
 hand-pim = { path = "../hand-pim" }
 hand-update = { path = "../hand-update" }
-hand-system = { path = "../hand-system", features = ["card-reader", "cellular", "pq", "tls"] }
+hand-system = { path = "../hand-system", features = ["card-reader", "cellular", "mesh-sends", "pq", "tls"] }
 hand-fs = { path = "../hand-fs", features = ["std"] }
 hand-recorder = { path = "../hand-recorder" }
 hand-ssh = { path = "../hand-ssh" }

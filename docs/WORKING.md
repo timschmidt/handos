@@ -18,7 +18,8 @@ Rules for everyone who changes this repository, people and agents alike. The pla
 - **Privacy:** no names, addresses, serial numbers, home paths or desk photographs in the repository or in requests to outside services.
 - **Disk:** use the shared `target` folders. Only a second copy of the source, such as a worktree, needs a target folder of its own: cargo gives both the same file names and would mix old code into everybody's builds. Touch what you copy into it, or cargo takes older files for built already. Delete that folder afterwards. Scratch files go into a subfolder of your own, and you delete them by name, not by pattern. Delete downloads, captures and scratch files when done. Never delete what you did not make.
 - **Processor:** others work on this PC too. Start builds and long tests with `nice -n 15` and `-j 4`, one at a time per worker. Times measured on a busy PC do not count.
-- **Git:** only the coordinator commits and pushes.
+- **Git:** whoever works in the owner's folder leaves committing and pushing to the coordinator. Everybody else sends a pull request: [CONTRIBUTING](../CONTRIBUTING.md).
+- **A fault that reached the owner** gets a line in [regressions](regressions.md), with the test that guards it.
 - **Report** what was done, how it was checked, and what is not known or not finished.
 
 ## Long tests
@@ -34,6 +35,27 @@ cargo xtask coverage hand-pim     # what no test on the PC has run; without a na
 - `cuts` cuts the flash within a page and within an erase, a card only between two blocks of 512 bytes: no FAT without a journal survives half a block.
 - A soak works with a copy of its program, so others can build meanwhile. Three targets run at the same time; `--jobs` changes that.
 - `coverage` takes some GB in `target/coverage`. It does not see the workspaces of Rune and of the firmware.
+
+## 32 bits, and Miri
+
+The device has a `usize` of 32 bits, a PC one of 64. The gate's step `bits32` runs the tests of the crates that reckon with sizes and offsets once more as a program of 32 bits. It needs no library of the PC, only
+
+```sh
+rustup target add i686-unknown-linux-musl
+cargo xtask gate bits32
+```
+
+- A new crate that reads files, packets or stores goes into the list in `xtask/src/gate/small.rs`.
+- Miri finds what `unsafe` does wrong without a crash. Only `uc8253` and `hand-rune` have any that runs on the device. It wants a nightly compiler with `miri` and `rust-src`, and takes some thousand times as long, so name the tests. The first line below takes some minutes; the second took an hour on a busy PC, as Rune first makes its whole language ready:
+
+  ```sh
+  cargo +nightly miri test -p uc8253 --lib encode_reversed_reverses_rows
+  (cd crates/hand-rune && MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri test --test engine a_script_prints)
+  ```
+
+## On GitHub
+
+`.github/workflows/gate.yml` runs the gate for each pull request and for main, and publishes nothing. Four machines share the work: the tests of the PC; those in 32 bits; the firmware's source, with licences and made files; and its seven images. `design` is not among them, as another Pillow draws other pixels: run it at home, like everything on the device. `.github/esp-toolchain.sh` fetches the compiler for the ESP32-S3 by name and SHA-256; whoever takes a newer one changes it there too.
 
 ## The page Try
 
@@ -142,6 +164,6 @@ python3 tools/install.py $B/handos --rune rune.bin
   - In the simulator: `cargo run -p hand-sim`, F5 puts in a computer and takes it away, and for a unit `--unit --card-reader`. It has nothing to do with the USB of the PC.
   - The drive calls itself 303A:4002, which Espressif's library uses for any drive. A release needs a number of its own: Espressif gives them out.
 - **The modem of the 4G model is in no usual firmware.** Its driver is `crates/hand-cell`, what serves it is `crates/hand-system/src/cell.rs` and `fw/src/cell.rs`, all behind the feature `cellular`, and `check_cell.py` looks for it in the finished firmware. Switching the modem on is transmitting: ask the owner of the device first. With the feature the device makes no sound before the model is chosen, and what pins 7, 8, 9 and 41 are for stays as it is until the next start. The simulator is built with it, and `crates/hand-sim/tests/phone.rs` goes through the screens with a modem that is none, from `crates/hand-cell/tests/fake`; the window has no modem.
-- **LoRa only listens.** The code that sends is behind the feature `transmit` of `hand-radio`, which no firmware has: `fw/src/lora.rs` does not compile with it, a test in xtask forbids it in `fw/Cargo.toml` but for the bench's `lora-trial` (three fixed test packets, no mesh, never in a release), and `check_radio.py` looks at the finished firmware. Under the driver lies a lock (`crates/hand-radio/src/lock.rs`) that lets the commands of a receiver through and nothing else. Whoever adds a command there says why it is harmless. On the console, `lora look` switches the chip on, asks it who it is and switches it off; `lora` tells what was heard, while the owner has the radio on; `lora floor` how loud it is on some frequencies; `lora compare` the same without breaks and in turns with sleep.
+- **LoRa only listens.** The code that sends is behind the feature `transmit` of `hand-radio`, which no firmware has: `fw/src/lora.rs` does not compile with it, a test in xtask forbids it in `fw/Cargo.toml` but for the bench's `lora-trial` (three fixed test packets, no mesh, never in a release), and `check_radio.py` looks at the finished firmware. Under the driver lies a lock (`crates/hand-radio/src/lock.rs`) that lets the commands of a receiver through and nothing else. Whoever adds a command there says why it is harmless. On the console, `lora look` switches the chip on, asks it who it is and switches it off; `lora` tells what was heard, while the owner has the radio on; `lora floor` how loud it is on some frequencies; `lora compare` the same without breaks and in turns with sleep. The pages and the rules of a radio that sends (regions, channels, rooms, ways) are behind `mesh-sends` of `hand-system` and `hand-apps`. Only the simulator has it, and it sends nothing by itself: whoever builds a firmware with it still needs a driver that can send, and the owner's yes.
 - `python3 tools/bench.py do state probe` asks the device; `shot FILE` fetches its screen.
 - `python3 tools/bench.py put FILE /Music/Song.mp3` writes a file to the card in the unit, whole or not at all, and replaces nothing. The path is ASCII, 100 characters at most.

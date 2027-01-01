@@ -307,12 +307,20 @@ mod tests {
             let (b, mut v) = (Bench::new(), Box::new(Voice::new()));
             b.line.set_lexicon(before.then(Lexicon::builtin));
             b.line.say(&text, 40, 1.);
+            // The voice is done a quarter of a second before all is said.
+            let after = Cell::new(0);
             b.run(&mut v, |n| {
-                assert_eq!(b.line.has_lexicon_out(), before && (!taken || n < 41), "{n}");
+                let wanted = before && (!taken || n < 41);
+                if b.line.has_lexicon_out() {
+                    assert!(wanted && after.get() == 0, "{n}");
+                } else if wanted {
+                    after.set(after.get() + 1);
+                }
                 if taken && n == 40 {
                     b.line.set_lexicon(None);
                 }
             });
+            assert!(after.get() < 15, "{}", after.get());
             assert!(!b.line.has_lexicon_out());
             b.mono()
         };

@@ -25,17 +25,17 @@ HandOS runs on one device so far: **a V1.1 board of the audio model.** Nothing e
 | **E-paper** (UC8253) | Everything you see. A driver of its own draws 30 pictures a second | Yes, measured |
 | **Touch** | Taps, drags and holds. Every action has a key too | Yes |
 | **Keyboard** (TCA8418) | Typing, shortcuts, arrows | Yes |
-| **Light of the keys** | On while you use it, in the dark | Yes |
+| **Light of the keys** | On while you use it, or never, as you choose | Yes |
 | **Light of the screen** | None was found on this device. Read by daylight or a lamp | There is none |
 | **Wi-Fi** | Time, messages, terminal, maps, the web for your own apps | Yes, in one network. Not with WPA3 alone |
 | **Bluetooth LE** | Keyboards, in a special build only | With a computer that played one |
-| **LoRa** (SX1262) | Listens to MeshCore. It cannot send: that code is in no firmware | It has heard one packet |
+| **LoRa** (SX1262) | Listens to MeshCore. It cannot send: that code is not in the firmware | It has heard one packet. A build of its own has sent three for a test, and nobody knows how far they went |
 | **GPS** (MIA-M10Q) | Position, tracks, time | Satellites heard. No track recorded yet |
-| **Memory card** | Maps, music, books, pictures, files; FAT32 and exFAT | Yes. Formatting one was not |
+| **Memory card** | Maps, music, books, pictures, files, backups; FAT32 and exFAT | Yes, with one card. Formatting one was not |
 | **Sound** (PCM5102A, audio model) | Music, alarms, a screen reader, through headphones; the board has no speaker | It ran, nobody has listened |
 | **Microphone** | Recorder | Nothing recorded yet |
 | **Motion sensor** (BHI260AP) | Steps, light on pick-up | It wakes the device. Steps were not checked |
-| **Motor** | Alarms, a short tick for a hold | Yes |
+| **Motor** | Alarms, and apps of your own | Yes |
 | **Charger** (BQ25896) | HandOS lowers its limits first of all, as the chip's own are too high for this battery. **It does not charge yet** | The limits, yes |
 | **Battery gauge** (BQ27220) | Charge, use by app | Yes |
 | **USB** | Power, sync with a computer, installing | Yes. Not as a card reader |

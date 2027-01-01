@@ -52,3 +52,5 @@ Whoever changes `de.po` keeps to these, so that a thing has one name on all scre
 | permission | Recht | |
 | undo | Rückgängig | |
 | cannot be brought back | lässt sich nicht zurückholen | |
+| trace, way (of the mesh) | Spur, Weg | |
+| to announce | ankündigen | |

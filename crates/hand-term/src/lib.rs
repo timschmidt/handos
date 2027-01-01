@@ -26,6 +26,7 @@
 //! - [`Unit`]: selecting and copying.
 //! - [`Look`], [`Surface`], [`Face`]: drawing.
 //! - [`color`]: how colours become ink.
+//! - [`telnet`]: the orders between the letters of a connection without SSH.
 //!
 //! The control sequences are parsed by the `vte` crate. The terminfo entry is
 //! in `terminfo/handos.ti`; see [`TERM`] for the name to announce.
@@ -47,6 +48,7 @@ mod history;
 mod keys;
 mod select;
 mod shapes;
+pub mod telnet;
 mod term;
 mod width;
 

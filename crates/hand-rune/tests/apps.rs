@@ -273,6 +273,7 @@ fn gpx() -> String {
 fn track() {
     app("track", Hand::default(), |s| {
         s.session.event(Act::Button(1));
+        allow(s, Permission::Files);
         // The invented picker gives a file without a track.
         assert!(s.until(|s| s.toast.as_deref() == Some("There is no track in it")), "{:?}", s.toast);
         s.hand.file = ("Ridge walk.gpx".into(), gpx());
@@ -297,6 +298,70 @@ fn track() {
         s.settle();
         s.session.event(Act::Button(0));
         assert!(s.until(|s| s.toast.as_deref() == Some("Too short to keep")), "{:?}", s.toast);
+    });
+}
+
+/// The owner allows what the app asks for.
+fn allow(s: &mut Stage<'_>, p: Permission) {
+    let asked = |s: &Stage<'_>| {
+        s.session.question().is_some_and(|q| matches!(q.what, Asked::Permit { permission, .. } if permission == p))
+    };
+    assert!(s.until(|s| asked(s)), "{} {:?} {:?}", s.text(), s.hand.problems, s.toast);
+    s.session.agree(&mut s.hand, true);
+}
+
+#[test]
+fn tables() {
+    let sheet = "Name;Height;Where\r\n\"Ash; old\";4;\"by \"\"the\"\" gate\"\r\n\r\nBirch;\r\n\"Two\nlines\";1;;x\r\n";
+    app("tables", Hand::default(), |s| {
+        s.hand.file = ("trees.csv".into(), sheet.into());
+        s.session.event(Act::Button(0));
+        allow(s, Permission::Files);
+        assert!(s.until(|s| s.text().contains("= trees.csv\n3 rows\n")), "{}", s.text());
+        let text = s.text();
+        assert!(text.contains("Ash; old / 4 = by \"the\" gate") && text.contains("\nBirch\n"), "{text}");
+        picture(s, "tables");
+        // Each cell with the name of its column; the last one has none.
+        s.session.event(Act::Open(1, 2));
+        assert!(s.until(|s| s.text().contains("= Two lines")), "{}", s.text());
+        s.session.event(Act::Back);
+        assert!(s.until(|s| s.text().contains("3 rows")));
+        s.session.event(Act::Open(1, 0));
+        assert!(s.until(|s| s.text().contains("by \"the\" gate / Where")), "{}", s.text());
+        picture(s, "tables-row");
+        s.session.event(Act::Button(0));
+        allow(s, Permission::Messages);
+        // The sheet shows it, for the owner to choose who gets it. This one
+        // does not want to, and then the app says nothing.
+        let text = format!("{:?}", "Name: Ash; old, Height: 4, Where: by \"the\" gate");
+        assert!(s.until(|s| s.hand.log.iter().any(|l| l.contains(&text))), "{:?}", s.hand.log);
+        s.settle();
+        assert_eq!(s.toast, None);
+        s.session.event(Act::Back);
+        assert!(s.until(|s| s.text().contains("3 rows")));
+        // What is no table changes nothing.
+        s.hand.file = ("a.csv".into(), "only one line".into());
+        s.session.event(Act::Button(1));
+        assert!(
+            s.until(|s| s.toast.as_deref() == Some("There is no table in it")),
+            "{:?} {} {:?}",
+            s.toast,
+            s.text(),
+            s.hand.problems
+        );
+        // A folder, and a file in it: as long as one can be.
+        let long: String = (0..).map(|i| format!("{i},Tree {i},{}\n", i * 7)).take(1700).collect();
+        assert!(long.len() <= 32 << 10, "{}", long.len());
+        s.hand.file = ("long.CSV".into(), format!("No,Name,Height\n{long}"));
+        s.session.event(Act::Button(2));
+        assert!(s.until(|s| s.text().contains("= Folder\nlong.CSV")), "{}", s.text());
+        s.session.event(Act::Open(0, 0));
+        assert!(s.until(|s| s.text().contains("= long.CSV\nThe first 200 rows")), "{}", s.text());
+        assert!(s.text().contains("1 / Tree 1 = 7"));
+        // Nothing but short cells costs the most, and it still fits.
+        s.hand.file = ("short.csv".into(), "a,b,c,d,e,f,g,h\n".repeat(2000));
+        s.session.event(Act::Button(1));
+        assert!(s.until(|s| s.text().contains("= short.csv\nThe first 200 rows")), "{}", s.text());
     });
 }
 

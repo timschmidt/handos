@@ -12,7 +12,7 @@ What the messages mean:
 - *cannot be compared*: `==` stops the program for some values of different kinds, such as an object and `()`. Ask first, see [What kind of value is it?](types).
 - *got nothing to show*: a function gave `()`, because there is a `;` behind its last line, or an `if` without `else`.
 - *The state has … KB*: see [How large an app can be](limits).
-- *Wrong number of arguments*: look at the function's page.
+- *Wrong number of arguments*: look at the function's page. If it is a function of yours that HandOS calls: a button and a line of the page's menu give it only the state, a row also its number.
 - *Numerical overflow*, *Numerical underflow* or *Division by zero*: often `list.len() - 1` with an empty list; see [Numbers](numbers).
 
 When there is no message:

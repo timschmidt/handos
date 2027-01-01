@@ -3,7 +3,8 @@
 use crate::Target;
 use crate::damage::Dice as Chance;
 use crate::samples::unhex;
-use hand_meshcore::model::Signal;
+use hand_meshcore::model::{Kind as Role, Signal};
+use hand_meshcore::server::Server;
 use hand_meshcore::{Channel, Contact, Reach, Request, Status, uri};
 use hand_rns::announce::{Announce, Contents, Stamp};
 use hand_rns::channel::{Channel as Stream, Piece};
@@ -35,12 +36,16 @@ const RNS: &str = include_str!("../../hand-rns/tests/vectors.txt");
 pub fn targets() -> Vec<Target> {
     vec![
         Target { name: "meshcore-air", samples: talk, most: 300, words: &[], run: meshcore },
+        Target { name: "meshcore-room", samples: visits, most: 300, words: &[], run: room },
         Target {
             name: "meshcore-text",
             samples: cards,
             most: 1 << 10,
             words: &[
                 b"meshcore://",
+                b"#",
+                b"public",
+                b"9cd8fcf22a47333b591d96a2b848b73f",
                 b"channel/add?",
                 b"contact/add?",
                 b"&name=",
@@ -133,6 +138,61 @@ fn meshcore(data: &[u8]) {
     hear(data, &mut bob);
 }
 
+/// A person, and a room that they know by its advert.
+fn visitor() -> (Mine, Server, Vec<u8>) {
+    let mut room = Server::new(air::identity(21), "Hut", Role::Room, "chief", "guest");
+    room.advertise(200_000, now(200_000).unix);
+    let mut b = [0; hand_meshcore::MAX_PACKET];
+    let n = (0..100).find_map(|i| room.outgoing(200_000 + i * 100, &mut b)).expect("it says that it is there");
+    (person("Ann", 11), room, b[..n].to_vec())
+}
+
+/// What a person sends to a room: the login, a question, a post and a trace.
+fn visits() -> Vec<Vec<u8>> {
+    let (mut ann, mut room, hello) = visitor();
+    let signal = Signal { rssi_dbm: -90, snr_quarter_db: 20 };
+    let (mut all, mut b) = (Vec::new(), [0; hand_meshcore::MAX_PACKET]);
+    ann.hear(201_000, &hello, signal);
+    let to = ann.id("Hut");
+    for (i, ms) in (210_000..).step_by(10_000).take(5).enumerate() {
+        _ = match i {
+            0 => ann.node.log_in(now(ms), to, "guest").is_ok(),
+            1 => ann.node.request(now(ms), to, Request::Status).is_ok(),
+            2 => ann.node.send_text(now(ms), to, "text for the room").is_ok(),
+            3 => ann.node.trace(now(ms), to).is_ok(),
+            _ => ann.node.discover(now(ms)).is_ok(),
+        };
+        for ms in (ms..ms + 8_000).step_by(100) {
+            if let Some(raw) = ann.step(ms, false) {
+                room.receive(ms, now(ms).unix, &raw, 20);
+                ann.sent(ms, air::airtime_us(raw.len()));
+                all.push(raw);
+            }
+            room.tick(ms, now(ms).unix);
+            if let Some(n) = room.outgoing(ms, &mut b) {
+                ann.hear(ms, &b[..n], signal);
+            }
+        }
+    }
+    assert!(all.len() > 4 && room.posts().count() > 0, "{} packets", all.len());
+    all
+}
+
+/// The room of the simulator takes what comes, too: another device may send it anything.
+fn room(data: &[u8]) {
+    static VISITS: LazyLock<Vec<Vec<u8>>> = LazyLock::new(visits);
+    let (_, mut room, _) = visitor();
+    let mut b = [0; hand_meshcore::MAX_PACKET];
+    for (i, raw) in [data, &VISITS[0], data, &VISITS[2], data].into_iter().enumerate() {
+        let ms = 210_000 + i as u64 * 10_000;
+        room.receive(ms, now(ms).unix, raw, 20);
+        for ms in (ms..ms + 3_000).step_by(300) {
+            room.tick(ms, now(ms).unix);
+            _ = room.outgoing(ms, &mut b);
+        }
+    }
+}
+
 fn cards() -> Vec<Vec<u8>> {
     let (mut a, mut b) = (String::new(), String::new());
     Channel::new("Hike & more", &[5; 16]).write_uri(&mut a).expect("a string takes all");
@@ -158,6 +218,14 @@ fn card(data: &[u8]) {
     if let Some(c) = data.first_chunk().and_then(Contact::from_bytes) {
         _ = c.card();
         assert!(Contact::from_bytes(&c.to_bytes()).is_some_and(|b| b.path == c.path));
+    }
+    // What somebody types, and with a name that they gave.
+    for name in ["", "Hike"] {
+        if let Some(c) = hand_system::talk::channel_key(text.trim(), name) {
+            out.clear();
+            c.write_uri(&mut out).expect("a string takes all");
+            assert!(Channel::from_uri(&out).is_some_and(|b| b.key() == c.key()), "{out}");
+        }
     }
     _ = (Status::parse(data), uri::region_key(&text));
 }
@@ -225,6 +293,8 @@ fn contents() -> Vec<Vec<u8>> {
         b"\x92\xc4\x10abcdefghijklmnop\x82\xa1a\x01\xa1b\x93\x01\x02\x03".to_vec(),
         offer.concat(),
         [&[1; 96][..], b"\x94\xcb\x41\xda\xcb\x73\xc5\xf9\x5b\x63\xc4\x01T\xc4\x02hi\x81\x01\xc4\x01x"].concat(),
+        [&lxmf::png_field(30)[..], &[7; 30]].concat(),
+        b"\x82\x05\x91\xa1x\x06\x92\xa3png\xc4\x03abc".to_vec(),
         [&[0; 7][..], &[1; 60]].concat(),
         [&[0xff; 5][..], &[1; 60]].concat(),
         unhex(packed),
@@ -262,6 +332,10 @@ fn content(data: &[u8]) {
         post::Held::parse(data).map(|h| h.ids().count()),
         post::parcels(data).map(Iterator::count),
     );
+    if let Some(p) = lxmf::picture(data) {
+        // A piece of what came, and never nothing.
+        assert!(!p.is_empty() && data.as_ptr_range().contains(&p.as_ptr()) && p.len() < data.len());
+    }
     _ = Stream::<1, 1>::new().receive(data).is_ok();
     let mut dice = Dice(3);
     let (mut buf, mut sent) = ([0; 2000], vec![0; buffer_len(LONG)]);

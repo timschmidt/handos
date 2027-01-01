@@ -7,10 +7,15 @@ This is the short form. The [log for developers](../../docs/STATUS.md) has every
 ## 2027-01-01
 
 - **HandOS speaks German and French** if you want: [Settings, Language & region, Language](../../docs/guide/first-start.md#the-language). And the keyboard types ä, é and ß. In the simulator; not yet tried on the device.
+- **Home is there 2.5 seconds after switching on,** without any flashing; until now it took 5.4. After an update, a crash or an empty battery the display is still cleaned first. Seen on the device.
 - **On the page [Try it](../try/try.html) ghosting is a choice:** a switch under the device shows every picture clean, and the browser remembers it.
 - **Maps of whole regions with two commands:** `cargo xtask maps get michigan` downloads and builds one, `cargo xtask maps send michigan` copies it onto the card. Michigan has 191 MB.
-- **Backups onto the card, and back again.** One each night, or at once. On the device one came by itself, and going back to one worked.
-- **Files of another computer by SFTP,** both ways, in the terminal. On the device, with a server in the same network.
+- **Backups onto the card, and back again.** One each night, or at once, which took 20 seconds. On the device one came by itself, and going back to one worked: a note written afterwards was gone, all else was there.
+- **Telnet in the terminal,** for old equipment in your own network or behind a jump host. In the simulator.
+- **Files of another computer by SFTP,** both ways, in the terminal. On the device, with a server in the same network, and with two connections at once.
+- **The shell of the device itself** lists folders, shows files and asks the network. On the device.
+- **Pictures can be brought closer, turned,** and put on the lock page. On the device.
+- **After a crash the device restarts by itself** and keeps the place of the fault. Tried on the device with five that were made on purpose.
 - **An event can last several whole days,** and calendars and contacts go in and out as files. The files were tried on the device.
 - **Find says how far away a place is,** from you or from the middle of the map.
 - **Music shows the words of a song,** puts songs into playlists, and plays them slower or faster with the same pitch. In the simulator; nobody has listened to it on the device.

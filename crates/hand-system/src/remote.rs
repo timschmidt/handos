@@ -13,13 +13,15 @@
 use crate::Work;
 use crate::far::{self, Far};
 use crate::hosts::{Hosts, Place, Saved};
-use crate::inside::{Ask, Inside, Lines, Next};
+use crate::inside::{Ask, Inside, Lines, Next, Tell};
 use crate::snippets::Snippets;
 use crate::ssh::{Answer, Hop, Line, Target};
 use core::fmt::{self, Write as _};
 use core::ops::{Deref, DerefMut};
 use embassy_sync::blocking_mutex::raw::RawMutex;
-use hand_apps::services::{COLUMNS, Console, Exchange, Host, HostForm, HostState, Link, SESSIONS, SessionRow, Snippet};
+use hand_apps::services::{
+    COLUMNS, Console, Exchange, Host, HostForm, HostState, Link, SESSIONS, SessionRow, Snippet, usual_port,
+};
 use hand_apps::strings::Strings;
 use hand_fs::{BlockDevice, Volume};
 use hand_term::{
@@ -166,7 +168,7 @@ pub struct Remote<'m> {
     /// It was locked just now, if only by a lock that takes no code.
     pub(crate) has_to_stop: bool,
     /// It was asked how the device is.
-    pub(crate) asks_status: bool,
+    pub(crate) asks: Option<Tell>,
     plain: [Option<Host>; PLAIN],
     /// Of the one connection that is for files.
     pub(crate) far: Far<'m>,
@@ -199,7 +201,7 @@ impl<'m> Remote<'m> {
             card: false,
             is_locked: false,
             has_to_stop: false,
-            asks_status: false,
+            asks: None,
             plain: [None; PLAIN],
             far: Far::default(),
         }
@@ -266,7 +268,7 @@ impl<'m> Remote<'m> {
             Some(Wish::Close) => {
                 line.wish(Wish::Close);
                 inside.forget();
-                self.asks_status = false;
+                self.asks = None;
                 return true;
             }
             _ => {}
@@ -281,7 +283,7 @@ impl<'m> Remote<'m> {
             }
             return me.has_picture(true, ms);
         }
-        while me.waiting > 0 && !self.asks_status {
+        while me.waiting > 0 && self.asks.is_none() {
             let mut buf = [0; 64];
             let n = me.waiting.min(buf.len());
             buf[..n].copy_from_slice(&me.out[..n]);
@@ -295,7 +297,7 @@ impl<'m> Remote<'m> {
                     me.set_link(Link::Closed(Str::new()));
                     return true;
                 }
-                Next::Ask(Ask::Status) => self.asks_status = true,
+                Next::Ask(Ask::Tell(what)) => self.asks = Some(what),
                 Next::Ask(Ask::Stop) => line.wish(Wish::Close),
                 Next::Ask(Ask::Probe(probe, at, command)) => match offline {
                     Some(why) => inside.answered(why, &mut me.say()),
@@ -316,9 +318,9 @@ impl<'m> Remote<'m> {
         me.has_picture(true, ms)
     }
 
-    /// The answer to [`asks_status`](Self::asks_status).
-    pub(crate) fn tell_status(&mut self, text: &str) {
-        self.asks_status = false;
+    /// The answer to [`asks`](Self::asks).
+    pub(crate) fn tell(&mut self, text: &str) {
+        self.asks = None;
         if let Some(k) = self.inside_open() {
             _ = self.all[k].say().write_str(text);
             self.inside.answered("", &mut self.all[k].say());
@@ -540,15 +542,16 @@ impl<'m> Session<'m> {
                 // connection says so.
                 let jump = to.via.map(|id| {
                     let h = hosts.find(id).and_then(|i| hosts.get(i));
-                    h.map(|h| h.form).filter(|f| f.via.is_none()).unwrap_or_default()
+                    h.map(|h| h.form).filter(|f| f.via.is_none() && !f.telnet).unwrap_or_default()
                 });
                 let hop = |f: &HostForm| {
                     let at = Place::of(f);
                     Hop { at, user: f.user, known: hosts.known(&at), old_is_fine: f.old_is_fine }
                 };
-                let seeds = [jump.and_then(|j| j.key), to.key].map(|key| key.and_then(&seed));
+                let seeds = [jump.and_then(|j| j.key), to.key.filter(|_| !to.telnet)].map(|key| key.and_then(&seed));
                 let (size, files, command) = (self.size(), self.for_files, to.command);
-                let t = Target { to: hop(&to), jump: jump.as_ref().map(hop), command, size, files, probe: None };
+                let jump = jump.as_ref().map(hop);
+                let t = Target { to: hop(&to), jump, command, size, files, telnet: to.telnet, probe: None };
                 line.open(t, seeds.each_ref().map(Option::as_deref));
             }
             Some(Wish::Answer) => self.answer(|a| line.answer(a)),
@@ -765,11 +768,16 @@ impl Console for Remote<'_> {
     fn host(&self, i: usize) -> Option<Host> {
         let mut h = match self.hosts.get(i) {
             Some(Saved { form: f, .. }) => {
-                let port: Str<8> = if f.port == 22 { Str::new() } else { text!(":{}", f.port) };
+                let port: Str<8> = if f.port == usual_port(f.telnet) { Str::new() } else { text!(":{}", f.port) };
                 let known = self.hosts.known(&Place::of(f)).is_some();
                 let name = if f.name.is_empty() { f.address.as_str().into() } else { f.name };
-                let state = if known { HostState::Known } else { HostState::New };
-                Host { name, detail: text!("{}@{}{port}", f.user, f.address), state }
+                let state = match known {
+                    _ if f.telnet => HostState::Plain,
+                    true => HostState::Known,
+                    false => HostState::New,
+                };
+                let (user, at) = if f.telnet { ("", "") } else { (f.user.as_str(), "@") };
+                Host { name, detail: text!("{user}{at}{}{port}", f.address), state }
             }
             None if self.is_inside(i) => {
                 let s = self.words?;

@@ -24,8 +24,8 @@ use crate::screens::usb;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{
-    CardFault, DateTime, Erased, Feature, Flag, Lock, LockStyle, Pairing, Pref, Radio, Record, SyncNews, System,
-    is_missed, large, movement, unread,
+    AppAsk, CardFault, DateTime, Erased, Feature, Flag, Lock, LockStyle, Pairing, Pref, Radio, Record, SyncNews,
+    System, is_missed, large, movement, unread,
 };
 use crate::strings::{EN, Strings, figures, time};
 use crate::usage::{Front, Usage};
@@ -216,6 +216,8 @@ pub struct Shell {
     ask_crash: bool,
     /// So does what a computer wants, and how its sync has ended.
     ask_sync: bool,
+    /// The question of a program for which a sheet was opened.
+    asked: Option<u32>,
     /// For the screen reader with the next picture: see [`Told::Speak`].
     speak: Option<(bool, bool)>,
     /// When it was asked for last.
@@ -271,6 +273,7 @@ impl Shell {
             spoke: None,
             ask_crash: false,
             ask_sync: false,
+            asked: None,
             used: now,
             lock_ms: None,
             vault_ms: None,
@@ -296,6 +299,12 @@ impl Shell {
             Id::SettingsPage => self.top.arg == crate::screens::TIME_PAGE,
             _ => false,
         }
+    }
+
+    /// What the owner has to do with now, also if that is a sheet.
+    #[must_use]
+    pub fn front(&self) -> Id {
+        self.sheet().unwrap_or(self.top.id)
     }
 
     /// The sheet over it.
@@ -354,10 +363,12 @@ impl Shell {
         const TIMES: [u64; 3] = [MINUTE, 5 * MINUTE, 15 * MINUTE];
         let locks = !self.is_locked(sys) && phone::call(sys).is_none();
         // Whoever waits for a computer does not touch the device meanwhile.
-        let least = match (sys.syncing().is_some(), sys.pairing() != Pairing::Off) {
-            (true, _) => 15 * MINUTE,
-            (_, true) => 5 * MINUTE,
-            _ => 0,
+        let least = match () {
+            () if sys.syncing().is_some() => 15 * MINUTE,
+            // Or speaks for an app, once: that takes ten at most.
+            () if matches!(sys.app_ask(), Some((_, AppAsk::Sound(_)))) => 11 * MINUTE,
+            () if sys.pairing() != Pairing::Off => 5 * MINUTE,
+            () => 0,
         };
         // Nor does whoever copies to the card, which a lock would take away.
         let works = |t: u64| card_reader::quiet(sys).is_some_and(|q| q < t.max(5 * MINUTE));
@@ -619,6 +630,34 @@ impl Shell {
         let paired = sys.pairing();
         sys.show_pairing(self.top.id == Id::Pair && self.is_clear() && !locked);
         self.dirty |= sys.pairing() != paired;
+        self.hear_asks(sys, locked, now);
+    }
+
+    /// What a program wants of the owner has a sheet over it, as long as the
+    /// question is there; and the system hears whether the owner sees it.
+    fn hear_asks(&mut self, sys: &mut dyn System, locked: bool, now: u64) {
+        let ask = sys.app_ask();
+        if let Some((number, what)) = ask {
+            if self.asked != Some(number) && self.sheet() == Some(Id::AppAsks) {
+                // That was for the question before.
+                (self.sheet, self.over) = (None, None);
+            }
+            let here = self.is_clear() && matches!(self.top.id, Id::RuneApp | Id::Output);
+            if !locked && here && self.asked != Some(number) {
+                self.asked = Some(number);
+                self.go(sys, Id::AppAsks, self.top.arg, now);
+            }
+            // Nothing may lie over the sheet that says that it records.
+            let hides = self.over.is_some() && matches!(what, AppAsk::Sound(_));
+            sys.show_ask((!locked).then_some(self.top.id), self.sheet().filter(|_| !hides));
+            self.dirty |= sys.app_ask() != ask;
+        }
+        if sys.app_ask().is_none() {
+            self.asked = None;
+            if self.sheet() == Some(Id::AppAsks) {
+                (self.sheet, self.over, self.dirty) = (None, None, true);
+            }
+        }
     }
 
     fn erased_text(&self, sys: &dyn System, e: &Erased) -> Str<192> {
@@ -823,6 +862,8 @@ impl Shell {
         }
         self.ask_zone(sys, now);
         self.hear_computers(sys, now);
+        // After the start perhaps nobody ever touches it, and it has to lock itself all the same.
+        self.obey(sys);
     }
 
     /// A banner of what can be found elsewhere too. One of a program that nobody has seen yet is not lost to it.
@@ -1642,8 +1683,9 @@ fn is_lost(sys: &dyn System, id: Id, arg: u32) -> bool {
     let no_program = || sys.program_by(arg).is_none();
     match id {
         Id::Conversation => sys.chat(arg).is_none(),
-        Id::Letter => sys.letter_chat(arg).and_then(|c| sys.chat(c)).is_none(),
+        Id::Letter | Id::LetterPicture => sys.letter_chat(arg).and_then(|c| sys.chat(c)).is_none(),
         Id::Channel => sys.channel_by_id(arg).is_none(),
+        Id::MeshNode => sys.way(arg).is_none(),
         Id::WakeEdit => (0..).map_while(|i| sys.wake(i)).all(|w| w.id != arg),
         Id::Secret => sys.is_open(Lock::Vault) && sys.secret_by_id(arg).is_none(),
         Id::HostEdit => arg > 0 && sys.host_form(arg as usize - 1).is_none(),

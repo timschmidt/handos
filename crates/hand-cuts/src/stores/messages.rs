@@ -11,7 +11,7 @@ const SECTORS: usize = 20;
 const NEW: u32 = u32::MAX;
 const IN_ONE_CHAT: usize = 8;
 
-/// A conversation: its name, what was read, and its messages with their text and whether they wait or have arrived.
+/// A conversation: its name, what was read, and its messages with their contents and whether they wait or have arrived.
 type One = (Sum, u32, BTreeMap<u32, (Sum, u8)>);
 type All = BTreeMap<u32, One>;
 
@@ -38,6 +38,11 @@ impl Chats {
 fn text(dice: &mut Dice) -> String {
     let n = [12, 120, 1200][dice.below(8).min(2)];
     (0..1 + dice.below(n)).map(|_| char::from(b'a' + dice.below(26) as u8)).collect()
+}
+
+/// Of a message: its words and its picture.
+fn sum(m: &Message<'_>) -> Sum {
+    Sum::of(format!("{}{:?}", m.text, m.picture))
 }
 
 impl Store for Chats {
@@ -97,11 +102,13 @@ impl Store for Chats {
                 (5, ..) => run(s.tidy()).map(drop),
                 (6.., Some(c), _) => {
                     let (text, state) = (text(dice), dice.below(4));
+                    let picture = vec![text.len() as u8; [0, 0, 30, 1000][dice.below(4)]];
                     let author = if state == 0 { Author::Partner } else { Author::Me };
-                    let new = Message { chat: c, text: &text, author, delivery: STATES[state], ..Message::default() };
+                    let (delivery, picture) = (STATES[state], &picture[..]);
+                    let new = Message { chat: c, text: &text, picture, author, delivery, ..Message::default() };
                     let done = run(s.post(&new, &mut b, env));
                     let of = &mut next.get_mut(&c).expect("it was there").2;
-                    of.insert(done.as_ref().copied().unwrap_or(NEW), (Sum::of(&text), state as u8));
+                    of.insert(done.as_ref().copied().unwrap_or(NEW), (sum(&new), state as u8));
                     // It is there before an old one goes, and these go one by one.
                     loop {
                         truth.begins(next.clone());
@@ -145,7 +152,7 @@ impl Store for Chats {
             } else {
                 let m = run(s.message(l.id, &mut b)).map_err(broken)?;
                 let state = STATES.iter().position(|d| *d == m.delivery).ok_or("another state")?;
-                of.push((m.chat, l.id, Sum::of(m.text), state as u8));
+                of.push((m.chat, l.id, sum(&m), state as u8));
             }
         }
         for (chat, id, text, state) in of {

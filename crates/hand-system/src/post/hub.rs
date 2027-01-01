@@ -784,8 +784,8 @@ impl Core {
         let Some(owed) = Owed::new(ticket, first8(&m.id), proof) else { return };
         // The cast saturates.
         let (from, time, proven) = (m.from, m.time as u32, public.is_some());
-        let head = Letter { ticket, from, public, time, hops, proven, id: first8(&m.id).to_le_bytes() };
-        if line.tell_letter(head, m.title, m.content) {
+        let head = Letter { ticket, from, public, time, hops, proven, id: first8(&m.id).to_le_bytes(), picture: 0 };
+        if line.tell_letter(head, m.title, m.content, lxmf::picture(m.fields).unwrap_or(&[])) {
             (self.ticket, *place) = (ticket, Some(owed));
         }
     }

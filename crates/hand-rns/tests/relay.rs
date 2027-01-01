@@ -759,5 +759,7 @@ fn sizes() {
         size_of::<Relay<0, 0, 1, 0, 0>>(),
         size_of::<Relay<0, 0, 0, 1, 0>>(),
     ];
-    assert_eq!(each.map(|s| s - none), [552, 72, 40, 520]);
+    // In 32 bits without the gaps that a PC leaves beside numbers of 64.
+    let wanted = if cfg!(target_pointer_width = "64") { [552, 72, 40, 520] } else { [544, 72, 32, 516] };
+    assert_eq!(each.map(|s| s - none), wanted);
 }

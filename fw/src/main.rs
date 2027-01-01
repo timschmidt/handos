@@ -46,7 +46,7 @@ mod flash;
 mod flash_lab;
 mod hardware;
 mod input;
-#[cfg(feature = "lab")]
+#[cfg(feature = "glass")]
 mod lab;
 mod last;
 mod light;

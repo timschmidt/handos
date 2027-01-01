@@ -109,7 +109,10 @@ pub async fn run() {
                 last::story();
                 let [first, usable] = ui::seen();
                 let whole = panel::ON_GLASS.load(core::sync::atomic::Ordering::Relaxed);
-                println!("hand_boot first_picture_ms={first} usable_ms={usable} on_glass_ms={whole}");
+                println!(
+                    "hand_boot first_picture_ms={first} usable_ms={usable} on_glass_ms={whole} glass={}",
+                    panel::way()
+                );
                 println!("hand_boot on_trial={} parts={:#08b}", trial::is_on(), parts::on());
                 println!("hand_ok");
             }
@@ -277,11 +280,11 @@ pub async fn run() {
                 });
                 println!("hand_done");
             }
-            #[cfg(feature = "lab")]
+            #[cfg(feature = "glass")]
             "pages" => println!("hand_count {}", crate::lab::NAMES.len()),
-            #[cfg(feature = "lab")]
+            #[cfg(feature = "glass")]
             _ => panel::ORDERS.send(panel::Order::Lab(line)).await,
-            #[cfg(not(feature = "lab"))]
+            #[cfg(not(feature = "glass"))]
             _ => println!("hand_error unknown command"),
         }
     }

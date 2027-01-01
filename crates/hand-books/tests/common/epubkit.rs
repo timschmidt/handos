@@ -128,7 +128,8 @@ pub fn sentence(seed: usize, n: usize) -> String {
         if i > 0 {
             s.push(' ');
         }
-        s.push_str(WORDS[(seed * 7 + i * 5 + i * i) % WORDS.len()]);
+        // The square of `i` has no room in 32 bits.
+        s.push_str(WORDS[(seed * 7 + i * 5 + (i % WORDS.len()).pow(2)) % WORDS.len()]);
     }
     let mut c = s.chars();
     let first = c.next().unwrap().to_uppercase().collect::<String>();

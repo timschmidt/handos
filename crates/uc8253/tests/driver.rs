@@ -261,6 +261,39 @@ fn fast_display_drives_deepens_flushes_and_sleeps() {
 /// asks the engine only then. The figures of its clock have to become as black
 /// as when it is awake, and nothing may be left to do without the supply.
 #[test]
+fn a_page_that_stood_needs_no_cleaning() {
+    let (_, d) = setup();
+    let mut engine = Box::new(Engine::new(Preset::FPS30.ladder));
+    let mut disp = FastDisplay::new(d, &mut engine, Preset::FPS30);
+    let mut f = Box::new(Frame::white());
+    f.fill_rect(16, 100, 40, 10, true);
+    block_on(disp.cleanup(&mut *f)).unwrap();
+    disp.engine_mut().rested(u32::MAX);
+    block_on(disp.sleep(&mut *f)).unwrap();
+    let charge = disp.engine().stands(&*f).expect("the budget was enough for all boosts");
+
+    // The next start: another driver, another engine, the same page.
+    let (bus, d) = setup();
+    let mut engine = Box::new(Engine::new(Preset::FPS30.ladder));
+    let mut disp = FastDisplay::new(d, &mut engine, Preset::FPS30);
+    assert!(!block_on(disp.take_up(&mut *f, 0)).unwrap(), "no black is that pale");
+    assert_eq!(commands(&bus), [], "nothing was sent for it");
+    assert!(block_on(disp.take_up(&mut *f, charge)).unwrap());
+    assert!(!commands(&bus).contains(&0x12), "no refresh");
+    bus.0.borrow_mut().log.clear();
+    assert!(block_on(disp.show(&mut *f)).unwrap().is_none(), "it is there already");
+    for plane in [0x10, 0x13] {
+        let sent: usize = bus.0.borrow().log.iter().filter(|c| c.0 == plane).map(|c| c.1.len()).sum();
+        assert_eq!(sent, 9600, "what the controller held is not known, so all codes are sent");
+    }
+    f.clear(false);
+    f.fill_rect(100, 20, 40, 10, true);
+    assert!(block_on(disp.show(&mut *f)).unwrap().is_some());
+    block_on(disp.sleep(&mut *f)).unwrap();
+    assert_eq!(disp.engine().charge(20, 105), 0);
+}
+
+#[test]
 fn a_supply_that_goes_off_soon_cuts_nothing() {
     let (bus, d) = setup();
     let mut engine = Box::new(Engine::new(Preset::FPS30.ladder));

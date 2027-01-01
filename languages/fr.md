@@ -53,3 +53,5 @@ Whoever changes `fr.po` keeps to these, so that a thing has one name on all scre
 | permission | droit | |
 | undo | annuler | the same word as Cancel, as usual in French |
 | cannot be brought back | irrécupérable | |
+| trace, way (of the mesh) | tracer, chemin | a track of the map is a *trace* |
+| to announce | annoncer | |

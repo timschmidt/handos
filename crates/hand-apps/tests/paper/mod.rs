@@ -186,6 +186,9 @@ pub fn faults(p: &Paper, wide: bool) -> BTreeSet<String> {
     }
     for (i, t) in p.texts.iter().enumerate() {
         let name = &t.text;
+        if t.text.contains("{}") {
+            all.insert(format!("not filled in: {name}"));
+        }
         if t.cut {
             all.insert(format!("cut: {name}"));
         }

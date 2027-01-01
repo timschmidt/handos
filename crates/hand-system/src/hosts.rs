@@ -57,7 +57,7 @@ fn text<const N: usize>(from: &mut &[u8]) -> Option<Str<N>> {
 
 impl Saved {
     /// The longest form of [`Saved::write`].
-    pub const MAX: usize = 1 + 2 + 2 + 4 + 33 + 4 + 24 + 64 + 32 + 64 + 3;
+    pub const MAX: usize = 1 + 2 + 2 + 4 + 33 + 4 + 24 + 64 + 32 + 64 + 4;
 
     /// Returns how many bytes there are.
     pub fn write(&self, out: &mut [u8; Self::MAX]) -> usize {
@@ -86,7 +86,7 @@ impl Saved {
             Some(Exchange::Sntrup) => 2,
             Some(Exchange::X25519) => 3,
         };
-        put(&[f.old_is_fine.into(), exchange, f.via.map_or(0, |v| v + 1)]);
+        put(&[f.old_is_fine.into(), exchange, f.via.map_or(0, |v| v + 1), f.telnet.into()]);
         n
     }
 
@@ -113,7 +113,8 @@ impl Saved {
             _ => None,
         };
         let via = b.get(2).and_then(|v| v.checked_sub(1)).map(|v| if usize::from(v) < HOSTS { v } else { GONE });
-        let form = HostForm { name, address, port, user, key, command, old_is_fine, via };
+        let telnet = b.get(3) == Some(&1);
+        let form = HostForm { name, address, port, user, key, command, old_is_fine, via, telnet };
         Some(Self { slot, order, form, known, exchange })
     }
 }
@@ -276,6 +277,7 @@ mod tests {
             command: "tmux".into(),
             old_is_fine: false,
             via: None,
+            telnet: false,
         }
     }
 
@@ -439,7 +441,7 @@ mod tests {
         // And that version finds all it knows in what this one writes.
         let mut b = [0; Saved::MAX];
         let n = h.write(&mut b);
-        assert_eq!((&b[..n - 3], &b[n - 3..n]), (&old[..], &[0, 0, 0][..]));
+        assert_eq!((&b[..n - 4], &b[n - 4..n]), (&old[..], &[0, 0, 0, 0][..]));
     }
 
     #[test]
@@ -454,6 +456,7 @@ mod tests {
             command: long(64).as_str().into(),
             old_is_fine: true,
             via: Some(15),
+            telnet: true,
         };
         let full = |exchange| Saved { slot: 3, order: 9, form: f, known: Some([5; 32]), exchange: Some(exchange) };
         let empty = Saved { slot: 3, ..Saved::default() };

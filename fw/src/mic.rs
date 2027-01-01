@@ -251,6 +251,11 @@ async fn one(
     (why, heard.into_inner().lost)
 }
 
+/// Somebody looks at the level: on its page, or while it records for an app.
+fn is_shown((screen, sheet): (Id, Option<Id>)) -> bool {
+    screen == Id::Recorder || sheet == Some(Id::AppAsks)
+}
+
 fn ms() -> u64 {
     Instant::now().as_millis()
 }
@@ -336,7 +341,7 @@ async fn write(
         }
         // Its page shows the level five times a second; elsewhere the time is
         // enough.
-        let pause = Duration::from_millis(if ui::open().0 == Id::Recorder { 150 } else { 1000 });
+        let pause = Duration::from_millis(if is_shown(ui::open()) { 150 } else { 1000 });
         if now != told && told_at.elapsed() >= pause {
             (told, told_at) = (now, Instant::now());
             hub.news.lock(|n| *n.borrow_mut() = Some(News { now, ended: None }));

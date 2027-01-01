@@ -299,13 +299,8 @@ where
         FastWaveform::stride(lut::PLL, extra.saturating_mul(self.pulse), units * self.pulse)
     }
 
-    /// Show `image` with the factory (OTP) waveform: exact, ~3 s, flashes.
-    /// Gray levels show as white (2) and black (1) and are then driven to
-    /// their fast-mode levels. Resets the drive model; with
-    /// [`temperature_compensation`](Self::temperature_compensation) the
-    /// pulse length is re-chosen here.
-    pub async fn full_refresh(&mut self, image: &mut impl Image) -> Result<(), Error<SPI::Error>> {
-        self.wait().await?;
+    /// As long as the temperature of the panel wants it.
+    async fn choose_pulse(&mut self) {
         if self.temperature_compensation
             && let Ok(t) = self.driver.temperature().await
         {
@@ -314,9 +309,34 @@ where
             let p = (u16::from(self.preset.pulse) * u16::from(n)).div_ceil(u16::from(d));
             self.pulse = p.min(63) as u8;
         }
+    }
+
+    /// Show `image` with the factory (OTP) waveform: exact, ~3 s, flashes.
+    /// Gray levels show as white (2) and black (1) and are then driven to
+    /// their fast-mode levels. Resets the drive model; with
+    /// [`temperature_compensation`](Self::temperature_compensation) the
+    /// pulse length is re-chosen here.
+    pub async fn full_refresh(&mut self, image: &mut impl Image) -> Result<(), Error<SPI::Error>> {
+        self.wait().await?;
+        self.choose_pulse().await;
         self.driver.full_refresh(image).await?;
         self.engine.sync(image);
         self.driver.enter_fast(&self.waveform()).await
+    }
+
+    /// Instead of a [`full_refresh`](Self::full_refresh): the panel still
+    /// shows `image` from an earlier run, whose engine had told this charge
+    /// ([`Engine::stands`]). Ready after a tenth of a second, and nothing
+    /// flashes. Returns false if that cannot be; then a factory refresh has
+    /// to come.
+    pub async fn take_up(&mut self, image: &mut impl Image, charge: u8) -> Result<bool, Error<SPI::Error>> {
+        self.wait().await?;
+        self.choose_pulse().await;
+        if !self.engine.take_up(image, charge) {
+            return Ok(false);
+        }
+        self.driver.enter_fast(&self.waveform()).await?;
+        Ok(true)
     }
 
     /// Remove all ghosting: factory refresh to white, then draw `image` in

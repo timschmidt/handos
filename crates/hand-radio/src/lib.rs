@@ -13,6 +13,7 @@
 //! Transactions on the shared SPI bus are short: the longest moves one packet of 255 bytes, 0.3 ms at 8 MHz. The bus is
 //! free while the chip works.
 #![no_std]
+#![forbid(unsafe_code)]
 
 pub mod airtime;
 mod driver;

@@ -17,7 +17,7 @@ The mouse is the finger. `cargo run -p hand-sim -- --help` lists the keys.
 
 ## Change it
 
-1. Read [Working on HandOS](../../docs/WORKING.md): short, and it holds for everybody.
+1. Read [Contributing](../../CONTRIBUTING.md), a page, and then [Working on HandOS](../../docs/WORKING.md): it holds for everybody.
 2. Look for the crate. The screens are in `crates/hand-apps`, the drawing in `crates/hand-ui`, the records in `crates/hand-pim`. The [plan](../../docs/PLAN.md#crates) lists them all.
 3. Test what you changed: `cargo test -p hand-apps`. The tests compare every screen with its picture in the [design](../../design/README.md).
 4. `cargo xtask gate` runs every check that a change must pass, and names what your PC could not check.
@@ -28,7 +28,7 @@ The mouse is the finger. `cargo run -p hand-sim -- --help` lists the keys.
 
 That needs the compiler for the ESP32-S3; `fw/rust-toolchain.toml` says how to install it. [Working on HandOS](../../docs/WORKING.md#firmware) has the commands.
 
-Before you write to a device, read there what happens to its battery and its data. Only one kind of board was tried: see [Hardware](hardware.md). The code that sends by LoRa is in no firmware, and it stays like that until band and antenna are confirmed.
+Before you write to a device, read there what happens to its battery and its data. Only one kind of board was tried: see [Hardware](hardware.md). The code that sends by LoRa is not in the firmware, and stays out until how strongly it may send is decided.
 
 ## Write an app
 

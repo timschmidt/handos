@@ -536,10 +536,12 @@ fn whole(b: &[u8]) -> Option<usize> {
     let (mut at, mut sum) = (24, 0xEFu8);
     for _ in 0..b[1] {
         let len = u32::from_le_bytes(b.get(at + 4..at + 8)?.try_into().ok()?) as usize;
-        for x in b.get(at + 8..at.checked_add(8 + len)?)? {
+        // Erased flash names a length that has no room beside anything else in 32 bits.
+        let end = at.checked_add(8)?.checked_add(len)?;
+        for x in b.get(at + 8..end)? {
             sum ^= x;
         }
-        at += 8 + len;
+        at = end;
     }
     let end = at / 16 * 16 + 16;
     (*b.get(end - 1)? == sum && Sha256::digest(&b[..end])[..] == *b.get(end..end + 32)?).then_some(end + 32)

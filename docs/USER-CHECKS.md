@@ -15,6 +15,7 @@ Before you begin: sync, so that nothing can be lost. Report what differs from "E
 | 5 | In **Settings**, **About**, run the hardware test. | Each part is passed, or you can say why not. | yes | |
 | 6 | Use it for a week as your only organiser. | You find your things without thinking, and nothing is lost. | yes | |
 | 7 | With an empty spare card: **Settings**, **Storage**, **Format**. | It asks twice, and a PC can read the card afterwards. | no | |
+| 8 | In **Pictures**, open a photograph. Bring it nearer with two fingers, and move it with one. The same on a map. | It follows your fingers, and is sharp a moment later. | no | |
 
 ## With ears
 
@@ -37,6 +38,7 @@ Plug in the headphones, but do not wear them before you have heard how loud it i
 | 22 | Pair a Bluetooth keyboard. This needs a build with Bluetooth. | Typing works, also after both were off. | no | |
 | 23 | Open the website with Safari, on a phone, and with a screen reader. | Readable, and the page Try can be used. | no | |
 | 24 | Install from the website, and pull the cable out halfway. | The page says what to do, and the next try works. | yes | |
+| 25 | In **Contacts**, open one and choose **Share…**. Look at the code with the camera of a phone. | The phone offers to keep the contact, and everything in it is right. | no | |
 
 ## Outside, and over days
 

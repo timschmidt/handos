@@ -740,7 +740,7 @@ fn form((name, user, address, port, _): Known) -> HostForm {
     let command = Str::new();
     let via = (name == "ridge-gw").then_some(0);
     let (name, address, user) = (name.into(), address.into(), user.into());
-    HostForm { name, address, port, user, key, command, old_is_fine: false, via }
+    HostForm { name, address, port, user, key, command, old_is_fine: false, via, telnet: false }
 }
 
 impl Fake {

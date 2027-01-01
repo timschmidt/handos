@@ -15,7 +15,7 @@ cargo xtask maps send michigan --card FOLDER   # onto a card in this computer's 
 cargo xtask maps send michigan                 # onto the card in the device, by USB
 ```
 
-The data comes from [Geofabrik](https://download.geofabrik.de), by country and region. FOLDER is where the computer shows the card. By USB the computer has to be [paired](backup.md#files-for-the-card) first, and the device asks you before it takes the file. That is slow for the map of a whole state: a card reader is the better way there.
+The data comes from [Geofabrik](https://download.geofabrik.de), by country and region. FOLDER is where the computer shows the card. By USB the computer has to be [paired](backup.md#files-for-the-card) first, and the device asks you before it takes the file. That is slow for the map of a whole state: the 190 MB of Michigan took 16 minutes. A card reader is the better way there.
 
 From an extract of your own, `cargo xtask maps build FILE.osm.pbf OUT.hmap` makes a map file.
 

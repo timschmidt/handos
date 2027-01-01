@@ -816,6 +816,21 @@ mod tests {
     }
 
     #[test]
+    fn what_the_owner_does_on_a_sheet_is_offered_too() {
+        for (typed, name) in [("files.f", "folder"), ("mic.", "record"), ("messages.w", "write")] {
+            let mut w = shop();
+            for c in typed.chars() {
+                w.key(Key::Char(c).into());
+            }
+            while !w.work() && !w.offers() {}
+            let mut buf = [0; 48];
+            let c = w.names.choices()[w.marked().unwrap()];
+            assert_eq!(c.name(&w.ed, w.table(), &mut buf), name);
+            assert!(!w.help(c.entry().unwrap()).is_empty());
+        }
+    }
+
+    #[test]
     fn a_mark_goes_when_its_text_changes() {
         let mut w = shop();
         w.ed.load("fn a() {\n    größe + b\n}\n").unwrap();

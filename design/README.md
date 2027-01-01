@@ -11,9 +11,9 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 ## What is here
 
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
-- `screens/`: 295 screens at native size, plus `index.json` with their notes. Those that begin with `l` show large text, and those with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
+- `screens/`: 311 screens at native size, plus `index.json` with their notes. Those that begin with `l` show large text, and those with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
-- `icons/`: 27 app icons (32 px), 37 action icons (16 px), 16 status icons (12 px). App and action icons are SVG and 1-bit PNG.
+- `icons/`: 27 app icons (32 px), 42 action icons (16 px), 19 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
 - `fonts/`: Spleen (BSD-2-Clause) for the terminal, and Literata (SIL OFL) for books.
 - `rune-api.md`: the HandOS functions for Rune apps, a proposal. `rune/`: six complete small apps; five are the templates of a new project.
@@ -57,7 +57,7 @@ Free-standing controls have touch targets of at least 34 px (6.7 mm) both ways. 
 - **DejaVu Sans Condensed Bold 17** for names and headings inside a page, and **DejaVu Sans Condensed 17** for large text.
 - **Fira Sans Medium** at 26, 56 and 84 for figures: time, battery, calculator, codes.
 - **Literata** for the reader only: 16 for text and bold 17 for headings, 20 and 21 with large text. It was made for reading books on screens. Its cut for small print is used, with wider letters and spaces. The few letters that it lacks, of some Cyrillic alphabets, come from DejaVu Serif Condensed.
-- **Spleen** 5 × 8, 6 × 12 and 8 × 16 for the terminal, coordinates, keys and logs. A 4 × 8 face for 80 columns still has to be drawn. Keywords in code are bold: the same glyph struck twice, one pixel apart.
+- **Spleen** 5 × 8, 6 × 12 and 8 × 16 for the terminal, coordinates, keys and logs. For 80 columns in the terminal there is a 4 × 8 face of our own, `crates/hand-term/fonts/hand-4x8.bdf`; the drawings here do not have it. Keywords in code are bold: the same glyph struck twice, one pixel apart.
 
 Fonts are rasterised once, on the PC, to 1 bit with whole-pixel widths. There is no antialiasing and no scaling on the device. Text is left-aligned; only figures and single labels inside a control are centred. Text that does not fit ends in "…".
 
@@ -201,6 +201,7 @@ Screens `r15` to `r24`. In the launcher, Find, the app switcher and Settings an 
 
 - **Adding** (`r15`) takes a name, an icon and a category. The icon comes from the HandOS set, from another app, or from the editor (`r16`). Without one it is the tile with the diamond, `runeapp`.
 - **What it may do** is read from the compiled program. It is asked at the first use (`r17`), named in plain words with what could follow from it, and "Not now" has the focus. The answer is a switch on the app's page (`r23`).
+- **What the owner does for it each time** is a sheet of HandOS, with HandOS's line above it and the name of the app in its title: a file or a folder (`r27`), a place to save (`r27b`), a recording with its level (`r28`), a message (`r29`). The app sees nothing of the sheet, and Cancel is always there. For its first 0.4 s nothing on it can be pressed, as an app chooses the moment when it appears.
 - **It does not answer** (`r18`): after 5 seconds, with the line where the busy function begins. Wait has the focus. Home works at any time without the question.
 - **It stopped** (`r19`): the same page as for a built-in app, with the line in place of the bug report. First HandOS's sentence, then Rune's own words, since those can be looked up. If it never got to a page and has data of an earlier version, a line says that Clear data in the menu may help (`r19b`).
 - **From someone else** (`r24`): it is stored but has not run. The page lists what it can ask for and says what that adds up to, such as "it could tell tides.example.org where you are". HandOS never calls an app safe or checked. Read it has the focus. While such an app is open, the vault, what is private and the clipboard are closed, and no PIN is asked for. What marks it on the screen is under "Who is speaking". A newer edition of an app that is here replaces it by Update, which asks first and names the one that goes (`r24b`). One from a file on the card names nobody and is gone unless it is kept (`r24c`); a file that is no app says why (`r24d`). Before Keep its text can be read, but neither run nor changed. "Make it mine" in the editor's menu lifts all this, after a question. The app's page still says where it came from and whether it was changed here.
@@ -211,7 +212,7 @@ An app can draw anything below the title line, so also a page like that of the P
 
 | The line | Who |
 |---|---|
-| Black from edge to edge, the hand, "HandOS" | HandOS asks: lock, PIN, recovery code, alarm, every question and every permission (`81`, `r17`) |
+| Black from edge to edge, the hand, "HandOS" | HandOS asks: lock, PIN, recovery code, alarm, every question, every permission, and what the owner does for an app (`81`, `r17`, `r27`) |
 | A black tab | a page of HandOS |
 | A black tab with a diamond | an app that the owner wrote (`r21`) |
 | A white tab with a person | an app from someone else (`r17b`) |
@@ -267,7 +268,7 @@ The rules below use figures measured on the UC8253 driver. New content is visibl
 
 Hardware differs by board revision, and the interface asks instead of assuming. The first board revision has a light sensor and no screen light; the later one has a screen light and no light sensor. Both have a keyboard light. Without a sensor nobody knows whether it is dark, so the keys shine together with the screen: "With screen". With the screen light at 0 both stay dark. A missing part removes its control; it is never shown greyed out. Its app is absent from the launcher. Settings is the exception: it names the missing part ("Not fitted"), so that people can find out why.
 
-Key presses are silent. Haptics: one short tick for a completed hold, two for a message, a pattern for alarms. Sound exists only on the audio model, and through the modem on the 4G model.
+Key presses are silent. The motor shakes for alarms and for Rune apps that ask for it, and nothing else so far. Sound exists only on the audio model, and through the modem on the 4G model.
 
 ## Access
 

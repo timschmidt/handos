@@ -42,6 +42,34 @@ pub struct Draft<'a> {
     pub fields: &'a [u8],
 }
 
+/// The field with a picture: the name of its format, and its bytes. From the public list of fields, as in
+/// `docs/RNS-NOTES.md`.
+const PICTURE: f64 = 6.0;
+
+/// The fields of a message that has one PNG and nothing else, up to its first byte: the picture follows, and ends them.
+/// The same picture gives the same bytes each time.
+pub fn png_field(len: u16) -> [u8; 10] {
+    let [a, b] = len.to_be_bytes();
+    [0x81, PICTURE as u8, 0x92, 0xa3, b'p', b'n', b'g', 0xc5, a, b]
+}
+
+/// The bytes of the picture in the fields of a message. What their format is, they say better than its name.
+pub fn picture(fields: &[u8]) -> Option<&[u8]> {
+    let mut r = Reader(fields);
+    for _ in 0..r.map().ok()? {
+        // Key and value, whatever they are.
+        let (key, value) = (r.skip().ok()?, r.skip().ok()?);
+        if Reader(key).next().ok()?.number() != Some(PICTURE) {
+            continue;
+        }
+        let mut r = Reader(value);
+        r.array().ok().filter(|n| *n >= 2)?;
+        r.bytes().ok()?;
+        return r.bytes().ok().filter(|b| !b.is_empty());
+    }
+    None
+}
+
 /// Id of a message, the same on both sides.
 pub type Id = [u8; 32];
 

@@ -17,7 +17,7 @@ use hand_rune_abi::msg::{
 };
 use hand_rune_abi::page::{self, Head, Part, Place as At, Style};
 use hand_rune_abi::value::Item;
-use hand_ui::{Canvas, Ink, Rect, Str, text};
+use hand_ui::{Canvas, Ink, Rect, Str, TextBuf, text};
 
 const PROGRAMS: usize = 16;
 const ACCESS: usize = 4;
@@ -52,6 +52,9 @@ pub struct Rune {
     coming: Option<Project>,
     /// What has come of a file.
     pub arriving: Arriving,
+    /// For its sheet, and what it has written.
+    pub ask: Option<AppAsk>,
+    pub words: Str<240>,
     pub desk: Option<&'static mut Desk>,
 }
 
@@ -205,7 +208,16 @@ impl Rune {
         }
         // It is not here yet: see `receive`.
         let coming = list[6].take();
-        Self { list, trashed: None, parcel: None, coming, arriving: Arriving::Nothing, desk: None }
+        Self {
+            list,
+            trashed: None,
+            parcel: None,
+            coming,
+            arriving: Arriving::Nothing,
+            ask: None,
+            words: Str::new(),
+            desk: None,
+        }
     }
 
     /// An app from somebody arrives by mesh.
@@ -711,6 +723,16 @@ impl Programs for Fake {
     fn way_news(&mut self) -> Option<(crate::Id, u32)> {
         None
     }
+    fn app_ask(&self) -> Option<(u32, AppAsk)> {
+        self.rune.ask.map(|a| (1, a))
+    }
+    fn ask_text(&mut self) -> Option<&mut dyn TextBuf> {
+        Some(&mut self.rune.words)
+    }
+    fn give(&mut self, _: Give<'_>) {
+        self.rune.ask = None;
+    }
+    fn show_ask(&mut self, _: Option<crate::Id>, _: Option<crate::Id>) {}
 }
 
 /// The fake has no maps.

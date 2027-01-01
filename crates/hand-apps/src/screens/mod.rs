@@ -3,6 +3,7 @@
 
 mod about;
 mod alarm;
+mod app_asks;
 mod backup;
 pub(crate) mod bench;
 mod books;
@@ -26,6 +27,7 @@ pub(crate) mod launcher;
 mod lock;
 mod maps;
 mod mesh;
+mod mesh_send;
 mod messages;
 mod music;
 mod notes;
@@ -139,6 +141,8 @@ screens! {
     /// Sheet: what a computer wants. Only the shell opens it.
     ComputerAsks: computers::ComputerAsks,
     Radios: radios::Radios,
+    /// The region, the network and the name of the LoRa radio.
+    MeshRadio: mesh_send::MeshRadio,
     Wifi: radios::Wifi,
     /// Sheet: the password. Argument: the network's index.
     WifiJoin: radios::WifiJoin,
@@ -192,10 +196,20 @@ screens! {
     Conversation: messages::Conversation,
     /// Argument: the number of a long message.
     Letter: messages::Letter,
+    /// The picture of a message. Argument: the message's number.
+    LetterPicture: messages::LetterPicture,
+    /// Argument: the picture's place in the list, and how often it is turned: see [`pictures::to_send`].
+    SendPicture: pictures::SendPicture,
     /// Argument: the tab.
     Nodes: mesh::Nodes,
     /// Argument: the channel's id.
     Channel: mesh::Channel,
+    /// Argument: 1 to join one, 0 for a new one.
+    ChannelAdd: mesh_send::ChannelAdd,
+    /// A link as a code. Argument: the channel's id, or `u32::MAX` for our own.
+    MeshLink: mesh_send::MeshLink,
+    /// Argument: the node's id.
+    MeshNode: mesh_send::MeshNode,
     /// Who we are on the Reticulum network, and its server.
     Post: post::Post,
     WriteTo: post::WriteTo,
@@ -294,6 +308,8 @@ screens! {
     Received: rune_app::Received,
     /// The program that runs.
     RuneApp: rune_app::RuneApp,
+    /// Sheet: what it wants of the owner. Only the program opens it.
+    AppAsks: app_asks::AppAsks,
     /// Sheet: it does not answer.
     Busy: rune_app::Busy,
     Stopped: rune_app::Stopped,

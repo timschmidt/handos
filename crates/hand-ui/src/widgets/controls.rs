@@ -144,7 +144,7 @@ impl<'b> Button<'b> {
     }
 
     /// How wide its picture and word are.
-    fn content(&self) -> i32 {
+    pub(super) fn content(&self) -> i32 {
         match (self.label.is_empty(), self.icon.is_some()) {
             (false, true) => self.label_width() + 16 + layout::GAP,
             (true, _) => 16,
@@ -152,7 +152,7 @@ impl<'b> Button<'b> {
         }
     }
 
-    pub(super) fn label_width(&self) -> i32 {
+    fn label_width(&self) -> i32 {
         self.face().width(self.label)
     }
 

@@ -8,11 +8,12 @@
 use crate::fake::{Fake, exchange::FILE as IMPORT};
 use crate::screen::Notice;
 use crate::services::{
-    Age, Agenda, AreaPlan, Back, BackupState, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection,
-    Console as _, Cycle, Delivery, Drawer, Errand, ExchangeState, FarFiles, FarNews, Field, Finding, Fresh, Health,
-    Incoming, Intake, KeyboardStep, KeyboardTrouble, Lent, Look, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post,
-    Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape,
-    Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
+    Age, Agenda, AppAsk, AreaPlan, Back, BackupState, Bench, CalcState, CardFault, CardUse, Change, Changes,
+    Collection, Console as _, Cycle, Delivery, Drawer, Errand, ExchangeState, FarFiles, FarNews, Field, Finding, Fresh,
+    Health, HostForm, Incoming, Intake, KeyboardStep, KeyboardTrouble, Lent, Login, Look, Maps, Modem, Moment, Offer,
+    Outgoing, Pairing, Post, Pref, Quest, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings,
+    Shows, Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile,
+    VpnWay, Wants, Way,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -51,7 +52,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 295] = [
+pub static SCENES: [(&str, Scene); 311] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -100,6 +101,14 @@ pub static SCENES: [(&str, Scene); 295] = [
         s.home();
         s.open(Id::Settings, 0);
         s.tap(100, 40);
+    }),
+    ("10h-mesh", |s| {
+        s.open(Id::MeshRadio, 0);
+    }),
+    ("10i-mesh-no-region", |s| {
+        crate::services::Settings::set_pref(&mut s.sys, Pref::MeshPreset, 0);
+        s.touch_mode();
+        s.open(Id::MeshRadio, 0);
     }),
     ("10b-bluetooth-off", |s| {
         s.open(Id::Bluetooth, 0);
@@ -437,6 +446,17 @@ pub static SCENES: [(&str, Scene); 295] = [
         s.play("31f-long-message");
         s.keys(&[Key::Command('O')]);
     }),
+    ("31j-with-picture", |s| {
+        let chat = s.friend();
+        let at = s.sys.now.moment();
+        s.sys.comms.show(chat, "The ridge, just now", Moment { minute: 612, ..at }, None);
+        s.sys.comms.show(chat, "", at, Some(Delivery::Delivered));
+        s.open(Id::Conversation, chat);
+    }),
+    ("31k-picture", |s| {
+        s.play("31j-with-picture");
+        s.keys(&[Key::Command('O')]);
+    }),
     ("31i-not-arrived", |s| {
         let chat = s.friend();
         let at = s.sys.now.moment();
@@ -451,6 +471,31 @@ pub static SCENES: [(&str, Scene); 295] = [
     ("32b-channels", |s| {
         s.touch_mode();
         s.open(Id::Nodes, 2);
+    }),
+    ("35b-new-channel", |s| {
+        s.open(Id::ChannelAdd, 0);
+        s.type_text("Climbers");
+    }),
+    ("35c-join", |s| {
+        s.open(Id::ChannelAdd, 1);
+        s.type_text("#hikers");
+    }),
+    ("35d-invite", |s| {
+        s.open(Id::MeshLink, 1);
+    }),
+    ("32e-node", |s| {
+        s.sys.comms.way =
+            Way { hops: Some(2), via: "Ridge Repeater, Mill Lane".into(), trace: Quest::Done, ..Way::default() };
+        s.open(Id::MeshNode, 1);
+    }),
+    ("32f-room", |s| {
+        s.sys.comms.way = Way { hops: Some(1), via: "Ridge Repeater".into(), login: Login::NoAnswer, ..Way::default() };
+        s.open(Id::MeshNode, 3);
+    }),
+    ("32g-repeater", |s| {
+        s.sys.comms.way = Way { hops: Some(0), login: Login::Admin, ..Way::default() };
+        s.open(Id::MeshNode, 0);
+        crate::services::MeshNet::ask_status(&mut s.sys, 0);
     }),
     ("32c-stranger", |s| {
         s.sys.comms.stranger = Some(4);
@@ -575,6 +620,11 @@ pub static SCENES: [(&str, Scene); 295] = [
     }),
     ("52-ssh-hosts", |s| s.open(Id::Hosts, 0)),
     ("52b-host", |s| s.open(Id::HostEdit, 2)),
+    ("52c-telnet", |s| {
+        let form = HostForm { name: "switch".into(), address: "10.0.0.2".into(), port: 23, ..HostForm::default() };
+        s.sys.set_host(1, &HostForm { telnet: true, ..form });
+        s.open(Id::HostEdit, 2);
+    }),
     ("53-host-key", |s| {
         s.open(Id::Hosts, 0);
         s.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
@@ -882,6 +932,11 @@ pub static SCENES: [(&str, Scene); 295] = [
     ("73c-picture-near", |s| {
         s.open(Id::Picture, 0);
         s.keys(&[Key::Enter]);
+    }),
+    ("73d-send-picture", |s| {
+        s.friend();
+        s.open(Id::Picture, 0);
+        s.keys(&[Key::Command('S')]);
     }),
     ("80-switcher", |s| {
         for (id, arg) in [
@@ -1198,7 +1253,25 @@ pub static SCENES: [(&str, Scene); 295] = [
         s.sys.rune.arriving = crate::services::Arriving::Refused(crate::strings::EN.bad_app[3]);
         s.open(Id::Received, 0);
     }),
+    ("r27-app-file", |s| asks(s, AppAsk::File)),
+    ("r27b-app-saves", |s| asks(s, AppAsk::Save("habits.csv".into()))),
+    ("r28-app-records", |s| {
+        s.sys.media.record();
+        asks(s, AppAsk::Sound(600));
+    }),
+    ("r29-app-message", |s| {
+        s.sys.rune.words = "I have walked 6 days in a row.".into();
+        asks(s, AppAsk::Message("Sam Bright".into()));
+    }),
 ];
+
+/// Habits wants something of its owner.
+fn asks(s: &mut Stage, what: AppAsk) {
+    s.open(Id::RuneApp, 1);
+    s.keys(&[Key::Down, Key::Down]);
+    s.sys.rune.ask = Some(what);
+    s.settle();
+}
 
 impl Stage {
     #[must_use]
