@@ -392,7 +392,9 @@ async function turnOff() {
 }
 
 function fail(e) {
-  console.error(e);
+  // The browser breaks off a download when somebody leaves the page or presses Stop. Nothing of ours is wrong then,
+  // and who has stayed is told below all the same.
+  if (e?.name === 'AbortError') console.info(e); else console.error(e);
   rune?.worker.terminate();
   stop('HandOS has stopped by an error. Try again. If that does not help, start without your changes: they are not erased.');
 }

@@ -46,10 +46,13 @@ const frame = () => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 
 const server = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-  if (stalled && path.endsWith(stalled.name)) return void stalled.waits.push(() => answer(req, res));
+  if (stalled && path.endsWith(stalled.name)) {
+    if (stalled.isHalf) return res.writeHead(200, { 'content-type': TYPES[extname(path)] }).write(Buffer.alloc(9999));
+    return void stalled.waits.push(() => answer(req, res));
+  }
   return answer(req, res);
 });
-/// What the server does not answer for now, and what has asked for it.
+/// What the server does not answer for now, or only half, and what has asked for it.
 let stalled = null;
 function answer(req, res) {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -604,6 +607,12 @@ try {
     check('and can be used', !['Boot', 'Alarm', 'Launcher'].includes(await os('screen()')), await os('screen()'));
   }
   await next({});
+
+  // Who leaves while the program is still on its way is no error, whatever the browser says of it: see the end.
+  stalled = { name: 'hand_web_bg.wasm', isHalf: true };
+  await b.go(URL_OF_PAGE);
+  await sleep(700);
+  stalled = null;
 
   await b.size(390, 800, 3, true);
   await b.go(URL_OF_PAGE);
