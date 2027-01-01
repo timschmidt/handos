@@ -55,7 +55,7 @@ cargo xtask gate bits32
 
 ## On GitHub
 
-`.github/workflows/gate.yml` runs the gate for each pull request and for main, and publishes nothing. Three machines share the work: the tests of the PC, also in 32 bits; the firmware's source, with licences and made files; and its seven images. `design` is not among them, as another Pillow draws other pixels: run it at home, like everything on the device. `.github/esp-toolchain.sh` fetches the compiler for the ESP32-S3 by name and SHA-256; whoever takes a newer one changes it there too.
+`.github/workflows/gate.yml` runs the gate for each pull request and for main, and publishes nothing. Four machines share the work: the tests of the PC; those in 32 bits; the firmware's source, with licences and made files; and its seven images. `design` is not among them, as another Pillow draws other pixels: run it at home, like everything on the device. `.github/esp-toolchain.sh` fetches the compiler for the ESP32-S3 by name and SHA-256; whoever takes a newer one changes it there too.
 
 ## The page Try
 
