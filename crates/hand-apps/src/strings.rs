@@ -145,7 +145,6 @@ strings! {
     radios: &'static str = "Radios",
     aeroplane: &'static str = "Aeroplane mode",
     lora_mesh: &'static str = "LoRa mesh",
-    lora: &'static str = "LoRa",
     not_fitted: &'static str = "Not fitted",
     region: &'static str = "Region…",
 

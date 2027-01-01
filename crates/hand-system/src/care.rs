@@ -222,11 +222,13 @@ impl Care {
 
     /// What waits, if anything does. True if there is news.
     pub(crate) async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, words: &'static Strings) -> bool {
-        let Some(report) = self.report.take() else { return false };
+        // It stays where it is until then: this task would need as much again.
+        let Some(report) = &self.report else { return false };
         // There is one crash, but a test can find something else each time.
         let of_crash = report.name == CRASH;
-        let done = if of_crash && self.kept { Ok(true) } else { write_report(card, &report).await };
+        let done = if of_crash && self.kept { Ok(true) } else { write_report(card, report).await };
         self.kept = if of_crash { matches!(done, Ok(true)) } else { self.kept };
+        self.report = None;
         self.news = Some(match done {
             Ok(true) => Notice::Told(words.report_saved),
             Ok(false) => Notice::Refused(words.too_many_reports),

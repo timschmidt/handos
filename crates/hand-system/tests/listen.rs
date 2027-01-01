@@ -155,5 +155,5 @@ fn a_radio_that_only_listens_offers_nothing_to_send() {
     (u.stage.sys.rest.mesh_sends, u.stage.sys.rest.mesh_fails) = (false, true);
     assert_eq!(u.stage.sys.radio(Radio::Mesh).detail.as_str(), "The chip does not answer");
     u.stage.sys.set_flag(Flag::Aeroplane, true);
-    assert_eq!(u.stage.sys.radio(Radio::Mesh).detail.as_str(), "Off");
+    assert_eq!(u.stage.sys.radio(Radio::Mesh).detail.as_str(), "Off in aeroplane mode");
 }
