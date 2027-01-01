@@ -14,7 +14,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | Calls and text messages | Nothing of them is in this version, also on the 4G model: nobody has tried them on a device. See [Phone](messages.md#phone). |
 | **Sleep** | No button for it. On battery the device [sleeps by itself](first-start.md#the-battery). |
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
-| **Card reader** | A computer cannot see the card by USB. Take it out. |
+| **Card reader** | A computer cannot see the card by USB. Take it out. It is written, and waits until it has been tried on a device. |
 | **Look by itself** and **Early versions** | No updates over Wi-Fi, and none without a key: see [A new firmware](trouble.md#a-new-firmware). |
 | **External keyboard** | What is printed on a [Bluetooth keyboard](keyboards.md). The usual firmware has no Bluetooth. |
 | **Send by mesh…** | Nothing can be sent from Files or Notes. |

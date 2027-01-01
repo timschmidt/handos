@@ -4,6 +4,13 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2027-01-01
 
+- **The SD card as a USB drive of a computer** is written, and off in every firmware: nobody has tried it on a unit. It is the feature `card-reader`; the simulator has it. [WORKING](WORKING.md) says how to try it step by step.
+  - The owner starts it with the cable in: **Settings**, **Storage**, **Card reader**. HandOS lets go of the card as for **Eject**, and refuses for the same reasons: a recording, a track, a file on its way. Afterwards it looks at the card, and says so if the computer had not finished or if files are damaged.
+  - It ends when the computer ejects the drive, by **End**, with the cable, with a lock, after a minute without a computer and after two without a sign of it. By itself the device does not lock while something is being copied.
+  - The serial port and the drive share one pair of pins. By the manual and the source of `esp-hal` the change needs no restart, in neither direction. The chip does not give the pins back at a restart by the program, so the firmware does, at every start, before every restart and after a panic; if a session hangs, the watchdog does. None of this has been seen on a unit.
+  - Checked on the PC with a computer that is none and speaks the protocol of USB drives: the 13 cases where the two do not agree about the length, damaged and cut commands, resets in the middle, a cable that is pulled at many moments of a copy, on FAT32 and exFAT, and `fsck` afterwards. A minute of random input, 1.6 million cases, found nothing. Not tried: a real computer of any kind, and how fast it is. By what the card did alone, 500 to 800 KB/s for reading and 300 to 450 for writing would be good.
+  - Measured on the built firmware: with the feature 62 KB more flash, 1 KB of PSRAM and 0.9 KB less for the stack of `main`. The usual firmware grew by 1.6 KB, and that stack lost 16 bytes.
+- **Whether a serial adapter could be plugged into the device** was looked up: by the schematic the board can supply it and be its host. Nobody has tried that either. [PLAN](PLAN.md), 5.6.
 - **Books are set in Literata,** in normal and in large text, which had the letters of the interface until now. The small letters are 8 px high instead of 7.
   - All letters of a line stand on it. Until now `b d h k l t` stood a pixel lower than the others: Pillow, which drew the letters on the PC, rounds the place of each by itself. `design/tools/ft.py` now asks FreeType, and a test looks at the feet of the letters.
   - No character was lost. New in normal size are arrows, ₽ and ₴. The few Cyrillic letters that Literata lacks come from DejaVu Serif.
