@@ -1448,6 +1448,9 @@ strings! {
     no_music_why: &'static str = "Put it anywhere on the card:\nMP3, FLAC, WAV, Ogg or Opus.",
     no_music_card: &'static str = "The music is on the card.",
     no_playlists: &'static str = "No playlists",
+    lyrics: &'static str = "Lyrics",
+    no_lyrics: &'static str = "No lyrics",
+    no_lyrics_why: &'static str = "Put a file with the name of the\nsong and the ending .lrc beside it.",
     add_to_playlist: &'static str = "Add to a playlist",
     // The title of that page; there is less room.
     add_song: &'static str = "Add song",

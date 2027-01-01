@@ -94,6 +94,21 @@ const PAGE: [&str; 10] = [
     "chart of some other sea.",
 ];
 
+/// Of the third song, with their seconds.
+const LYRICS: [(u32, &str); 11] = [
+    (76, "The barges wait on the slack of the tide"),
+    (81, "And nobody asks for the hour"),
+    (86, ""),
+    (90, "Slow weather, come over the hill"),
+    (95, "Slow weather, lie down on the mill"),
+    (101, "There is bread in the oven and oil in the lamp"),
+    (107, "And the boat can stay where it will"),
+    (112, ""),
+    (117, "My father could tell by the smoke"),
+    (122, "Which way the morning would turn"),
+    (127, "I only know how the kettle sounds"),
+];
+
 impl Media {
     pub fn new() -> Self {
         Self {
@@ -236,6 +251,18 @@ impl Player for Fake {
     fn add_to_playlist(&mut self, i: Option<usize>) {
         self.media.trouble = Some((MusicFault::Added, i.and_then(|i| PLAYLISTS.get(i)).unwrap_or(&"Playlist 1")));
     }
+    fn lyrics(&self) -> Lyrics {
+        match self.media.track {
+            Some(t) if t.title.as_str() == SONGS[2] => {
+                Lyrics::Timed { at: t.at * 1000, lines: LYRICS.len(), next: None, before: true }
+            }
+            _ => Lyrics::None,
+        }
+    }
+    fn lyric(&self, i: usize) -> Option<(u32, Str<128>)> {
+        LYRICS.get(i).map(|(t, s)| (t * 1000, (*s).into()))
+    }
+    fn turn_lyrics(&mut self, _: u32) {}
     fn play_file(&mut self, _: usize) -> bool {
         self.media.play();
         true

@@ -1681,6 +1681,9 @@ forward!(music: Player {
     play_shelf(s: Shelf, i: usize, shuffle: bool);
     pick_song(from: Option<(Shelf, usize)>);
     add_to_playlist(i: Option<usize>);
+    &lyrics() -> Lyrics;
+    &lyric(i: usize) -> Option<(u32, Str<128>)>;
+    turn_lyrics(from: u32);
     music_trouble() -> Option<(MusicFault, Str<48>)>;
     = fn play_file(&mut self, i: usize) -> bool {
         let Some(row) = self.folder.file(i).filter(|r| !r.folder) else { return false };

@@ -36,6 +36,7 @@ use crate::keep::{Keep, Load};
 use crate::lists::Fill;
 use crate::loan::Turn;
 use crate::sound::{Order, What};
+use crate::words::Search;
 use crate::{Complaint, Deck, QUEUE, Scan};
 
 /// Bytes of one read: long enough that the card works at a good speed, short
@@ -137,6 +138,8 @@ pub struct Reader<'d, M: RawMutex> {
     /// The song for a playlist, and on its way there.
     pub(crate) picked: Option<Picked>,
     pub(crate) adding: Option<Adding>,
+    /// Where the words of the song are.
+    pub(crate) search_words: Search,
     /// What the rows of the queue on the screen were made for.
     rows_of: (u32, Option<hand_player::Shuffle>),
     there: bool,
@@ -178,6 +181,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             lists: crate::lists::Lists::new(),
             picked: None,
             adding: None,
+            search_words: Search::new(),
             rows_of: (0, None),
             there: false,
             ms: None,
@@ -200,7 +204,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         (self.scan, self.scanned, self.ending) = (None, false, false);
         (self.handles, self.scan_handles, self.scan_tags) = (Handles::new(), Handles::new(), TagState::new());
         self.lists = crate::lists::Lists::new();
-        (self.picked, self.adding) = (None, None);
+        (self.picked, self.adding, self.search_words) = (None, None, Search::new());
         (self.there, self.ms, self.rested) = (there, None, None);
         // Who looks at the library now, asks again.
         self.deck.with(|f| f.clear(there));
@@ -247,7 +251,9 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         }
         self.share().await;
         did.more = self.feed(card, true).await || self.follow(card).await;
-        if !did.more && (self.name(card).await || self.fill(card).await || self.title(card).await) {
+        if !did.more
+            && (self.name(card).await || self.fill(card).await || self.words(card).await || self.title(card).await)
+        {
             (did.more, did.changed) = (true, true);
         }
         if !did.more && (self.rows(card).await || self.find_lists(card).await || self.add_step(card).await) {

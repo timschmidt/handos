@@ -120,6 +120,50 @@ fn songs_go_into_a_playlist() {
     assert_eq!(s.stage.sys.queued(1).unwrap().as_str(), first.as_str());
 }
 
+/// The words of a song stand beside it on the card. They are followed while it
+/// plays, and turned by hand if they have no times.
+#[test]
+fn the_words_of_a_song() {
+    let mut card = Card::sample();
+    let times: String = (0..40).map(|i| format!("[00:{:02}.{}0]verse {i}a\n", i / 4, i % 4 * 2)).collect();
+    hand_sim::card::put(&mut card, "/Music/Pier/01 Fog Bell.lrc", times.as_bytes()).unwrap();
+    let plain: String = (0..40).map(|i| format!("plain {i}a\n")).collect();
+    hand_sim::card::put(&mut card, "/Music/Pier/02 Low Tide.lrc", plain.as_bytes()).unwrap();
+    let mut s = boot(&Disk::new());
+    s.helpers.insert(&mut s.stage.sys, Some(card)).unwrap();
+    until(&mut s, "the songs", |s| s.stage.sys.shelf(Shelf::Songs) == Some(2));
+    s.stage.sys.play_shelf(Shelf::Albums, 0, false);
+    until(&mut s, "the song", |s| title(s) == "Fog Bell");
+    play(&mut s, "open music; wait 100; press sym l; wait 500");
+    assert_eq!(s.stage.shell.screen(), Id::Lyrics);
+    // The page begins with the line that is sung.
+    let first = |s: &mut Sim<Real>| (0..40).find(|i| s.stage.says(&format!("verse {i}a"))).unwrap();
+    let begun = first(&mut s);
+    assert!(begun < 8 && s.stage.says(&format!("verse {}a", begun + 13)), "{begun}");
+    // It turns by itself when its last line is sung, and not before.
+    s.wait(1500);
+    assert_eq!(first(&mut s), begun);
+    s.wait(2000);
+    assert_eq!(first(&mut s), begun + 13);
+    // Back to the beginning of the song.
+    s.stage.sys.player_key(PlayerKey::Seek(0));
+    s.wait(500);
+    assert!(first(&mut s) < 4);
+
+    // Space is pause here too.
+    play(&mut s, "press space; wait 300");
+    assert!(s.stage.sys.track().unwrap().paused);
+    s.stage.sys.player_key(PlayerKey::Next);
+    until(&mut s, "the next song", |s| title(s) == "Low Tide");
+    s.wait(500);
+    assert!(s.stage.says("plain 0a") && s.stage.says("plain 13a") && !s.stage.says("plain 14a"));
+    for (turn, first) in [("key down", 14), ("tap 200 150", 28), ("key right", 28), ("tap 30 150", 14), ("key up", 0)] {
+        play(&mut s, &format!("{turn}; wait 300"));
+        assert!(s.stage.says(&format!("plain {first}a")), "{turn}");
+        assert!(first == 0 || !s.stage.says(&format!("plain {}a", first - 1)), "{turn}");
+    }
+}
+
 /// What no decoder is there for is not among the music. Opened from Files it
 /// says so, and no other song of the folder plays in its place.
 #[test]

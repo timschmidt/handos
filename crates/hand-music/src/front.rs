@@ -6,6 +6,7 @@ use hand_player::Repeat;
 use hand_ui::Str;
 
 use crate::Complaint;
+use crate::words::Words;
 
 /// Rows of a list that lie ready, around the one last asked for.
 pub const ROWS: usize = 24;
@@ -177,6 +178,7 @@ pub(crate) struct Front {
     pub card: bool,
     /// Somebody looked at the library since the card is there.
     pub looked: bool,
+    pub words: Words,
 }
 
 impl Front {
@@ -203,6 +205,7 @@ impl Front {
             trouble: None,
             card: false,
             looked: false,
+            words: Words::new(),
         }
     }
 
@@ -215,6 +218,7 @@ impl Front {
         (self.list, self.list_len, self.counts, self.scan) = (List::Albums, None, None, Scan::Idle);
         (self.lists_len, self.lists_known, self.card, self.looked) = (0, false, card, false);
         self.names = [(List::Albums, Str::new()); 2];
+        self.words.clear();
         self.queue.reset();
         self.lines.reset();
     }

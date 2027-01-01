@@ -221,9 +221,13 @@ fn large_text_hides_nothing() {
             found.extend(words(&Paper::of(&mut s)));
         }
         for t in wanted.difference(&found) {
-            // The rest of the page of a book is on its next one, and the setting
-            // itself says something else now.
-            if !matches!((name, t.as_str()), ("72-reader" | "72c-find-in-book", _) | ("84-display", "Normal")) {
+            // The rest of the page of a book is on its next one, that of a song
+            // comes when it is sung, and the setting itself says something else
+            // now.
+            if !matches!(
+                (name, t.as_str()),
+                ("72-reader" | "72c-find-in-book" | "70l-lyrics", _) | ("84-display", "Normal")
+            ) {
                 bad.push(format!("{name}: gone: {t}"));
             }
         }

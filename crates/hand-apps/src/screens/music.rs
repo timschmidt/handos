@@ -4,13 +4,13 @@
 use super::Id;
 use super::parts::{choose, restore_list, save_list};
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{Again, Collection, PlayerKey, Shelf};
+use crate::services::{Again, Collection, Lyrics, PlayerKey, Shelf};
 use crate::strings::span;
 use hand_ui::font::{HEAD, SMALL, UI};
 use hand_ui::tokens::layout::{ROW, ROW_COMPACT};
 use hand_ui::{
-    Button, CONTENT, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress, draw_row, icons,
-    text,
+    BAR_TOP, Button, CONTENT, Dir, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress,
+    draw_row, icons, text,
 };
 
 /// Menu items. The letters are the same in all screens here.
@@ -19,6 +19,7 @@ const SONGS: u16 = 1;
 const LOOK: u16 = 2;
 const STOP: u16 = 3;
 const TO_LIST: u16 = 4;
+const LYRICS: u16 = 5;
 
 /// Says why something did not play, once.
 pub fn say_trouble(cx: &mut Cx<'_>) {
@@ -131,13 +132,16 @@ impl Screen for Music {
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         shuffle_item(cx, m);
         if cx.sys.track().is_some() {
-            m.item(cx.s.add_to_playlist, 'P', TO_LIST);
+            m.item(cx.s.add_to_playlist, 'P', TO_LIST).item(cx.s.lyrics, 'L', LYRICS);
         }
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         if m == Message::Command(TO_LIST) {
             return to_playlist(cx, None);
+        }
+        if m == Message::Command(LYRICS) {
+            return Nav::Go(Id::Lyrics, 0);
         }
         answer(cx, m);
         Nav::Stay
@@ -454,5 +458,131 @@ impl Screen for ToPlaylist {
 
     fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
         self.list = restore_list(r);
+    }
+}
+
+/// The glass needs a moment: so many milliseconds before its time a line is
+/// marked.
+const AHEAD: u32 = 300;
+
+/// The words of the song that plays. They stand still while they are sung, only
+/// the mark goes from line to line; the page turns at its last line.
+#[derive(Default)]
+pub struct Words {
+    /// The first lines of the pages that were turned, as each has as many lines
+    /// as have room; so many of them.
+    pages: [u16; 24],
+    turned: usize,
+}
+
+impl Words {
+    /// Draws what has room, and says how many lines that are.
+    fn page(ui: &mut Ui<'_>, cx: &Cx<'_>, lines: usize, sung: Option<usize>) -> usize {
+        let font = ui.c.face(&UI);
+        let step = font.cap + 9;
+        let mut y = CONTENT.y + 8;
+        for i in 0..lines {
+            let Some((_, text)) = cx.sys.lyric(i) else { return i };
+            let high = font.lines(&text, 222).count().max(1) as i32 * step;
+            // One that is longer than the page is cut, or it would never come.
+            if y + high > BAR_TOP && i > 0 {
+                return i;
+            }
+            if sung == Some(i) && !text.is_empty() {
+                ui.c.fill(Rect::new(2, y - 3, 4, high - 2), Ink::Black);
+            }
+            for (k, l) in font.lines(&text, 222).enumerate() {
+                let y = y + k as i32 * step;
+                if y + font.cap < BAR_TOP {
+                    ui.c.text(10, y, l, font, Ink::Black);
+                }
+            }
+            y += high;
+        }
+        lines
+    }
+
+    fn timed(ui: &mut Ui<'_>, cx: &mut Cx<'_>, (at, lines, next, before): (u32, usize, Option<u32>, bool)) {
+        let at = at + AHEAD;
+        let begins = |cx: &Cx<'_>, i| cx.sys.lyric(i).map(|l| l.0);
+        let sung = (0..lines).take_while(|i| begins(cx, *i).is_some_and(|t| t <= at)).count().checked_sub(1);
+        let shown = Self::page(ui, cx, lines, sung);
+        let end = sung.filter(|i| *i > 0 && i + 1 >= shown && (i + 1 < lines || next.is_some()));
+        if let Some(t) = end.and_then(|i| begins(cx, i)) {
+            cx.sys.turn_lyrics(t);
+        } else if next.is_some_and(|t| t <= at) || (sung.is_none() && before) {
+            cx.sys.turn_lyrics(at);
+        }
+        let soon = begins(cx, sung.map_or(0, |i| i + 1)).or(next);
+        if let Some(t) = soon.filter(|_| cx.sys.track().is_some_and(|t| !t.paused)) {
+            ui.wake_at(ui.now + u64::from(t.saturating_sub(at)).max(50));
+        }
+    }
+
+    /// Without times the owner turns the pages, as in a book.
+    fn plain(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, (first, lines, of): (u32, usize, u32)) {
+        let shown = Self::page(ui, cx, lines, None).max(1) as u32;
+        let mut by = match ui.press().map(|p| p.key) {
+            Some(Key::Right | Key::Down | Key::PageDown) => 1,
+            Some(Key::Left | Key::Up | Key::PageUp) => -1,
+            _ => 0,
+        };
+        match ui.gesture(CONTENT) {
+            Some(Gesture::Tap(p)) => by = if p.x < 80 { -1 } else { 1 },
+            Some(Gesture::Drop { swipe: Some(Dir::Left | Dir::Up), .. }) => by = 1,
+            Some(Gesture::Drop { swipe: Some(Dir::Right | Dir::Down), .. }) => by = -1,
+            _ => {}
+        }
+        if by != 0 {
+            ui.take();
+        }
+        if first == 0 {
+            self.turned = 0;
+        }
+        if by > 0 && first + shown < of {
+            if let Some(p) = self.pages.get_mut(self.turned) {
+                (*p, self.turned) = (first as u16, self.turned + 1);
+            }
+            cx.sys.turn_lyrics(first + shown);
+        } else if by < 0 && first > 0 {
+            self.turned = self.turned.saturating_sub(1);
+            let to = self.pages.get(self.turned).map(|p| u32::from(*p)).filter(|p| *p < first);
+            cx.sys.turn_lyrics(to.unwrap_or(first.saturating_sub(shown)));
+        }
+    }
+}
+
+impl Screen for Words {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        let Some(t) = cx.sys.track() else {
+            ui.title_back(s.lyrics);
+            ui.empty(&icons::APP_MUSIC, s.nothing_plays, s.nothing_plays_why, None);
+            return Nav::Stay;
+        };
+        ui.title_back(&t.title);
+        match cx.sys.lyrics() {
+            // They come in a moment.
+            Lyrics::Looking => {}
+            Lyrics::None => {
+                ui.empty(&icons::APP_MUSIC, s.no_lyrics, s.no_lyrics_why, None);
+            }
+            Lyrics::Timed { at, lines, next, before } => Self::timed(ui, cx, (at, lines, next, before)),
+            Lyrics::Plain { first, lines, of } => self.plain(ui, cx, (first, lines, of)),
+        }
+        let (icon, name) = if t.paused { (&icons::PLAY, s.play) } else { (&icons::PAUSE, s.pause) };
+        if ui.bar().left(Button::new(name).icon(icon)) || ui.key(Key::Char(' ')) {
+            cx.sys.player_key(PlayerKey::Toggle);
+        }
+        Nav::Stay
+    }
+
+    fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        answer(cx, m);
+        Nav::Stay
+    }
+
+    fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        cx.sys.track().map_or(Str::new(), |t| t.title.as_str().into())
     }
 }

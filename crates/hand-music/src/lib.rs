@@ -130,6 +130,7 @@ mod music;
 mod reader;
 mod shelf;
 mod sound;
+mod words;
 
 use core::cell::RefCell;
 use core::sync::atomic::AtomicU32;
@@ -190,6 +191,12 @@ impl<'d, M: RawMutex> Deck<'d, M> {
             front: Lock::new(RefCell::new(front::Front::new())),
             card_wake: Signal::new(),
         }
+    }
+
+    /// The song that can be heard, and the place in it in milliseconds.
+    pub(crate) fn heard_ms(&self) -> Option<(u32, u32)> {
+        let (start, frame) = self.sound.heard()?;
+        Some((start.song, (frame * 1000 / u64::from(start.rate.max(1))) as u32))
     }
 
     #[must_use]

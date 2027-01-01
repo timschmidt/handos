@@ -29,7 +29,7 @@ const PIECE: u32 = 8;
 /// Places of the library that one step looks at in search of a song.
 const PROBES: u32 = 5;
 /// Bytes of a file that its tags are looked for in at a time.
-const WINDOW: usize = 4608;
+pub(crate) const WINDOW: usize = 4608;
 
 /// Names and length of a song.
 #[derive(Clone, Copy, Default)]
@@ -41,10 +41,10 @@ struct Names {
 }
 
 /// A file for the reader of tags.
-struct Tagged<'a, 'v, 'c, D: BlockDevice> {
-    card: &'a mut Volume<'v, D>,
-    cx: &'a mut Context<'c>,
-    file: File,
+pub(crate) struct Tagged<'a, 'v, 'c, D: BlockDevice> {
+    pub card: &'a mut Volume<'v, D>,
+    pub cx: &'a mut Context<'c>,
+    pub file: File,
 }
 
 impl<D: BlockDevice> ReadAt for Tagged<'_, '_, '_, D> {

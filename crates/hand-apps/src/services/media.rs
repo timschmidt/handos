@@ -111,6 +111,31 @@ pub enum PlayerKey {
     Seek(u32),
 }
 
+/// What there is of the words of a song: some lines of them, or all.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Lyrics {
+    /// They are being looked for.
+    #[default]
+    Looking,
+    None,
+    /// Each line has its time.
+    Timed {
+        /// Where the song is, in milliseconds.
+        at: u32,
+        lines: usize,
+        /// When the first line begins that is not here.
+        next: Option<u32>,
+        /// There are lines before these.
+        before: bool,
+    },
+    Plain {
+        /// The number of the first line here, and of all.
+        first: u32,
+        lines: usize,
+        of: u32,
+    },
+}
+
 pub trait Player {
     fn track(&self) -> Option<Track>;
     fn player_key(&mut self, k: PlayerKey);
@@ -139,6 +164,13 @@ pub trait Player {
     /// Puts it at the end of the playlist in row `i` of their shelf, or into a
     /// new one. [`music_trouble`](Self::music_trouble) says what came of it.
     fn add_to_playlist(&mut self, i: Option<usize>);
+    /// The words of the song that plays. To ask for them begins the search.
+    fn lyrics(&self) -> Lyrics;
+    /// Line `i` of those that are here, with its time in milliseconds.
+    fn lyric(&self, i: usize) -> Option<(u32, Str<128>)>;
+    /// Asks for the lines from this millisecond on, or from the line with this
+    /// number if they have no times.
+    fn turn_lyrics(&mut self, from: u32);
     /// Plays file `i` of the folder that [`Files`](super::Files) shows, and
     /// what follows it there. False if it is not on the card.
     fn play_file(&mut self, i: usize) -> bool;

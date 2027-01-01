@@ -206,6 +206,7 @@ screens! {
     Shelf: music::Shelves,
     Queue: music::Queue,
     ToPlaylist: music::ToPlaylist,
+    Lyrics: music::Words,
     Trash: trash::Trash,
     Recorder: recorder::Recorder,
     Books: books::Books,
