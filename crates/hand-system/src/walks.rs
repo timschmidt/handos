@@ -3,8 +3,9 @@
 //!
 //! The track that is recorded is written every ten seconds. Its file is
 //! complete each time: the next piece goes over the closing tags, and brings
-//! them again behind it. A device that is switched off on the way so leaves a
-//! file that can be read.
+//! them again behind it. If the power goes in the middle of that, all points
+//! are there but the closing tags may be missing: HandOS reads such a file, a
+//! strict program may refuse it.
 
 use crate::Work;
 use crate::dictaphone::{at_of, stem_of};

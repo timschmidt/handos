@@ -450,7 +450,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - **9.1 (M)** Power tuning against measurements. **9.2 (M)** Speed tuning. **9.3 (M)** Large text, screen reader, reduced motion. **9.4 (S)** German and French as a test of translation. **9.5 (M)** A second week of daily use, then fixes.
 
 ### M10 Release 1.0
-- **10.1 (L)** Coverage, long fuzzing, 72 h soak. **10.2 (M)** Security review by someone who did not write the code. **10.3 (M)** User guide, site with the simulator, browser installer. **10.4 (S)** Licence and attribution check. **10.5 (S)** Signed release after your approval.
+- **10.1 (L)** Coverage, long fuzzing, 72 h soak: `cargo xtask coverage`, `cuts` and `soak` are there, and a soak goes on after a stop; the 72 hours themselves are still to come. **10.2 (M)** Security review by someone who did not write the code. **10.3 (M)** User guide, site with the simulator, browser installer. **10.4 (S)** Licence and attribution check. **10.5 (S)** Signed release after your approval.
 
 ### MW Website (at once; the installer goes live with the first release)
 - **W.1 (M)** Site and its generator. **W.2 (L)** HandOS in the browser. **W.3 (L)** Installer. **W.4 (S)** Publishing.
@@ -468,7 +468,7 @@ These are goals to measure, not results:
 - Standby with mesh listening: at least 5 days. On 1400 mAh that allows 11 mA on average; the radio alone needs roughly 5 mA by its data sheet.
 - Standby without mesh: at least 30 days, which allows 1.9 mA.
 - Active reading 25 h; SSH over Wi-Fi 8 h; GPS track 10 h.
-- No lost record in 10,000 simulated power cuts; no crash in a 72 h soak.
+- No lost record in 10,000 simulated power cuts: reached for each store on the PC on 2026-12-31 (`cargo xtask cuts`). No crash in a 72 h soak: not run yet.
 
 ## Main risks
 

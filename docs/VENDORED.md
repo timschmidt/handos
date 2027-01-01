@@ -6,7 +6,7 @@ What changed everywhere: files live under `/.handos` instead of `/.orpheus`, ref
 
 | Crate | From | Changes |
 |---|---|---|
-| `hand-fs` | `orpheus-fs` | A power cut during `rename` no longer loses the file: the move is noted in `/.handos/rename.jnl` and finished at the next mount. New folder clusters are linked only when they are ready, and an exFAT entry never starts in the last slot of a sector, so that a cut cannot tear it. |
+| `hand-fs` | `orpheus-fs` | A power cut during `rename` no longer loses the file: the move is noted in `/.handos/rename.jnl` and finished at the next mount. New folder clusters are linked only when they are ready, and an exFAT entry never starts in the last slot of a sector, so that a cut cannot tear it. Cards that were used further after a cut lost files in four ways, see below; clusters of FAT12 whose link lies in two sectors are not used, an idea of Orpheus's later versions. |
 | `hand-testkit` | shared test files in `tests/` | Made a crate: damaged inputs, replay of fuzz inputs, a scratch folder that goes when the test ends, and a clear failure when a tool is missing. Tests only. |
 | `hand-settings` | `orpheus-settings` | Another format on flash; a store of the old one is erased. The checksum covers key, length and value and is checked by every `get`, which falls back to the previous value. A failed write followed by another no longer loses a value, nor a read error during compaction a key. |
 | `hand-otp` | `orpheus-otp` | Only codes, `otpauth://` links, Base32 and key entry. The vault, its key derivation and the clock-drift search are out: secrets get a store of their own here. |
@@ -57,6 +57,11 @@ Found here and present in the copied revision. All are fixed in the HandOS crate
 - `rename` removes the old name before it writes the new one. A power cut in between leaves the file under no name.
 - `grow_dir` can link a folder to a cluster that is not yet marked as used or not yet cleared. After a cut the folder shows old data or shares the cluster with a later file.
 - On exFAT, an entry whose first two slots lie in two sectors can be torn by a cut.
+- On exFAT, freeing the clusters of a file follows its links past its length. After a cut while a file grew, such a link can lead into a cluster that another file has got since: removing the first one frees it, and the next file is written over the other one.
+- On exFAT, the end of a folder is looked for by its links and not by its length. After a cut while it grew, what is put there next lies behind an empty cluster and is not found again.
+- On FAT16 and FAT32, a file that grew or became shorter during a cut can lead into free clusters. It can be read, but neither added to nor removed.
+- A file with a long name that is made or removed during a cut can be there under its short name, as `AUFNAH~1.DAT`.
+- These four were found by `cargo xtask cuts` in the revision that HandOS copied. Newer ones of Orpheus have tests for some of them (`powercut_every.rs`); which are mended there was not looked at.
 
 **`orpheus-audio`, `orpheus-meta`**
 
