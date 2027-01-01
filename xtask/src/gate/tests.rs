@@ -26,9 +26,14 @@ const EXTRA: &[(&str, &str, &str)] =
     &[("hand-term", "tmux", "random_output_looks_as_in_tmux"), ("hand-term", "infocmp", "keys_are_those_of_xterm")];
 
 pub fn build(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
-    let _ = fs::remove_file(gate.dir.join(LIST));
+    build_to(gate, log, LIST, &["--workspace"])
+}
+
+/// Builds the tests of what `of` says, and writes down where they are.
+pub fn build_to(gate: &Gate, log: &mut Log, list: &str, of: &[&str]) -> anyhow::Result<End> {
+    let _ = fs::remove_file(gate.dir.join(list));
     let mut c = gate.program("cargo", "");
-    c.args(["test", "--workspace", "--all-features", "--locked", "--no-run", "--message-format"]);
+    c.arg("test").args(of).args(["--all-features", "--locked", "--no-run", "--message-format"]);
     c.arg("json-render-diagnostics").stderr(log.0.try_clone()?).stdout(Stdio::piped());
     let out = c.spawn().context("cargo")?.wait_with_output()?;
     if !out.status.success() {
@@ -46,7 +51,7 @@ pub fn build(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         all.push(serde_json::json!([name, program, folder.to_string_lossy()]));
     }
     ensure!(!all.is_empty(), "cargo built no tests");
-    fs::write(gate.dir.join(LIST), serde_json::to_vec(&all)?)?;
+    fs::write(gate.dir.join(list), serde_json::to_vec(&all)?)?;
     Ok(End::Passed(format!("{} files with tests", all.len())))
 }
 
@@ -87,14 +92,25 @@ struct Sum {
 }
 
 pub fn run(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
-    let Ok(list) = fs::read(gate.dir.join(LIST)) else {
+    run_from(gate, log, LIST, true, &[])
+}
+
+/// Runs the tests that [`build_to`] has built, but for the files `without`. What needs other programs is tried only if
+/// `outside` says so.
+pub fn run_from(gate: &Gate, log: &mut Log, list: &str, outside: bool, without: &[&str]) -> anyhow::Result<End> {
+    let Ok(list) = fs::read(gate.dir.join(list)) else {
         return Ok(End::Not("the step `build` has not built the tests".into()));
     };
-    let list: Vec<[String; 3]> = serde_json::from_slice(&list)?;
+    let mut list: Vec<[String; 3]> = serde_json::from_slice(&list)?;
+    for name in without {
+        let before = list.len();
+        list.retain(|l| l[0] != *name);
+        ensure!(list.len() < before, "there is no file with tests {name}");
+    }
     let mut files: Vec<File> = Vec::new();
     let mut sum = Sum::default();
     for [name, program, folder] in list {
-        for (package, needs, test) in EXTRA {
+        for (package, needs, test) in EXTRA.iter().filter(|_| outside) {
             let file = if *needs == "tmux" { "tmux" } else { "terminfo" };
             if name == format!("{package} {file}") {
                 match find(needs) {
@@ -115,6 +131,7 @@ pub fn run(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     let ssh = gate.dir.join("ssh");
     fs::create_dir_all(&ssh)?;
     let ssh = match ["sshd", "ssh-keygen"].iter().find(|p| find(p).is_none()) {
+        _ if !outside => None,
         Some(p) => {
             sum.not.push(format!("SSH against a real server: no {p}"));
             None
@@ -169,6 +186,9 @@ pub fn run(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
         // Again at the end, which is what gets shown.
         s.failed.iter().for_each(|f| log.say(&format!("FAILED {f}")));
         return Ok(End::Failed(s.failed.join(", ")));
+    }
+    if !outside {
+        s.not.clear();
     }
     s.not.sort();
     s.not.dedup();

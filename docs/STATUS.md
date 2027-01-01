@@ -4,6 +4,14 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2027-01-01
 
+- **The repository is being made ready for a first release,** in its papers and its checks.
+  - Plan, guide, website and design notes were compared with the code and with what the device has done, and say that now. Gone are points that are long built, tools that never existed, and old numbers.
+  - [CONTRIBUTING](../CONTRIBUTING.md) and [SECURITY](../SECURITY.md) are new. Holes are to be reported through GitHub's private reports, **which the owner has to switch on first:** in the repository's Settings, Advanced Security.
+  - [Faults that got through](regressions.md), each with its test. Three had none, as they need the chip: the speed of the panel, the watchdog in light sleep, and a card that cannot be written. Their cause is looked for in the source now.
+  - **The tests run in 32 bits too,** as the device counts: `cargo xtask gate bits32`, 1,885 tests of 31 crates. Nothing of the device's own code was wrong. Five tests and helpers were: they multiplied or added beyond 32 bits, or expected the sizes of a PC of 64. All 72 places where a number of 64 bits is cut to a `usize` were read, too: each has a bound before it.
+  - **Miri,** which finds what `unsafe` does wrong: only the panel's driver and Rune's engine have any on the device. Two tests of the driver that go through its faster way of writing, and one whole program in Rune, ran without a complaint. What Rune does after a crash in one of its functions was not reached, as it takes hours.
+  - GITHUB
+- **Also seen on the unit today:** the pages In use, Use by app and History open, the last still empty. A picture was brought nearer, turned, and laid on the lock screen. Lists with large rows. Two connections to one server at once, by password.
 - **The firmware fits again.** With all new parts together it was 161 KB larger than its slot; now a release leaves 239 KB free, and the build with the console some 170.
   - A check that fails is one instruction now, which the processor refuses, where it was a call with a text (`panic=immediate-abort`, 167 KB). The fault leads to the same end as before: the address of every caller, the restart, the page of the crash. Gone is the text of a panic, which only the console had; what failed is told by the place.
   - A function marked `inline` is copied into its callers only where it is small (70 KB), and nineteen crates more are built for size (37 KB). What draws pixels, decodes sound and reckons ciphers is built for speed as before. On the unit nothing measurable got slower. The same code was built both ways, and the same round of taps was run on each. All times are for drawing.

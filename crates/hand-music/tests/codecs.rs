@@ -138,7 +138,7 @@ fn an_album_without_gaps() {
         let (whole, cut) = if out == 44_100 {
             (song.clone(), cut)
         } else {
-            (chord(5, out, out as usize * 6), cut * out as usize / 44_100)
+            (chord(5, out, out as usize * 6), (cut as u64 * u64::from(out) / 44_100) as usize)
         };
         let less = sound.len() as i64 - whole.len() as i64;
         let (i, j) = align(&sound, &whole, 40);

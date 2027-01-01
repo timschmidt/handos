@@ -8,6 +8,7 @@ pub mod outside;
 mod parts;
 mod private;
 pub mod sizes;
+mod small;
 mod terms;
 mod tests;
 
@@ -61,6 +62,7 @@ const STEPS: &[Step] = &[
     Step { name: "clippy", room: "main", after: &[], run: parts::clippy },
     Step { name: "build", room: "main", after: &["clippy"], run: tests::build },
     Step { name: "doc-tests", room: "main", after: &["build"], run: tests::docs },
+    Step { name: "bits32", room: "main", after: &["build"], run: small::step },
     // The simulator's tests start the program of the step before.
     Step { name: "tests", room: "", after: &["build", "rune"], run: tests::run },
     Step { name: "made-files", room: "", after: &["clippy"], run: parts::made },
