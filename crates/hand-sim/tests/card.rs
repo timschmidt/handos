@@ -143,6 +143,32 @@ fn a_large_folder_says_that_it_shows_only_a_part() {
     assert!(space.free < space.all && space.free > 60_000, "{space:?}");
 }
 
+/// Who turns a page with a finger hears the new one, and nothing of the old.
+#[test]
+fn a_page_of_a_book_is_read_when_it_is_turned() {
+    let text = (0..900).map(|i| format!("w{i}")).collect::<Vec<_>>().join(" ");
+    let mut card = Card::Memory(blank(FsKind::Fat32, 1, 64 << 11));
+    put(&mut card, "/Books/numbers.txt", text.as_bytes()).unwrap();
+    let mut s = boot_on(&Disk::new(), card);
+    play(&mut s, "open books; wait 3000; key enter; wait 5000");
+    let mut n = Box::new(hand_apps::Narrator::new());
+    let mut hear = |s: &mut Sim<Real>| {
+        let now = s.stage.now;
+        let mut frame = [0; hand_ui::WORDS];
+        let mut panel = hand_ui::Panel(&mut frame);
+        s.stage.shell.draw(&mut s.stage.sys, &mut n.listen(&mut panel, now), now);
+        n.say(now + 1000, &hand_apps::strings::EN).unwrap_or("").replace('\n', " ")
+    };
+    let words =
+        |said: &str| said.split_whitespace().filter_map(|w| w.strip_prefix('w')?.parse().ok()).collect::<Vec<u32>>();
+    let first = words(&hear(&mut s));
+    play(&mut s, "tap 200 200; wait 500");
+    let second = words(&hear(&mut s));
+    assert!(first.len() > 50 && second.len() > 50, "{first:?} {second:?}");
+    assert_eq!(first.last().unwrap() + 1, second[0]);
+    assert_eq!(hear(&mut s), "");
+}
+
 /// A long book in several formats: found, opened, read to the end and back
 /// with nothing lost or twice, left and found again where it was, also after
 /// a restart.

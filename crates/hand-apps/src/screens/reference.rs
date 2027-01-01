@@ -443,6 +443,7 @@ impl Screen for RefPage {
             to = self.links.iter().flatten().find(|l| l.0.inset(-6).contains(p)).map(|l| l.1);
         }
         if self.all > CONTENT.h {
+            ui.c.tell_part(CONTENT, 0, self.top, self.all);
             draw_scrollbar(&mut ui.c, CONTENT, self.top, CONTENT.h, self.all);
         }
         ui.set_mode(Mode::Keys);

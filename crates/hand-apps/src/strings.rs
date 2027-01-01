@@ -90,6 +90,8 @@ strings! {
     space_word: &'static str = "space",
     capital: &'static str = "capital",
     empty_line: &'static str = "empty line",
+    at_top: &'static str = "top",
+    at_end: &'static str = "end",
     // Of buttons that show only a picture
     previous: &'static str = "Previous",
     zoom_in: &'static str = "Zoom in",

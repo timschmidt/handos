@@ -411,6 +411,7 @@ impl Calendar {
         }
         if all > rows {
             let r = Rect::new(0, y, CONTENT.w, rows as i32 * ROW_COMPACT);
+            ui.c.tell_part(r, ROW_COMPACT, top as i32 * ROW_COMPACT, all as i32 * ROW_COMPACT);
             draw_scrollbar(&mut ui.c, r, top as i32, rows as i32, all as i32);
         }
         open

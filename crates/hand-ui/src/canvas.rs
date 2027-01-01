@@ -7,7 +7,7 @@
 use crate::font::Font;
 use crate::geom::Rect;
 use crate::image::Image;
-use crate::surface::{Sideways, Surface, Told};
+use crate::surface::{Extent, Sideways, Surface, Told};
 use core::ops::Range;
 
 /// Black or white.
@@ -658,6 +658,20 @@ impl<'a> Canvas<'a> {
     /// Tells it a line that was drawn letter by letter: see [`Told::Line`].
     pub fn tell_line(&mut self, at: Rect, text: &str, number: u64, here: bool) {
         self.tell(at, |at| Told::Line { at, text, number, here });
+    }
+
+    /// Tells it that `area` shows a part of `all` pixels, from `first` on. `row`
+    /// is the height of a row, or 0 for a text.
+    pub fn tell_part(&mut self, area: Rect, row: i32, first: i32, all: i32) {
+        let (is_top, is_end) = (first <= 0, first + area.h / row.max(1) * row.max(1) >= all);
+        self.tell(area, |at| Told::View { at, part: Extent { group: 0, first, row, across: 1, is_top, is_end } });
+    }
+
+    /// The same for page `page` of `pages`, which are turned as a whole.
+    pub fn tell_page(&mut self, area: Rect, page: i32, pages: i32) {
+        // No line of a page is on the next one.
+        let (first, is_top, is_end) = (page.saturating_mul(area.h), page <= 1, page >= pages);
+        self.tell(area, |at| Told::View { at, part: Extent { group: 0, first, row: 0, across: 1, is_top, is_end } });
     }
 
     /// Draws a password or a code. A screen reader only says that it is there.

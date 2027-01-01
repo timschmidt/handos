@@ -9,8 +9,8 @@ use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI};
 use hand_ui::tokens::layout::{LAUNCHER_CELL_H as CELL_H, LAUNCHER_CELL_W as CELL_W};
 use hand_ui::{
-    Button, CONTENT, Canvas, Dir, Gesture, Image, Ink, Key, Maker, Menu, Mode, Point, Rect, Str, Ui, draw_scrollbar,
-    icons, text,
+    Button, CONTENT, Canvas, Dir, Extent, Gesture, Image, Ink, Key, Maker, Menu, Mode, Point, Rect, Str, Told, Ui,
+    draw_scrollbar, icons, text,
 };
 
 /// An app: its picture, its category (an index into `Strings::categories`),
@@ -388,6 +388,10 @@ impl Screen for Launcher {
             }
         }
         ui.set_mode(Mode::List);
+        let (first, is_end) = (self.top as i32 * CELL_H, self.top + ROWS >= rows);
+        let (group, across) = (self.category as u16, columns as u8);
+        let part = Extent { group, first, row: CELL_H, across, is_top: self.top == 0, is_end };
+        ui.c.tell(CONTENT, |at| Told::View { at, part });
         if rows > ROWS {
             draw_scrollbar(&mut ui.c, CONTENT, self.top as i32, ROWS as i32, rows as i32);
         }

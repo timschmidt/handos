@@ -402,6 +402,7 @@ impl Ui<'_> {
                 }
             }
             if n > page {
+                c.tell_part(area, row_h, top, n * row_h);
                 draw_scrollbar(c, area, top, page * row_h, n * row_h);
             }
         });

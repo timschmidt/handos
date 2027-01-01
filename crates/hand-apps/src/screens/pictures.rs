@@ -5,7 +5,9 @@ use super::parts::{Chosen, over};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
 use crate::services::{DateTime, Listing, Look, Moment, PICTURE, THUMB};
 use hand_ui::font::{SMALL, UI};
-use hand_ui::{Button, CONTENT, Dir, Gesture, Ink, Input, Key, Menu, Rect, Str, Ui, draw_scrollbar, icons, text};
+use hand_ui::{
+    Button, CONTENT, Dir, Extent, Gesture, Ink, Input, Key, Menu, Rect, Str, Told, Ui, draw_scrollbar, icons, text,
+};
 
 const ACROSS: usize = 3;
 const ROWS: usize = 3;
@@ -99,6 +101,10 @@ impl Screen for Pictures {
         }
         self.chosen.note(name(cx, self.sel));
         if rows > ROWS {
+            let (first, is_end) = (self.top as i32 * CELL_H, self.top + ROWS >= rows);
+            let part = Extent { group: 0, first, row: CELL_H, across: ACROSS as u8, is_top: self.top == 0, is_end };
+            let all = Rect::new(0, CONTENT.y + 6, CONTENT.w, ROWS as i32 * CELL_H);
+            ui.c.tell(all, |at| Told::View { at, part });
             draw_scrollbar(&mut ui.c, CONTENT, self.top as i32, ROWS as i32, rows as i32);
         }
         let mut bar = ui.bar();

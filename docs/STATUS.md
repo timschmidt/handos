@@ -4,6 +4,9 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **The screen reader says what a finger brings into sight.** Until now it was silent there, as it speaks of the focus, and a finger has none. Guide: [If you cannot see the screen well](guide/keys-and-touch.md#if-you-cannot-see-the-screen-well).
+  - Of a list, Home and the pictures: "Calendar to Settings, top". Of a conversation, a page of a Rune app, the reference, a licence and a book: only what was not there before. With keys it says the focus as ever, and what moves by itself, such as an arriving message, stays unsaid.
+  - Tested by swipes on the made-up data, and with a real book file. Nobody has listened to it on the unit. In code and in a terminal a finger that looks back is still silent.
 - **Large text is now on every page.** It was missing in titles and the command bar, on Home, in the calendar, the calculator, on maps, in games, the terminal and code. Guide: [If you cannot see the screen well](guide/keys-and-touch.md#if-you-cannot-see-the-screen-well).
   - Home has three apps in a row, so that their names are as large as elsewhere. In the command bar the first words are large, as far as all still stand beside each other. A terminal has 30 by 15 letters of 8 by 16 dots, sideways 53 by 18, and the program in it is told; code has 29 letters a line. Texts of several lines are larger where the page has room below them.
   - Two tests go through all scenes of the packet: nothing is cut off, covered or gone that is whole with normal text, and no text is as small as before where a larger one would fit beside what is around it. Four exceptions are named in the test, for instance the table of a sync that also has two warnings. I looked at a picture of every page. Four more large screens, `l09` to `l12`, are in the packet.

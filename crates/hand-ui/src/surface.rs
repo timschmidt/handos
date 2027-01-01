@@ -45,6 +45,8 @@ pub enum Told<'a> {
     Switch { at: Rect, on: bool },
     /// A slider, in percent.
     Level { at: Rect, percent: u8 },
+    /// What lies here is a part of something longer, which can be moved.
+    View { at: Rect, part: Extent },
     /// Keys act on what lies here.
     Focus(Rect),
     /// The same, and letters change the text.
@@ -56,6 +58,22 @@ pub enum Told<'a> {
     /// The owner wants to hear again what has the focus: letter by letter, and
     /// with or without what is hidden.
     Speak { letters: bool, secrets: bool },
+}
+
+/// Which part of something longer can be seen: see [`Told::View`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Extent {
+    /// Of several lists that are shown in the same place, this one.
+    pub group: u16,
+    /// Pixels of it above the upper edge, or any number that grows with them.
+    pub first: i32,
+    /// The height of a row, or 0 for a text that runs on.
+    pub row: i32,
+    /// So many things stand side by side in a row, with their names below them.
+    pub across: u8,
+    /// Nothing comes before it, and nothing after it.
+    pub is_top: bool,
+    pub is_end: bool,
 }
 
 /// The panel's words as the `uc8253` driver keeps them: rows of 240 pixels

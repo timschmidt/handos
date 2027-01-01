@@ -109,6 +109,7 @@ impl Screen for Licence {
             cx.toast(if by < 0 { cx.s.first_page } else { cx.s.last_page });
         }
         ui.c.hline(0, BAR_TOP, CONTENT.w);
+        ui.c.tell_page(CONTENT, self.at as i32 + 1, p.count as i32);
         draw_progress(&mut ui.c, Rect::new(8, BAR_TOP + 9, 224, 6), self.at as i32 + 1, p.count as i32);
         let place: Str<32> = text!("{} {} {} {}", cx.s.page, self.at + 1, cx.s.of, p.count);
         ui.c.label_ends((8, 232), BAR_TOP + 21, [&place, part.licence], [&SMALL; 2], Ink::Black);

@@ -9,8 +9,8 @@ use crate::services::{Chat, Delivery, Feature, Line, Moment, Net, Pref, SentTime
 use crate::strings::{Strings, size};
 use hand_ui::font::{Font, LARGE, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Page, Press, Rect, Str, Ui,
-    icons, text,
+    BAR_TOP, Button, CONTENT, Canvas, Edit, Extent, Gesture, Ink, Key, ListEvent, ListState, Menu, Page, Press, Rect,
+    Str, Told, Ui, icons, text,
 };
 
 const NETS: [Net; 3] = [Net::MeshCore, Net::Reticulum, Net::Sms];
@@ -391,6 +391,10 @@ impl Conversation {
             return None;
         }
         let today = cx.sys.now().moment().day;
+        // They are counted from the newest one up.
+        let is_top = cx.sys.message(self.id, count).is_none() && self.up == (all - room).max(0);
+        let part = Extent { group: 0, first: -self.up, row: 0, across: 1, is_top, is_end: self.up == 0 };
+        ui.c.tell(area, |at| Told::View { at, part });
         ui.clipped(area, |ui| {
             for back in 0..count {
                 let Some(m) = cx.sys.message(self.id, back) else { break };

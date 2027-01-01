@@ -209,6 +209,7 @@ impl Screen for Page {
         if p.pages == 0 {
             return Nav::Stay;
         }
+        ui.c.tell_page(CONTENT, p.page as i32, p.pages as i32);
         draw_progress(&mut ui.c, Rect::new(8, BAR_TOP + 9, 224, 6), p.page as i32, p.pages as i32);
         let at: Str<32> = text!("{} {} {} {}", s.page, p.page, s.of, p.pages);
         let left: Str<48> = p.minutes.map_or(Str::new(), |m| text!("{m} {}", s.left_in_chapter));
