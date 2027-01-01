@@ -3,7 +3,7 @@
 
 use crate::Work;
 use crate::bare::Rest;
-use crate::care::{Care, Goal, Held, NotFormatted};
+use crate::care::{self, Care, Goal, Held, NotFormatted, Report};
 use crate::clocks::Clocks as Bells;
 use crate::dictaphone::{Dictaphone, Ended, Progress, params};
 use crate::drain::{self, Drain};
@@ -95,7 +95,9 @@ pub struct Joined<'m, F: NorFlash, R> {
     mail_problem: Option<hand_pim::store::Error>,
     /// The battery's last week, once there is a place to keep it.
     drain: Drain,
-    drain_store: Option<Drawer<F>>,
+    /// Where its week is kept. Opened for each round of writing: open, a drawer
+    /// takes as much memory as the week.
+    drain_flash: Option<F>,
     mixed: RefCell<Mixed>,
 }
 
@@ -214,7 +216,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             turns: Turns::default(),
             mail_problem: None,
             drain: Drain::default(),
-            drain_store: None,
+            drain_flash: None,
             mixed: RefCell::new(Mixed::NEW),
         }
     }
@@ -236,7 +238,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if self.games.work(self.ms) {
             return Work::More;
         }
-        if self.drain_store.is_some() && self.drain.is_due(self.ms) {
+        if self.drain_flash.is_some() && self.drain.is_due(self.ms) {
             self.keep_drain();
             return Work::More;
         }
@@ -265,6 +267,17 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.map.set_card(there);
     }
 
+    /// Writes a report that waits for the card. True if there was one.
+    async fn report_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> bool {
+        let Some(report) = self.care.due() else { return false };
+        let text = match report {
+            Report::Crash => self.rest.crash().map_or_else(Str::new, |c| care::crash_text(&c)),
+            Report::Test => hand_apps::hardware_summary(self, self.words),
+        };
+        self.care.write(card, self.words, report, &text).await;
+        true
+    }
+
     /// One short piece of work on the card. Call it as [`Joined::work`], with
     /// the file system that [`Joined::set_card`] is about.
     pub async fn card_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
@@ -283,7 +296,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
                 return done;
             }
         }
-        if self.care.step(card, self.words).await || self.app_step(card).await || self.vpn_step(card).await {
+        if self.report_step(card).await || self.app_step(card).await || self.vpn_step(card).await {
             return Work::Changed;
         }
         if self.care.is_ending() {
@@ -605,11 +618,12 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     fn keep_drain(&mut self) {
         let utc = Some(i64::from(self.organiser.utc())).filter(|t| *t != 0);
         let mut buf = [0; drain::SIZE];
-        if let Some(store) = &mut self.drain_store
-            && let Some(b) = self.drain.write(self.ms, utc, &mut buf)
+        if let Some(b) = self.drain.write(self.ms, utc, &mut buf)
+            && let Some(Ok(mut store)) = self.drain_flash.take().map(Drawer::mount)
         {
             // Nobody has to hear of it: what is lost is a chart.
             _ = store.put(DRAIN, b);
+            self.drain_flash = Some(store.close());
         }
     }
 
@@ -623,7 +637,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if let Some(b) = store.get(DRAIN, &mut [0; drain::SIZE]) {
             self.drain.read(b);
         }
-        self.drain_store = Some(store);
+        self.drain_flash = Some(store.close());
         Ok(())
     }
 
@@ -1253,7 +1267,7 @@ forward!(rest: Device {
 forward!(rest: Power {
     = fn battery(&self) -> Battery {
         let b = self.rest.battery();
-        if self.drain_store.is_none() {
+        if self.drain_flash.is_none() {
             return b;
         }
         let (hours_left, measured) = self.drain.estimate(self.ms, &b).unwrap_or_default();
@@ -1262,7 +1276,7 @@ forward!(rest: Power {
     fn holding(&self, l: Load) -> Option<Holding> {
         let mut h = self.rest.holding(l)?;
         // What is invented is so to the end.
-        if self.drain_store.is_none() {
+        if self.drain_flash.is_none() {
             return Some(h);
         }
         let w = self.words;
@@ -1302,7 +1316,7 @@ forward!(rest: Power {
         Some(h)
     }
     fn hour(&self, ago: usize) -> Option<Hour> {
-        if self.drain_store.is_some() { self.drain.hour(ago) } else { self.rest.hour(ago) }
+        if self.drain_flash.is_some() { self.drain.hour(ago) } else { self.rest.hour(ago) }
     }
     fn note_use(&mut self) {
         self.drain.note_use();
@@ -1415,11 +1429,9 @@ forward!(rest: Settings {
     }
     fn request(&mut self, r: Request) {
         match r {
-            Request::SaveCrash => self.care.save_report(self.rest.crash()),
-            Request::SaveTest => {
-                let text = hand_apps::hardware_summary(self, self.words);
-                self.care.save_text(text);
-            }
+            Request::SaveCrash if self.rest.crash().is_some() => self.care.save(Report::Crash),
+            Request::SaveCrash => {}
+            Request::SaveTest => self.care.save(Report::Test),
             Request::EjectCard => self.leave_card(Goal::Eject),
             Request::FormatCard => self.leave_card(Goal::Format),
             Request::LookForUpdate => self.updates.look(),

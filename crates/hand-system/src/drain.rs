@@ -15,7 +15,7 @@
 
 use hand_apps::services::{Battery, Hour, Was};
 
-/// A week.
+/// A week. An [`u8`] has room for it.
 pub const HOURS: usize = Hour::MOST;
 const HOUR_MS: i64 = 3_600_000;
 /// Between two rounds of writing.
@@ -40,23 +40,26 @@ struct Step {
     percent: u8,
     /// One bit for each [`Was`].
     on: u8,
-    /// Taken from the battery, in mAh.
-    spent: u8,
 }
 
-const BLANK: Step = Step { percent: NOBODY, on: 0, spent: 0 };
+const BLANK: Step = Step { percent: NOBODY, on: 0 };
+/// So many hours an estimate looks at, with the running one.
+const COUNTED: usize = LOOK_BACK + 1;
 const VERSION: u8 = 1;
 const HEAD: usize = 8;
 /// As it lies in the flash.
 pub const SIZE: usize = HEAD + 3 * HOURS;
 
-/// See the [module's](self) description. It takes half a kilobyte.
+/// See the [module's](self) description. It takes some 400 bytes.
 #[derive(Clone, Debug)]
 pub struct Drain {
     /// The running hour first.
     steps: [Step; HOURS],
+    /// What the first of them took from the battery, in mAh. Nobody asks for
+    /// that of the others, and memory is short.
+    spent: [u8; COUNTED],
     /// So many of them are from before the start, behind the others.
-    own: usize,
+    own: u8,
     /// When the running one began, in milliseconds since the start.
     began: i64,
     /// What was kept ends with an hour that began then, in minutes since 1970.
@@ -68,9 +71,25 @@ pub struct Drain {
     saved: u64,
 }
 
+/// Everything later by so many places.
+fn shift<T: Copy>(all: &mut [T], by: usize, blank: T) {
+    let by = by.min(all.len());
+    all.rotate_right(by);
+    all[..by].fill(blank);
+}
+
 impl Default for Drain {
     fn default() -> Self {
-        Self { steps: [BLANK; HOURS], own: 1, began: 0, kept: None, last_mah: None, used: false, saved: 0 }
+        Self {
+            steps: [BLANK; HOURS],
+            spent: [0; COUNTED],
+            own: 1,
+            began: 0,
+            kept: None,
+            last_mah: None,
+            used: false,
+            saved: 0,
+        }
     }
 }
 
@@ -89,10 +108,10 @@ impl Drain {
             if now - self.began < HOUR_MS {
                 break;
             }
-            self.steps.rotate_right(1);
-            self.steps[0] = BLANK;
+            shift(&mut self.steps, 1, BLANK);
+            shift(&mut self.spent, 1, 0);
             self.began += HOUR_MS;
-            self.own = (self.own + 1).min(HOURS);
+            self.own = (self.own + 1).min(HOURS as u8);
         }
         self.began = self.began.max(now - HOUR_MS);
         if let Some(utc) = utc {
@@ -111,7 +130,7 @@ impl Drain {
         if let (Some(before), Some(left)) = (self.last_mah, left)
             && let Some(gone) = before.checked_sub(left).filter(|g| *g <= JUMP_MAH)
         {
-            step.spent = step.spent.saturating_add(gone as u8);
+            self.spent[0] = self.spent[0].saturating_add(gone as u8);
         }
         self.last_mah = left;
     }
@@ -120,31 +139,35 @@ impl Drain {
     /// `minute` is now, since 1970.
     fn date(&mut self, now: i64, minute: i64) {
         let Some(kept) = self.kept.take() else { return };
+        let own = usize::from(self.own);
         let running = (now - self.began) / 60_000;
-        let first = minute - running - 60 * (self.own as i64 - 1);
+        let first = minute - running - 60 * (i64::from(self.own) - 1);
         let apart = first - i64::from(kept);
         if apart < 0 {
             // One of the two times is wrong, and nobody knows which.
-            self.steps[self.own..].fill(BLANK);
+            shift(&mut self.steps[own..], HOURS, BLANK);
+            shift(self.spent.get_mut(own..).unwrap_or_default(), HOURS, 0);
             return;
         }
         let hours = usize::try_from(apart / 60).unwrap_or(HOURS);
         if let Some(gap) = hours.checked_sub(1) {
-            let old = &mut self.steps[self.own..];
-            let gap = gap.min(old.len());
-            old.rotate_right(gap);
-            old[..gap].fill(BLANK);
-        } else if self.own < HOURS {
+            shift(&mut self.steps[own..], gap, BLANK);
+            shift(self.spent.get_mut(own..).unwrap_or_default(), gap, 0);
+        } else if own < HOURS {
             // The same hour, and a restart in the middle of it.
-            let old = self.steps[self.own];
-            let own = &mut self.steps[self.own - 1];
-            own.on |= old.on;
-            own.spent = own.spent.saturating_add(old.spent);
-            if own.percent == NOBODY {
-                own.percent = old.percent;
+            let old = self.steps[own];
+            let ours = &mut self.steps[own - 1];
+            ours.on |= old.on;
+            if ours.percent == NOBODY {
+                ours.percent = old.percent;
             }
-            self.steps.copy_within(self.own + 1.., self.own);
+            self.steps.copy_within(own + 1.., own);
             self.steps[HOURS - 1] = BLANK;
+            if let Some(&spent) = self.spent.get(own) {
+                self.spent[own - 1] = self.spent[own - 1].saturating_add(spent);
+                self.spent.copy_within(own + 1.., own);
+                self.spent[COUNTED - 1] = 0;
+            }
             self.began -= apart * 60_000;
         }
     }
@@ -152,7 +175,7 @@ impl Drain {
     /// The hour that was so many before the running one.
     #[must_use]
     pub fn hour(&self, ago: usize) -> Option<Hour> {
-        let shown = if self.kept.is_some() { self.own } else { HOURS };
+        let shown = if self.kept.is_some() { self.own.into() } else { HOURS };
         let s = self.steps.get(..shown)?.get(ago).filter(|s| s.percent != NOBODY)?;
         Some(Hour { percent: s.percent, on: s.on })
     }
@@ -163,11 +186,11 @@ impl Drain {
     #[must_use]
     pub fn estimate(&self, ms: u64, battery: &Battery) -> Option<(u16, u16)> {
         let (mut counted, mut mah, mut minutes) = (0, 0, 0);
-        for ago in 0..=LOOK_BACK {
+        for (ago, spent) in self.spent.iter().enumerate() {
             let Some(h) = self.hour(ago).filter(|h| !h.was(Was::Usb)) else { continue };
             let long = if ago == 0 { (ms.cast_signed() - self.began).clamp(0, HOUR_MS) / 60_000 } else { 60 };
             let long = long.unsigned_abs() as u32;
-            let spent = u32::from(self.steps[ago].spent);
+            let spent = u32::from(*spent);
             let least = LEAST_MAH + if h.was(Was::Mesh) { MESH_MAH } else { 0 };
             counted += spent;
             // In sixtieths.
@@ -197,8 +220,9 @@ impl Drain {
         let minute = u32::try_from(minute).ok().filter(|_| self.kept.is_none())?;
         out[..4].copy_from_slice(&[VERSION, 0, 0, 0]);
         out[4..HEAD].copy_from_slice(&minute.to_le_bytes());
-        for (to, s) in out[HEAD..].as_chunks_mut().0.iter_mut().zip(&self.steps) {
-            *to = [s.percent, s.on, s.spent];
+        let spent = self.spent.iter().copied().chain(core::iter::repeat(0));
+        for ((to, s), spent) in out[HEAD..].as_chunks_mut().0.iter_mut().zip(&self.steps).zip(spent) {
+            *to = [s.percent, s.on, spent];
         }
         Some(out)
     }
@@ -211,8 +235,11 @@ impl Drain {
             return;
         }
         // The running hour is ours.
-        for (s, [percent, on, spent]) in self.steps[1..].iter_mut().zip(all.as_chunks().0) {
-            *s = if *percent <= 100 { Step { percent: *percent, on: *on, spent: *spent } } else { BLANK };
+        for (s, [percent, on, _]) in self.steps[1..].iter_mut().zip(all.as_chunks().0) {
+            *s = if *percent <= 100 { Step { percent: *percent, on: *on } } else { BLANK };
+        }
+        for (to, [_, _, spent]) in self.spent[1..].iter_mut().zip(all.as_chunks().0) {
+            *to = *spent;
         }
         self.kept = Some(u32::from_le_bytes([a, b, c, d]));
     }

@@ -321,8 +321,9 @@ pub fn hint_time(unix: u32, at: Instant) {
 }
 
 /// Copies what is known into the interface's services. True if the time has
-/// changed, or what the page of the clock says about it.
-pub fn apply(sys: &mut Bare) -> bool {
+/// changed, or what the page of the clock says about it; and true if something
+/// was learned that is to be kept.
+pub fn apply(sys: &mut Bare) -> (bool, bool) {
     let live = LIVE.lock(Cell::get);
     // Nothing invented: without a reading the battery is empty, not 72 %.
     sys.battery = Battery { charging: live.charging, ..live.battery.unwrap_or_default() };
@@ -340,9 +341,10 @@ pub fn apply(sys: &mut Bare) -> bool {
         looking: live.looking,
         tried: live.tried.map(|t| mins(t.elapsed().as_secs() as i64)),
     };
+    let mut learned = false;
     if let Some(c) = live.clock {
         let (utc, at, doubt) = (c.utc.unix_ns / 1000, c.at_us, c.uncertainty_ns / 1000);
-        sys.drift.heard(Told { utc, at, doubt, by: live.trust.by });
+        learned = sys.drift.heard(Told { utc, at, doubt, by: live.trust.by });
     }
     // Also what was kept over the restart.
     let rate = sys.drift.rate();
@@ -352,7 +354,7 @@ pub fn apply(sys: &mut Bare) -> bool {
         change(|l| l.rate = rate);
     }
     let same = core::mem::replace(&mut sys.now, now) == now;
-    core::mem::replace(&mut sys.clock, news) != news || !same
+    (core::mem::replace(&mut sys.clock, news) != news || !same, learned)
 }
 
 /// The time that [`apply`] shows, in microseconds since 1970, and when the clock
@@ -651,6 +653,8 @@ const SILENT: Duration = Duration::from_secs(5);
 /// So long the receiver looks for the time. With a clear sky it needs half a
 /// minute, less if it was given the time.
 const TIME_SECS: u64 = 180;
+/// Its last place is told without height and accuracy: in metres, none is so wrong.
+const ANY_HEIGHT: u32 = 9_000;
 /// Then it is off for so many minutes, the last one again and again. Each try
 /// takes some 0.7 mAh, so a day without reception 16 mAh.
 const PAUSES: [u64; 3] = [15, 30, 60];
@@ -719,7 +723,8 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
     let mut tries = 0;
     // Where the device was while its owner had the receiver on. Only in memory,
     // and told to nobody but the receiver.
-    let mut last: Option<((i32, i32), i16, u32, Instant)> = None;
+    // With the second since the start.
+    let mut last: Option<((i32, i32), u32)> = None;
     loop {
         while !wished {
             let due = next_try(tries).unwrap_or(Instant::MAX);
@@ -762,10 +767,9 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
             }
         }
         // It keeps its last place itself, as long as its cell is good.
-        let mut buf = [0; 28];
-        if let Some((at, height, accuracy, when)) = last
-            && let Some(m) = assist::reach(accuracy, when.elapsed().as_secs())
-                .and_then(|r| assist::position(at, height, r, &mut buf))
+        if let Some((at, when)) = last
+            && let Some(reach) = assist::reach(ANY_HEIGHT, Instant::now().as_secs().saturating_sub(when.into()))
+            && let Some(m) = assist::position(at, 0, reach, &mut [0; 28])
         {
             _ = gps.send(m).await;
         }
@@ -807,8 +811,7 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
                     if p.has_position() {
                         took.get_or_insert(start.elapsed());
                         if wished {
-                            let height = i16::try_from(p.height_mm / 1000).unwrap_or(0);
-                            last = Some(((p.latitude_e7, p.longitude_e7), height, p.accuracy_mm.div_ceil(1000), now));
+                            last = Some(((p.latitude_e7, p.longitude_e7), now.as_secs() as u32));
                         }
                     }
                     let fix = fix_of(&p, took.unwrap_or_default()).filter(|_| wished);

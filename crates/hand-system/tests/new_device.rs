@@ -155,8 +155,7 @@ fn how_the_clock_goes_is_kept() {
     for day in 0..3 {
         // Two seconds slow in a day.
         let utc = NOW * 1_000_000 + (day * (DAY + 2_000_000)) as i64;
-        u.stage.sys.rest.drift.heard(Told { utc, at: day * DAY, doubt: 1000, by: Source::Gps });
-        if u.stage.sys.rest.drift.take_learned() {
+        if u.stage.sys.rest.drift.heard(Told { utc, at: day * DAY, doubt: 1000, by: Source::Gps }) {
             u.stage.sys.has_learned();
         }
         let before = u.traffic.get().writes;

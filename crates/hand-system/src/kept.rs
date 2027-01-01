@@ -55,6 +55,11 @@ impl<F: NorFlash> Drawer<F> {
         finish(Store::mount(Chip(flash))).map(Self)
     }
 
+    /// The flash again, for the next time.
+    pub(crate) fn close(self) -> F {
+        self.0.close().0
+    }
+
     pub(crate) fn get<'b>(&mut self, key: u16, buf: &'b mut [u8]) -> Option<&'b [u8]> {
         let n = finish(self.0.get(key, buf)).ok()??;
         buf.get(..n)

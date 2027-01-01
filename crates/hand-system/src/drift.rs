@@ -19,16 +19,23 @@ pub struct Told {
 }
 
 /// Rates are in hundredths of a millionth; more than 0 if the clock is slow.
-#[derive(Clone, Copy, Debug, Default)]
+/// Every byte of this lies in memory that is short, so nothing is an `Option`.
+#[derive(Clone, Copy, Debug)]
 pub struct Drift {
+    /// The newest time and its moment.
+    utc: i64,
+    at: u64,
+    /// That from which is measured, and its doubt: [`UNKNOWN`] if there is none.
+    from_utc: i64,
+    from_at: u64,
+    from_doubt: u32,
     rate: i16,
-    /// What was measured last.
-    last: Option<i16>,
-    /// The true time that is measured from, and the newest.
-    from: Option<Told>,
-    now: Option<Told>,
-    learned: bool,
+    /// What was measured last, or [`NONE`].
+    last: i16,
 }
+
+/// Microseconds: more than an hour is as good as nothing.
+const UNKNOWN: u32 = u32::MAX;
 
 /// Shorter says too little.
 const LEAST: u64 = 12 * 3_600_000_000;
@@ -40,6 +47,12 @@ const MOST: i16 = 15_000;
 /// Hundredths of a millionth.
 const UNIT: i128 = 100_000_000;
 const NONE: i16 = i16::MIN;
+
+impl Default for Drift {
+    fn default() -> Self {
+        Self { utc: 0, at: u64::MAX, from_utc: 0, from_at: 0, from_doubt: UNKNOWN, rate: 0, last: NONE }
+    }
+}
 
 impl Drift {
     /// Microseconds to add when the clock has counted so many.
@@ -53,61 +66,59 @@ impl Drift {
         self.rate
     }
 
+    fn measure_from(&mut self, t: Told) {
+        (self.from_utc, self.from_at) = (t.utc, t.at);
+        // The owner's minute is not a measure.
+        let doubt = if t.by == Source::Hand { UNKNOWN } else { t.doubt.try_into().unwrap_or(UNKNOWN) };
+        self.from_doubt = doubt;
+    }
+
     /// The time by which the clock goes now. Call it again and again: one that
     /// came at the same moment as before is the same one, put right after sleep.
-    pub fn heard(&mut self, t: Told) {
-        if let Some(now) = self.now.replace(t)
-            && now.at == t.at
-        {
-            if let Some(f) = &mut self.from {
-                f.utc = f.utc.saturating_add(t.utc.saturating_sub(now.utc));
-            }
-            return;
+    /// True if something was measured, which is to be kept.
+    pub fn heard(&mut self, t: Told) -> bool {
+        let before = core::mem::replace(&mut self.utc, t.utc);
+        if core::mem::replace(&mut self.at, t.at) == t.at {
+            self.from_utc = self.from_utc.saturating_add(t.utc.saturating_sub(before));
+            return false;
         }
-        // The owner's minute is not a measure.
-        let Some(f) = self.from.filter(|_| t.by != Source::Hand) else {
-            self.from = Some(t).filter(|t| t.by != Source::Hand);
-            return;
-        };
-        let counted = t.at.saturating_sub(f.at);
-        let doubt = i128::from(f.doubt) + i128::from(t.doubt);
+        if self.from_doubt == UNKNOWN || t.by == Source::Hand {
+            self.measure_from(t);
+            return false;
+        }
+        let counted = t.at.saturating_sub(self.from_at);
+        let doubt = i128::from(self.from_doubt) + i128::from(t.doubt);
         if counted < LEAST || doubt * UNIT > i128::from(counted) * i128::from(FINE) {
-            if t.doubt < f.doubt {
-                self.from = Some(t);
+            if t.doubt < self.from_doubt.into() {
+                self.measure_from(t);
             }
-            return;
+            return false;
         }
-        self.from = Some(t);
-        let ahead = i128::from(t.utc) - i128::from(f.utc) - i128::from(counted);
+        let ahead = i128::from(t.utc) - i128::from(self.from_utc) - i128::from(counted);
+        self.measure_from(t);
         let rate = i16::try_from(ahead * UNIT / i128::from(counted)).unwrap_or(NONE);
         if rate.unsigned_abs() > MOST.unsigned_abs() {
             // One of the two was wrong.
-            return;
+            return false;
         }
-        if let Some(l) = self.last.replace(rate)
-            && l.abs_diff(rate) <= FINE.unsigned_abs()
-        {
-            self.rate = i16::midpoint(l, rate);
+        let last = core::mem::replace(&mut self.last, rate);
+        if last != NONE && last.abs_diff(rate) <= FINE.unsigned_abs() {
+            self.rate = i16::midpoint(last, rate);
         }
-        self.learned = true;
-    }
-
-    /// Once after each measure: it is to be kept.
-    pub fn take_learned(&mut self) -> bool {
-        core::mem::take(&mut self.learned)
+        true
     }
 
     /// For the settings. `None` before the first measure.
     #[must_use]
     pub fn write(&self) -> Option<[u8; 4]> {
-        let ([a, b], [c, d]) = (self.rate.to_le_bytes(), self.last?.to_le_bytes());
-        Some([a, b, c, d])
+        let ([a, b], [c, d]) = (self.rate.to_le_bytes(), self.last.to_le_bytes());
+        (self.last != NONE).then_some([a, b, c, d])
     }
 
     pub fn read(&mut self, [a, b, c, d]: [u8; 4]) {
         let (rate, last) = (i16::from_le_bytes([a, b]), i16::from_le_bytes([c, d]));
         if rate.unsigned_abs().max(last.unsigned_abs()) <= MOST.unsigned_abs() {
-            (self.rate, self.last) = (rate, Some(last));
+            (self.rate, self.last) = (rate, last);
         }
     }
 }
@@ -133,8 +144,9 @@ mod tests {
     fn two_that_agree_put_the_clock_right() {
         let mut d = Drift::default();
         for (day, rate) in [(0, 0), (1, 0), (2, 2000), (3, 2000)] {
-            d.heard(told(day, 20, 1000));
-            assert_eq!((d.rate(), d.take_learned(), d.take_learned()), (rate, day > 0, false), "day {day}");
+            assert_eq!(d.heard(told(day, 20, 1000)), day > 0);
+            assert!(!d.heard(told(day, 20, 1000)), "the same one again");
+            assert_eq!(d.rate(), rate, "day {day}");
         }
         // 20 millionths of a day are 1.7 s.
         assert_eq!((Drift::adds(d.rate(), DAY), Drift::adds(-2000, DAY)), (1_728_000, -1_728_000));

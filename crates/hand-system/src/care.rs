@@ -86,14 +86,25 @@ pub(crate) enum Held {
     Typed,
 }
 
-/// A text for the card, and what its file is called.
-struct Report {
-    name: &'static str,
-    text: Str<800>,
+/// A text for the card. It is made when it is written: both can be told at any
+/// time, and memory is short.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Report {
+    Crash,
+    /// What the hardware test has found.
+    Test,
 }
 
-const CRASH: &str = "crash";
-const TEST: &str = "hardware";
+/// The lines that the page of a crash shows as the report. The sentence above
+/// them can tell what the owner did, so it stays there.
+pub(crate) fn crash_text(crash: &Crash) -> Str<800> {
+    let mut text = Str::new();
+    for line in crash.lines.iter().filter(|l| !l.is_empty()) {
+        text.push_str(line);
+        text.push_str("\n");
+    }
+    text
+}
 
 /// See the [module's](self) description.
 #[derive(Default)]
@@ -195,24 +206,16 @@ impl Care {
         self.news = Some(news);
     }
 
-    /// Writes the lines that the page of a crash shows to the card.
-    pub(crate) fn save_report(&mut self, crash: Option<Crash>) {
-        let Some(crash) = crash.filter(|_| self.has_card) else { return };
-        // Only what the page shows as the report. The sentence above it can
-        // tell what the owner did, so it stays there.
-        let mut text = Str::new();
-        for line in crash.lines.iter().filter(|l| !l.is_empty()) {
-            text.push_str(line);
-            text.push_str("\n");
+    /// This is to go to the card, if there is one.
+    pub(crate) fn save(&mut self, report: Report) {
+        if self.has_card {
+            self.report = Some(report);
         }
-        self.report = Some(Report { name: CRASH, text });
     }
 
-    /// Writes what the hardware test has found to the card.
-    pub(crate) fn save_text(&mut self, text: Str<800>) {
-        if self.has_card {
-            self.report = Some(Report { name: TEST, text });
-        }
+    /// What waits for [`Care::write`].
+    pub(crate) fn due(&self) -> Option<Report> {
+        self.report
     }
 
     /// Once after something was done, or could not be.
@@ -220,38 +223,50 @@ impl Care {
         self.news.take()
     }
 
-    /// What waits, if anything does. True if there is news.
-    pub(crate) async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, words: &'static Strings) -> bool {
-        // It stays where it is until then: this task would need as much again.
-        let Some(report) = &self.report else { return false };
-        // There is one crash, but a test can find something else each time.
-        let of_crash = report.name == CRASH;
-        let done = if of_crash && self.kept { Ok(true) } else { write_report(card, report).await };
-        self.kept = if of_crash { matches!(done, Ok(true)) } else { self.kept };
+    /// Writes what was waiting. There is news then.
+    pub(crate) async fn write<D: BlockDevice>(
+        &mut self,
+        card: &mut Volume<'_, D>,
+        words: &'static Strings,
+        report: Report,
+        text: &str,
+    ) {
         self.report = None;
+        // There is one crash, but a test can find something else each time.
+        let done = match report {
+            Report::Crash if self.kept => Ok(true),
+            Report::Crash => write_report(card, "crash", text).await,
+            Report::Test => write_report(card, "hardware", text).await,
+        };
+        if report == Report::Crash {
+            self.kept = matches!(done, Ok(true));
+        }
         self.news = Some(match done {
             Ok(true) => Notice::Told(words.report_saved),
             Ok(false) => Notice::Refused(words.too_many_reports),
             Err(e) => Notice::Refused(words.card_troubles[trouble(&e) as usize]),
         });
-        true
     }
 }
 
 /// A new file each time. False if there are too many already.
-async fn write_report<D: BlockDevice>(card: &mut Volume<'_, D>, report: &Report) -> Result<bool, Error<D::Error>> {
+async fn write_report<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    name: &str,
+    text: &str,
+) -> Result<bool, Error<D::Error>> {
     match card.create_dir(REPORTS).await {
         Ok(()) | Err(Error::AlreadyExists) => {}
         Err(e) => return Err(e),
     }
     for n in 1..=MOST {
-        let path: Str<32> = text!("{REPORTS}/{}-{n:02}.txt", report.name);
+        let path: Str<32> = text!("{REPORTS}/{name}-{n:02}.txt");
         let mut file = match card.open(&path, OpenMode::CreateNew).await {
             Ok(f) => f,
             Err(Error::AlreadyExists) => continue,
             Err(e) => return Err(e),
         };
-        let mut done = write_all(card, &mut file, report.text.as_bytes()).await;
+        let mut done = write_all(card, &mut file, text.as_bytes()).await;
         done = done.and(card.close(file).await);
         if done.is_ok() {
             done = card.flush().await;
@@ -291,10 +306,16 @@ mod tests {
         all
     }
 
-    fn ask(care: &mut Care, card: &mut Volume<'_, impl BlockDevice>) -> Option<Notice> {
-        care.save_report(Some(crash()));
-        assert!(block_on(care.step(card, &EN)));
+    fn put(care: &mut Care, card: &mut Volume<'_, impl BlockDevice>, report: Report, text: &str) -> Option<Notice> {
+        care.save(report);
+        assert_eq!(care.due(), Some(report));
+        block_on(care.write(card, &EN, report, text));
+        assert_eq!(care.due(), None);
         care.take_news()
+    }
+
+    fn ask(care: &mut Care, card: &mut Volume<'_, impl BlockDevice>) -> Option<Notice> {
+        put(care, card, Report::Crash, &crash_text(&crash()))
     }
 
     #[test]
@@ -304,8 +325,8 @@ mod tests {
             let mut card = block_on(Volume::mount(disk, &mut cache, MountOptions::default())).unwrap();
             let mut care = Care::default();
             // Without a card nothing waits for the next one.
-            care.save_report(Some(crash()));
-            assert!(!block_on(care.step(&mut card, &EN)));
+            care.save(Report::Crash);
+            assert_eq!(care.due(), None);
             for _ in 0..2 {
                 // The second time it is there already.
                 care.set_card(true);
@@ -328,13 +349,9 @@ mod tests {
         let mut cache = [CacheSlot::EMPTY; 8];
         let mut card = block_on(Volume::mount(disk, &mut cache, MountOptions::default())).unwrap();
         let mut care = Care::default();
-        care.save_text("lost".into());
         care.set_card(true);
-        assert!(!block_on(care.step(&mut card, &EN)));
         for text in ["Keys: Passed\n", "Keys: Failed\n"] {
-            care.save_text(text.into());
-            assert!(block_on(care.step(&mut card, &EN)));
-            assert_eq!(care.take_news(), Some(Notice::Told(EN.report_saved)));
+            assert_eq!(put(&mut care, &mut card, Report::Test, text), Some(Notice::Told(EN.report_saved)));
             assert_eq!(ask(&mut care, &mut card), Some(Notice::Told(EN.report_saved)));
         }
         assert_eq!(names(&mut card), ["hardware-01.txt", "crash-01.txt", "hardware-02.txt"]);

@@ -733,8 +733,8 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
             shell.notify(sys, n, now);
         }
         What::Live => {
-            let time = live::apply(&mut sys.rest);
-            if sys.rest.drift.take_learned() {
+            let (time, learned) = live::apply(&mut sys.rest);
+            if learned {
                 sys.has_learned();
             }
             #[cfg(feature = "doze")]
