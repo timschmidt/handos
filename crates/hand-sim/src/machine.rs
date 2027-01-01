@@ -93,6 +93,8 @@ pub struct Disk {
     /// The slot of the other firmware, in which a backup waits for the start.
     /// Without room there, there are no backups.
     pub slot: Flash,
+    /// The battery's last week.
+    pub past: Flash,
 }
 
 impl Default for Disk {
@@ -116,6 +118,7 @@ impl Disk {
             keyboards: small(),
             networks: small(),
             slot: Flash::new(SLOT),
+            past: small(),
         }
     }
 
@@ -135,7 +138,7 @@ impl Disk {
 
     /// The store in this file, and the others in files beside it, with
     /// `-messages`, `-lock`, `-settings`, `-hosts`, `-games`, `-keyboards`,
-    /// `-networks` and `-slot` behind its name.
+    /// `-networks`, `-slot` and `-past` behind its name.
     ///
     /// # Errors
     /// Those of the files.
@@ -155,6 +158,7 @@ impl Disk {
             keyboards: beside("-keyboards", kept::SIZE)?,
             networks: beside("-networks", kept::SIZE)?,
             slot: beside("-slot", SLOT)?,
+            past: beside("-past", kept::SIZE)?,
         })
     }
 }
@@ -1103,6 +1107,7 @@ pub fn with_bluetooth(b: &mut Bare) {
 /// What the firmware finds on the audio model.
 pub fn audio_model(b: &mut Bare) {
     (b.lights, b.can_light, b.can_locate, b.audio, b.music) = (true, true, true, true, true);
+    b.can_shake = true;
     for r in [Radio::Gps, Radio::Mesh, Radio::Wifi] {
         b.radios[r as usize] = Some(false);
     }
@@ -1148,6 +1153,7 @@ fn build<R: Outside>(
     }
     rest.set_started(100);
     let bluetooth = rest.radio(Radio::Bluetooth).on.is_some();
+    let invents = rest.hour(0).is_some();
     let memory = keep(hand_system::rune::Memory::new)?;
     let rune = keep(|| hand_system::rune::Desk::new(memory, hand_apps::workshop::shipped()))?
         .as_mut()
@@ -1220,6 +1226,9 @@ fn build<R: Outside>(
     }
     if resumed != Resumed::Nothing {
         all.backups.sweeps();
+    }
+    if !invents {
+        all.open_drain(disk.past).map_err(|e| format!("the battery's past cannot be used: {e:?}"))?;
     }
     helpers.insert(&mut all, Some(card)).map_err(|e| format!("no card: {e:?}"))?;
     Ok((all, helpers))

@@ -31,6 +31,7 @@ pub mod zones;
 pub use names::name_trouble;
 pub use narrator::Narrator;
 pub use screen::{Cx, Low, Message, Nav, Notice, Question, Resume, Screen, Slot};
+pub use screens::bench::summary as hardware_summary;
 pub use screens::launcher::by_name as app_by_name;
 pub use screens::{Id, MapForRune};
 pub use services::System;

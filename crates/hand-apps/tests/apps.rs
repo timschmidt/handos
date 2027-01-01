@@ -2556,7 +2556,30 @@ fn the_hardware_test_goes_from_part_to_part() {
         wait(&mut s);
         assert_eq!(verdict(&s, Test::Motion), want, "{gravity:?}");
     }
+    // Nobody can have felt what did not shake, and only the owner knows.
+    s.open(Id::HardwareStep, Test::Vibration as u32);
+    s.keys(&[Key::Enter]);
+    assert_eq!((s.sys.tools.request, verdict(&s, Test::Vibration)), (Some(Request::TryShake), Verdict::NotTried));
+    wait(&mut s);
+    assert_eq!(verdict(&s, Test::Vibration), Verdict::NotTried);
+    s.tap(75, 303);
+    assert_eq!(verdict(&s, Test::Vibration), Verdict::Passed);
+    // A cable that was in all the time proves nothing.
+    for before in [true, false] {
+        s.sys.set_tested(Tested::default());
+        s.sys.plugged = before;
+        s.open(Id::HardwareStep, Test::Usb as u32);
+        wait(&mut s);
+        assert_eq!(verdict(&s, Test::Usb), Verdict::NotTried);
+        s.sys.plugged = !before;
+        wait(&mut s);
+        assert_eq!(verdict(&s, Test::Usb), Verdict::Passed);
+    }
     // A part that is switched off, or not there, has not failed.
+    s.sys.bluetooth = false;
+    s.open(Id::HardwareStep, Test::Bluetooth as u32);
+    wait(&mut s);
+    assert_eq!(verdict(&s, Test::Bluetooth), Verdict::NotTried);
     s.sys.wifi = false;
     s.open(Id::HardwareStep, Test::Wifi as u32);
     wait(&mut s);

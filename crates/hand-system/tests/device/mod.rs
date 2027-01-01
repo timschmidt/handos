@@ -94,6 +94,7 @@ pub struct Parts {
     networks: Metered,
     keyboards: Metered,
     games: Metered,
+    past: Metered,
     pub traffic: Rc<Cell<Traffic>>,
     fuse: Fuse,
 }
@@ -111,6 +112,7 @@ impl Parts {
             networks: make(kept::SIZE),
             keyboards: make(kept::SIZE),
             games: make(games::SIZE),
+            past: make(kept::SIZE),
             traffic: traffic.clone(),
             fuse: fuse.clone(),
         }
@@ -128,6 +130,7 @@ impl Parts {
             &self.networks,
             &self.keyboards,
             &self.games,
+            &self.past,
         ];
         all.iter().for_each(|p| p.0.cut_after(None));
         self.fuse.replace(changes) == Some(0)
@@ -142,6 +145,11 @@ impl Parts {
     /// Where the networks of Wi-Fi are kept.
     pub fn networks(&self) -> Metered {
         self.networks.clone()
+    }
+
+    /// Where the battery's last week is kept.
+    pub fn past(&self) -> Metered {
+        self.past.clone()
     }
 
     /// Where the Bluetooth keyboards are kept that were paired.
@@ -245,6 +253,10 @@ fn assemble<R: Rest>(p: &Parts, rest: R, session: Option<&mut Option<Session>>) 
         &EN,
     );
     all.next_list.set_slots(keep(|| [Slot::NEW; SLOTS]));
+    // Invented data has a past of its own.
+    if all.rest.hour(0).is_none() {
+        all.open_drain(p.past.clone()).unwrap_or_else(|_| panic!("the battery's past"));
+    }
     all.load();
     all
 }

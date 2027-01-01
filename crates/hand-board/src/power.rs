@@ -3,6 +3,10 @@
 //! * [`State`] is what the device as a whole does.
 //! * A **lease** says that somebody needs a part ([`Leases`]). The last one to let go switches it off.
 //! * [`wanted`] makes [`Levels`] of both, and [`transition`] the [`Step`]s from one to the other, in a safe order.
+//!
+//! The firmware takes only [`Budget`] from here: each driver switches its own part, the page "In use" asks them, and
+//! `hand_system::drain` measures how long the battery lasts.
+//!
 //! * [`Estimator`] says how long the battery lasts and what that is based on; [`DRAWS`] is the table behind it.
 use crate::gauge;
 

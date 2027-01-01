@@ -167,6 +167,8 @@ pub struct PartRow {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Request {
     TrySound,
+    /// Shakes the motor three times, whatever the owner has set.
+    TryShake,
     EjectCard,
     /// The same card again, without taking it out.
     UseCard,
@@ -176,6 +178,8 @@ pub enum Request {
     InstallUpdate(u32),
     OldVersion,
     SaveCrash,
+    /// What the hardware test has found, as a text on the card.
+    SaveTest,
 }
 
 /// What the card is doing, for whoever wants to take it out.

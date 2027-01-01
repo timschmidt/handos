@@ -72,8 +72,8 @@
  {
   "id": "10-radios",
   "group": "System",
-  "note": "Radios. Every transmitter in one place, with what it is doing and what it costs. A row opens its page; only the switch switches.",
-  "black": 0.123,
+  "note": "Radios. Every transmitter in one place, with what it is doing. A row opens its page; only the switch switches.",
+  "black": 0.104,
   "grey": false
  },
  {
@@ -136,7 +136,7 @@
   "id": "12-battery",
   "group": "System",
   "note": "Power. Real numbers from the fuel gauge; the estimate names the load it assumes.",
-  "black": 0.133,
+  "black": 0.14,
   "grey": false
  },
  {
@@ -144,6 +144,20 @@
   "group": "System",
   "note": "Use by app, the hungriest first. Nobody can measure one app alone, so the page says how it counts.",
   "black": 0.187,
+  "grey": false
+ },
+ {
+  "id": "12c-battery-history",
+  "group": "System",
+  "note": "What the battery did in the last week, and below it what was on meanwhile. An hour counts as on if it was so at any time in it. Where the device was off there is a gap.",
+  "black": 0.178,
+  "grey": false
+ },
+ {
+  "id": "12d-in-use",
+  "group": "System",
+  "note": "What is on now, and who needs it. Something that is on by its switch alone can be switched off: a radio's row opens its page.",
+  "black": 0.158,
   "grey": false
  },
  {
@@ -619,7 +633,7 @@
   "id": "33f-cellular-ask",
   "group": "Communication",
   "note": "Switching on Cellular (4G model). A modem that looks for a network sends, so the owner hears that first.",
-  "black": 0.192,
+  "black": 0.18,
   "grey": false
  },
  {
@@ -1522,7 +1536,7 @@
   "id": "93d-hardware-test",
   "group": "Settings pages",
   "note": "Hardware test. What was found about each part, kept over a restart. A part that nobody tried is not said to be good.",
-  "black": 0.168,
+  "black": 0.172,
   "grey": false
  },
  {
@@ -1544,6 +1558,13 @@
   "group": "Settings pages",
   "note": "A part that answers by itself. It has passed when it has shown that it works.",
   "black": 0.058,
+  "grey": false
+ },
+ {
+  "id": "93h-hardware-vibration",
+  "group": "Settings pages",
+  "note": "The motor. Only the owner can tell whether it shakes, so nothing is asked before it was tried.",
+  "black": 0.06,
   "grey": false
  },
  {

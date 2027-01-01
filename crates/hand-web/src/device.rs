@@ -309,7 +309,7 @@ fn equip(b: &mut Bare) {
     b.model = "a web page";
     b.lacks = &[Id::Recorder];
     b.local_console = true;
-    b.battery = Battery { percent: 100, charging: false, millivolts: 4170, milliamps: 0, hours_left: 0 };
+    b.battery = Battery { percent: 100, millivolts: 4170, ..Battery::default() };
     b.plugged = true;
 }
 

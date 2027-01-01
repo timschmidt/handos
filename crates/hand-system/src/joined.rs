@@ -4,15 +4,16 @@
 use crate::Work;
 use crate::backup;
 use crate::bare::Rest;
-use crate::care::{Care, Goal, Held, NotFormatted};
+use crate::care::{self, Care, Goal, Held, NotFormatted, Report};
 use crate::clocks::Clocks as Bells;
 use crate::dictaphone::{Dictaphone, Ended, Progress, params};
+use crate::drain::{self, Drain};
 use crate::fetch;
 use crate::folder::Folder;
 use crate::gallery::Gallery;
 use crate::games::Saves;
 use crate::keeper::{Keeper, strength};
-use crate::kept::{self, HostStore, Loss};
+use crate::kept::{self, Drawer, HostStore, Loss};
 use crate::keyboards::{self, Keyboards};
 use crate::listing::NextList;
 use crate::map::Map;
@@ -96,6 +97,11 @@ pub struct Joined<'m, F: NorFlash, R> {
     card_failed: Option<bool>,
     turns: Turns,
     mail_problem: Option<hand_pim::store::Error>,
+    /// The battery's last week, once there is a place to keep it.
+    drain: Drain,
+    /// Where its week is kept. Opened for each round of writing: open, a drawer
+    /// takes as much memory as the week.
+    drain_flash: Option<F>,
     mixed: RefCell<Mixed>,
     /// This contact is to be written to the card.
     pub(crate) contact_out: Option<u32>,
@@ -153,6 +159,9 @@ struct Turns {
     /// It had the last one.
     was_front: bool,
 }
+
+/// Where the battery's last week lies in its store.
+const DRAIN: u16 = 1;
 
 /// A slider or a name being typed is written once, when it rests.
 const REST_MS: u64 = 1500;
@@ -214,6 +223,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             card_failed: None,
             turns: Turns::default(),
             mail_problem: None,
+            drain: Drain::default(),
+            drain_flash: None,
             mixed: RefCell::new(Mixed::NEW),
             contact_out: None,
         }
@@ -234,6 +245,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             return Work::More;
         }
         if self.games.work(self.ms) {
+            return Work::More;
+        }
+        if self.drain_flash.is_some() && self.drain.is_due(self.ms) {
+            self.keep_drain();
             return Work::More;
         }
         if self.rune.work(&mut self.organiser) || self.mail.work(&mut self.talk) {
@@ -264,6 +279,17 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.map.set_card(there);
     }
 
+    /// Writes a report that waits for the card. True if there was one.
+    async fn report_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> bool {
+        let Some(report) = self.care.due() else { return false };
+        let text = match report {
+            Report::Crash => self.rest.crash().map_or_else(Str::new, |c| care::crash_text(&c)),
+            Report::Test => hand_apps::hardware_summary(self, self.words),
+        };
+        self.care.write(card, self.words, report, &text).await;
+        true
+    }
+
     /// One short piece of work on the card. Call it as [`Joined::work`], with
     /// the file system that [`Joined::set_card`] is about.
     pub async fn card_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
@@ -282,7 +308,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
                 return done;
             }
         }
-        if self.care.step(card, self.words).await
+        if self.report_step(card).await
             || self.app_step(card).await
             || self.contact_step(card).await
             || self.vpn_step(card).await
@@ -611,6 +637,49 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.mail.save(&mut self.talk);
         while self.keep_some() {}
         self.games.keep();
+        self.keep_drain();
+    }
+
+    /// In a frame of its own, since its buffer would count for all of `work`.
+    #[inline(never)]
+    fn keep_drain(&mut self) {
+        let utc = Some(i64::from(self.organiser.utc())).filter(|t| *t != 0);
+        let mut buf = [0; drain::SIZE];
+        if let Some(b) = self.drain.write(self.ms, utc, &mut buf)
+            && let Some(Ok(mut store)) = self.drain_flash.take().map(Drawer::mount)
+        {
+            // Nobody has to hear of it: what is lost is a chart.
+            _ = store.put(DRAIN, b);
+            self.drain_flash = Some(store.close());
+        }
+    }
+
+    /// From now on the battery's last week is kept, and here. Once, at the
+    /// start.
+    ///
+    /// # Errors
+    /// Those of the flash. There is no such week then, and no estimate.
+    pub fn open_drain(&mut self, flash: F) -> Result<(), kept::Error<F>> {
+        let mut store = Drawer::mount(flash)?;
+        if let Some(b) = store.get(DRAIN, &mut [0; drain::SIZE]) {
+            self.drain.read(b);
+        }
+        self.drain_flash = Some(store.close());
+        Ok(())
+    }
+
+    /// What is on now, a bit for each [`Was`].
+    fn on_now(&self) -> u8 {
+        let radio = |r| self.rest.radio(r).on == Some(true);
+        let all = [
+            (Was::Wifi, radio(Radio::Wifi)),
+            (Was::Bluetooth, radio(Radio::Bluetooth)),
+            (Was::Mesh, radio(Radio::Mesh)),
+            (Was::Cellular, radio(Radio::Cellular)),
+            (Was::Gps, radio(Radio::Gps)),
+            (Was::Sound, Player::track(self).is_some_and(|t| !t.paused)),
+        ];
+        all.iter().fold(0, |on, (w, is_so)| on | u8::from(*is_so) << *w as u8)
     }
 
     /// One step of writing settings and hosts down. True if there is more.
@@ -666,6 +735,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.tell_sync();
         self.rune.set_time(ms);
         let known = self.organiser.utc() != 0;
+        let on = self.on_now();
+        self.drain.tick(ms, known.then_some(utc), &self.rest.battery(), self.rest.on_usb(), on);
         // The time by itself says nothing if it counts from the start.
         self.clocks.set_time(if known { utc } else { 0 }, ms);
         self.talk.set_time(if known { utc } else { 0 }, zone, ms);
@@ -865,6 +936,11 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if let Some(shared) = self.organiser.shared() {
             shared.set_open(self.is_open(Lock::Device) && self.is_open(Lock::Notes));
         }
+    }
+
+    /// Something to be kept was learned outside.
+    pub fn has_learned(&mut self) {
+        self.setting_changed();
     }
 
     pub(crate) fn setting_changed(&mut self) {
@@ -1180,6 +1256,8 @@ forward!(rest: Device {
     &version() -> &str;
     &build() -> u32;
     &started() -> u8;
+    &drift() -> Option<[u8; 4]>;
+    set_drift(kept: [u8; 4]);
     &built(f: Feature) -> bool;
     &flag(f: Flag) -> bool;
     &level(l: Level) -> i32;
@@ -1230,8 +1308,62 @@ forward!(rest: Device {
     }
 });
 forward!(rest: Power {
-    &battery() -> Battery;
-    &history(out: &mut [u8]) -> usize;
+    = fn battery(&self) -> Battery {
+        let b = self.rest.battery();
+        if self.drain_flash.is_none() {
+            return b;
+        }
+        let (hours_left, measured) = self.drain.estimate(self.ms, &b).unwrap_or_default();
+        Battery { hours_left, measured, ..b }
+    }
+    fn holding(&self, l: Load) -> Option<Holding> {
+        let mut h = self.rest.holding(l)?;
+        // What is invented is so to the end.
+        if self.drain_flash.is_none() {
+            return Some(h);
+        }
+        let w = self.words;
+        match l {
+            Load::Processor if !h.on => h.add(w.sleeps_after),
+            Load::Processor | Load::Cellular | Load::Bluetooth => {}
+            Load::Wifi if h.on => {
+                if self.map.downloads.works() {
+                    h.add(w.for_download);
+                }
+                if !matches!(Console::link(self), Link::Closed(_)) {
+                    h.add(w.for_terminal);
+                }
+                if matches!(self.post().way, PostWay::Open) {
+                    h.add(w.for_messages);
+                }
+                if hand_apps::services::Vpn::vpn(self).is_some_and(|v| v.on) {
+                    h.add(w.vpn);
+                }
+            }
+            Load::Mesh if h.on => h.add(w.for_messages),
+            Load::Gps if h.on && self.trip().is_some_and(|t| !t.paused) => h.add(w.card_for[Held::Track as usize]),
+            Load::Sound | Load::Card => {
+                if let Some(held) = self.card_held().filter(|_| l == Load::Card) {
+                    h.add(w.card_for.get(held as usize).copied().unwrap_or_default());
+                }
+                if Player::track(self).is_some_and(|t| !t.paused) {
+                    h.add(w.music);
+                }
+                h.on = !h.by.is_empty();
+            }
+            _ => {}
+        }
+        if h.by.is_empty() {
+            h.add(if h.on { w.for_nobody } else { w.at_rest });
+        }
+        Some(h)
+    }
+    fn hour(&self, ago: usize) -> Option<Hour> {
+        if self.drain_flash.is_some() { self.drain.hour(ago) } else { self.rest.hour(ago) }
+    }
+    fn note_use(&mut self) {
+        self.drain.note_use();
+    }
 });
 forward!(rest: Radios {
     = fn radio(&self, r: Radio) -> RadioState {
@@ -1340,7 +1472,9 @@ forward!(rest: Settings {
     }
     fn request(&mut self, r: Request) {
         match r {
-            Request::SaveCrash => self.care.save_report(self.rest.crash()),
+            Request::SaveCrash if self.rest.crash().is_some() => self.care.save(Report::Crash),
+            Request::SaveCrash => {}
+            Request::SaveTest => self.care.save(Report::Test),
             Request::EjectCard => self.leave_card(Goal::Eject),
             Request::FormatCard => self.leave_card(Goal::Format),
             Request::LookForUpdate => self.updates.look(),

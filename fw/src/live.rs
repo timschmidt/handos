@@ -30,7 +30,7 @@ use hand_apps::services::{Battery, DateTime, Fix, LatLon, Moment, Satellite};
 use hand_board::{
     Error as Fault,
     charger::Phase,
-    gauge::{self, DEADBAND_MA, DESIGN_MAH, Gauge, Written},
+    gauge::{self, DESIGN_MAH, Gauge, Written},
     gps::{self, Clock, ClockSample, Gps, Message, Pvt, System, Utc, assist, config},
     power::Budget,
 };
@@ -38,6 +38,7 @@ use hand_net::sntp::Time;
 use hand_system::{
     bare::{Bare, ClockNews, Source},
     clock::{Reading, Trust, Verdict},
+    drift::{Drift, Told},
     map::Map,
     saver::Charge,
 };
@@ -52,6 +53,8 @@ struct Live {
     trust: Trust,
     /// When it was set, in seconds since 1970.
     set: i64,
+    /// How it goes, see [`Drift`].
+    rate: i16,
     /// The receiver is on for the time; and when it last found none.
     looking: bool,
     tried: Option<Instant>,
@@ -65,6 +68,7 @@ static LIVE: Mutex<Cs, Cell<Live>> = Mutex::new(Cell::new(Live {
     clock: None,
     trust: Trust::NEW,
     set: 0,
+    rate: 0,
     looking: false,
     tried: None,
 }));
@@ -105,11 +109,17 @@ fn has_supply() -> bool {
 
 /// Seconds since 1970, UTC. `None` until a source has told.
 pub fn unix() -> Option<i64> {
-    LIVE.lock(Cell::get).clock.map(|c| unix_us(c).div_euclid(1_000_000))
+    now_us().map(|us| us.div_euclid(1_000_000))
 }
 
-fn unix_us(c: ClockSample) -> i64 {
-    c.utc.unix_ns / 1000 + Instant::now().as_micros() as i64 - c.at_us as i64
+fn now_us() -> Option<i64> {
+    let l = LIVE.lock(Cell::get);
+    l.clock.map(|c| unix_us(c, l.rate))
+}
+
+fn unix_us(c: ClockSample, rate: i16) -> i64 {
+    let now = Instant::now().as_micros();
+    c.utc.unix_ns / 1000 + now as i64 - c.at_us as i64 + Drift::adds(rate, now.saturating_sub(c.at_us))
 }
 
 /// A crystal is wrong by up to 50 millionths. In light sleep an oscillator
@@ -141,7 +151,7 @@ const EARLIEST: i64 = match i64::from_str_radix(env!("HANDOS_DAY"), 10) {
 fn set(trust: Trust, c: ClockSample) {
     #[cfg(feature = "doze")]
     doze::ROUGH.store(false, Ordering::Relaxed);
-    change(|l| (l.clock, l.trust, l.set) = (Some(c), trust, unix_us(c) / 1_000_000));
+    change(|l| (l.clock, l.trust, l.set) = (Some(c), trust, unix_us(c, l.rate) / 1_000_000));
     carry();
     // The receiver may be looking in vain meanwhile.
     GPS_CLOCK.signal(());
@@ -181,7 +191,7 @@ fn sum(words: &[u32]) -> u32 {
 pub fn carry() {
     let l = LIVE.lock(Cell::get);
     let Some(c) = l.clock else { return };
-    let (now, t) = (unix_us(c), ticks());
+    let (now, t) = (unix_us(c, l.rate), ticks());
     let mut w = [
         CARRIED,
         l.trust.to_word(),
@@ -217,7 +227,7 @@ pub fn start() {
     };
     let trust = Trust::of_word(trust);
     // What the owner has set is theirs.
-    if trust.by != Source::Hand && unix_us(clock) < EARLIEST * 1_000_000 {
+    if trust.by != Source::Hand && unix_us(clock, 0) < EARLIEST * 1_000_000 {
         return println!("hand_time carried over from before the build: left out");
     }
     change(|l| (l.clock, l.trust, l.set) = (Some(clock), trust, was_set.into()));
@@ -229,8 +239,7 @@ pub fn start() {
 /// asks again then.
 pub fn until(at: i64) -> Instant {
     let now = Instant::now();
-    let here = |c: ClockSample| c.utc.unix_ns / 1000 + now.as_micros() as i64 - c.at_us as i64;
-    let us = at.saturating_mul(1_000_000) - LIVE.lock(Cell::get).clock.map_or(0, here);
+    let us = at.saturating_mul(1_000_000) - now_us().unwrap_or(0);
     // A day is far enough: the interface asks again long before.
     now + Duration::from_micros(if us > 0 { us.min(86_400_000_000) as u64 } else { 1_000_000 })
 }
@@ -251,7 +260,7 @@ pub fn choose_time(other: bool) {
     let ahead = trust.answer(other);
     let Some(c) = l.clock else { return };
     if let Some(ahead) = ahead {
-        let ns = unix_us(c).saturating_add(ahead.saturating_mul(1_000_000)).saturating_mul(1000);
+        let ns = unix_us(c, l.rate).saturating_add(ahead.saturating_mul(1_000_000)).saturating_mul(1000);
         let at_us = Instant::now().as_micros();
         set(trust, ClockSample { utc: Utc { unix_ns: ns }, at_us, uncertainty_ns: 60_000_000_000 });
     } else {
@@ -287,7 +296,7 @@ pub fn wants_network_time() -> bool {
 pub fn set_network_time(t: &Time) -> Verdict {
     let l = LIVE.lock(Cell::get);
     let secs = |us: u64| us.div_ceil(1_000_000);
-    let clock = l.clock.map(|c| Reading { at: unix_us(c).div_euclid(1_000_000), doubt: secs(doubt(c)) });
+    let clock = l.clock.map(|c| Reading { at: unix_us(c, l.rate).div_euclid(1_000_000), doubt: secs(doubt(c)) });
     let told = Reading { at: (t.now() / 1_000_000) as i64, doubt: secs(t.doubt_now()) };
     let mut trust = l.trust;
     let verdict = trust.network(clock, told, EARLIEST);
@@ -312,8 +321,9 @@ pub fn hint_time(unix: u32, at: Instant) {
 }
 
 /// Copies what is known into the interface's services. True if the time has
-/// changed, or what the page of the clock says about it.
-pub fn apply(sys: &mut Bare) -> bool {
+/// changed, or what the page of the clock says about it; and true if something
+/// was learned that is to be kept.
+pub fn apply(sys: &mut Bare) -> (bool, bool) {
     let live = LIVE.lock(Cell::get);
     // Nothing invented: without a reading the battery is empty, not 72 %.
     sys.battery = Battery { charging: live.charging, ..live.battery.unwrap_or_default() };
@@ -331,15 +341,27 @@ pub fn apply(sys: &mut Bare) -> bool {
         looking: live.looking,
         tried: live.tried.map(|t| mins(t.elapsed().as_secs() as i64)),
     };
+    let mut learned = false;
+    if let Some(c) = live.clock {
+        let (utc, at, doubt) = (c.utc.unix_ns / 1000, c.at_us, c.uncertainty_ns / 1000);
+        learned = sys.drift.heard(Told { utc, at, doubt, by: live.trust.by });
+    }
+    // Also what was kept over the restart.
+    let rate = sys.drift.rate();
+    if rate != live.rate {
+        println!("hand_time goes wrong by {rate} hundredths of a millionth, which is put right");
+        // That comes with a new time, so nothing has gone by at the old rate.
+        change(|l| l.rate = rate);
+    }
     let same = core::mem::replace(&mut sys.now, now) == now;
-    core::mem::replace(&mut sys.clock, news) != news || !same
+    (core::mem::replace(&mut sys.clock, news) != news || !same, learned)
 }
 
 /// The time that [`apply`] shows, in microseconds since 1970, and when the clock
 /// was set.
 pub fn shown() -> Option<(i64, i64)> {
     let l = LIVE.lock(Cell::get);
-    l.clock.map(|c| (unix_us(c), l.set))
+    l.clock.map(|c| (unix_us(c, l.rate), l.set))
 }
 
 /// The clock went by a slow oscillator in sleep, whose length of a tick is
@@ -366,10 +388,10 @@ pub fn percent() -> Option<u8> {
 pub async fn minutes() {
     let mut told = Instant::now();
     loop {
-        match LIVE.lock(Cell::get).clock {
-            Some(c) => Timer::after_micros(hand_system::doze::to_minute(unix_us(c))).await,
+        match now_us() {
+            Some(us) => Timer::after_micros(hand_system::doze::to_minute(us)).await,
             None => {
-                Timer::after_secs(5).await;
+                crate::awake::round(5_000).await;
                 #[cfg(feature = "doze")]
                 doze::came(doze::Round::Minute);
                 // How long ago the receiver has tried is on a page.
@@ -486,19 +508,17 @@ pub async fn battery(bus: &'static Bus) {
         let played = Some(PLAYED.load(Ordering::Relaxed)).filter(|p| *p != REAL);
         match gauge.read().await {
             Ok(r) => {
-                let empty_in = |ma: u16| r.remaining_mah.checked_div(ma).unwrap_or(0);
                 let now = Battery {
                     percent: played.unwrap_or(r.percent),
                     charging: false,
                     millivolts: r.battery_mv,
                     milliamps: r.current_ma,
-                    // On USB nothing is drawn from the battery, and then
-                    // nobody can say.
-                    hours_left: if r.current_ma < -(DEADBAND_MA as i16) {
-                        empty_in(r.current_ma.unsigned_abs())
-                    } else {
-                        0
-                    },
+                    // A gauge that believes in another cell counts all the same,
+                    // but what it says is left means nothing.
+                    left_mah: if r.design_mah == DESIGN_MAH { r.remaining_mah } else { 0 },
+                    full_mah: r.full_mah,
+                    // `hand_system::drain` says how long it lasts.
+                    ..Battery::default()
                 };
                 let before = budget;
                 budget = match played {
@@ -520,8 +540,12 @@ pub async fn battery(bus: &'static Bus) {
             }
         }
         // A percent of the cell lasts for hours in sleep.
-        let rest = if is_alone() { 60 } else { 10 };
-        if let Either::Second(()) = select(Timer::after_secs(rest), LOOK.wait()).await {
+        let rest = async {
+            // The gauge does not like to be asked too often.
+            Timer::after_secs(1).await;
+            if is_alone() { crate::awake::round(60_000).await } else { Timer::after_secs(10).await }
+        };
+        if let Either::Second(()) = select(rest, LOOK.wait()).await {
             Timer::after_secs(1).await;
             if AGAIN.swap(false, Ordering::Relaxed) {
                 // SAFETY: only this task comes here.
@@ -532,8 +556,6 @@ pub async fn battery(bus: &'static Bus) {
             }
             println!("hand_gauge {:?}\nhand_gauge {:x?}", gauge.read().await, lesson.lock(Cell::get));
         }
-        // The gauge does not like to be asked too often.
-        Timer::after_secs(1).await;
     }
 }
 
@@ -631,6 +653,8 @@ const SILENT: Duration = Duration::from_secs(5);
 /// So long the receiver looks for the time. With a clear sky it needs half a
 /// minute, less if it was given the time.
 const TIME_SECS: u64 = 180;
+/// Its last place is told without height and accuracy: in metres, none is so wrong.
+const ANY_HEIGHT: u32 = 9_000;
 /// Then it is off for so many minutes, the last one again and again. Each try
 /// takes some 0.7 mAh, so a day without reception 16 mAh.
 const PAUSES: [u64; 3] = [15, 30, 60];
@@ -663,7 +687,7 @@ fn receiver_due(l: &Live) -> Option<Instant> {
     // Servers that contradict the clock are a reason to look at once.
     let sure = l.trust.by != Source::Hand && !l.trust.doubts();
     let Some(c) = l.clock.filter(|_| sure) else { return Some(Instant::MIN) };
-    let age = u64::try_from(unix_us(c) / 1_000_000 - l.set).unwrap_or(0);
+    let age = u64::try_from(unix_us(c, l.rate) / 1_000_000 - l.set).unwrap_or(0);
     Some(Instant::now() + Duration::from_secs(DAY.saturating_sub(age)))
 }
 
@@ -697,6 +721,10 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
     _ = PLACE.init(place);
     let mut wished = false;
     let mut tries = 0;
+    // Where the device was while its owner had the receiver on. Only in memory,
+    // and told to nobody but the receiver.
+    // With the second since the start.
+    let mut last: Option<((i32, i32), u32)> = None;
     loop {
         while !wished {
             let due = next_try(tries).unwrap_or(Instant::MAX);
@@ -730,12 +758,22 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
         // without. The owner may be wrong by more than a minute, and so may be a
         // clock that servers contradict.
         let sure = |l: &Live| l.trust.by != Source::Hand && !l.trust.doubts();
-        if let Some(c) = LIVE.lock(|l| Some(l.get()).filter(sure).and_then(|l| l.clock)) {
+        if let Some((c, us)) =
+            LIVE.lock(|l| Some(l.get()).filter(sure).and_then(|l| Some((l.clock?, unix_us(l.clock?, l.rate)))))
+        {
             let doubt_ms = u32::try_from(doubt(c) / 1000).unwrap_or(u32::MAX);
-            if let Some(m) = assist::time(unix_us(c) / 1000, doubt_ms, &mut [0; 32]) {
+            if let Some(m) = assist::time(us / 1000, doubt_ms, &mut [0; 32]) {
                 _ = gps.send(m).await;
             }
         }
+        // It keeps its last place itself, as long as its cell is good.
+        if let Some((at, when)) = last
+            && let Some(reach) = assist::reach(ANY_HEIGHT, Instant::now().as_secs().saturating_sub(when.into()))
+            && let Some(m) = assist::position(at, 0, reach, &mut [0; 28])
+        {
+            _ = gps.send(m).await;
+        }
+        _ = gps.send(config::orbits_ahead(&mut [0; 17])).await;
         let start = Instant::now();
         // When it was last heard, as long as its news are with the services.
         let mut told: Option<Instant> = None;
@@ -772,6 +810,9 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
                     news = wished;
                     if p.has_position() {
                         took.get_or_insert(start.elapsed());
+                        if wished {
+                            last = Some(((p.latitude_e7, p.longitude_e7), now.as_secs() as u32));
+                        }
                     }
                     let fix = fix_of(&p, took.unwrap_or_default()).filter(|_| wished);
                     place.lock(|c| c.set(Place { fix, ..c.get() }));
@@ -781,6 +822,7 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
                     sky_of(&all, &mut p);
                     c.set(p);
                 }),
+                Message::Answer { accepted: false, .. } => println!("hand_gps refuses to reckon orbits ahead"),
                 _ => {}
             });
             let end = if looks { until } else { Instant::MAX };

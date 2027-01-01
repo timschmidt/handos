@@ -56,4 +56,6 @@ On battery the device sleeps by itself, from three seconds after the last key or
 
 When 15 % are left, the **Battery saver** comes on by itself and a message says so. Wi-Fi, GPS and the light of the keys go off, and moving pictures get slower. Tap the message to open the page of the battery: there you can end it. You can also switch Wi-Fi or GPS on again by itself. It ends by itself at 18 %, or when a USB cable is in. You can switch it on at any time; then it stays until you end it.
 
+**Settings**, **Power** shows how full the battery was in the last two days, and **History** a week, with what was on below it. How long it lasts is worked out from what really went out of the battery in the last 24 hours without a cable. Until one percent has gone that way it says **Not measured yet**. Take it as a hint: what the device needs asleep is too little for its gauge to count, so a small amount for each hour is added by the data sheets.
+
 At 3 % the device stores everything and says **Charge it now**. It does not switch itself off yet, and runs until the battery is empty. What you had typed before is kept.

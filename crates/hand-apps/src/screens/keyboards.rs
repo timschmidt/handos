@@ -3,9 +3,9 @@
 use super::Id;
 use super::computers::Late;
 use super::parts::choose;
-use super::radios::set_radio;
+use super::radios::{set_radio, why_off};
 use crate::screen::{Cx, Message, Nav, Notice, Question, Screen};
-use crate::services::{Flag, Keyboard, KeyboardStep as Step, Pref, Radio, Search};
+use crate::services::{Keyboard, KeyboardStep as Step, Pref, Radio, Search};
 use hand_ui::font::{NUM56, SMALL};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
@@ -49,8 +49,7 @@ impl Screen for Bluetooth {
         let count = if on { cx.sys.keyboards() } else { 0 };
         if count == 0 && st.on.is_some() {
             let (head, why) = match (on, search) {
-                (false, _) if cx.sys.flag(Flag::Aeroplane) => (s.bluetooth_off, s.wifi_off_plane),
-                (false, _) => (s.bluetooth_off, s.bluetooth_off_why),
+                (false, _) => (s.bluetooth_off, why_off(cx, Radio::Bluetooth, s.bluetooth_off_why)),
                 (_, Search::Looks) => (s.looking_for_keyboards, s.looking_why),
                 (_, Search::Done) => (s.no_keyboards, s.no_keyboards_why),
                 _ => (s.no_paired, s.no_paired_why),

@@ -145,9 +145,7 @@ strings! {
     radios: &'static str = "Radios",
     aeroplane: &'static str = "Aeroplane mode",
     lora_mesh: &'static str = "LoRa mesh",
-    lora: &'static str = "LoRa",
     not_fitted: &'static str = "Not fitted",
-    radio_power: &'static str = "Power used by radios today",
     region: &'static str = "Region…",
 
     // Wi-Fi
@@ -163,6 +161,7 @@ strings! {
     wifi_off: &'static str = "Wi-Fi is off",
     wifi_off_why: &'static str = "Switched on, it only listens\nuntil a network is joined.",
     wifi_off_plane: &'static str = "Aeroplane mode keeps it off.",
+    off_saver_why: &'static str = "The battery saver keeps it off,\nuntil you switch it on here.",
     looking_for_networks: &'static str = "Looking for networks…",
     no_networks: &'static str = "No networks found",
     no_networks_why: &'static str = "It goes on looking\nwhile this page is open.",
@@ -298,16 +297,47 @@ strings! {
 
     // Power
     power: &'static str = "Power",
-    at_todays_use: &'static str = "at today's use",
+    // Under how long it lasts: so many hours were measured for it. And under "Not measured yet".
+    as_in_the_last: &'static str = "as in the last",
+    not_measured_why: &'static str = "1 % must go first",
     charging: &'static str = "Charging",
     on_usb: &'static str = "On USB",
     not_charging: &'static str = "not charging",
     last_48_hours: &'static str = "Last 48 hours",
+    history: &'static str = "History",
+    // What is on, and who needs it.
+    in_use: &'static str = "In use",
+    in_use_note: &'static str = "What is on, and for whom",
+    loads: [&'static str; 8] =
+        ["Processor", "Wi-Fi", "Bluetooth", "LoRa", "Cellular", "GPS", "Sound", "Card"],
+    // What keeps the processor awake, in the order of `hand_system::doze::Why`.
+    awake_for: [&'static str; 14] = [
+        "USB cable", "Charger", "Wi-Fi or Bluetooth", "Sound", "Microphone", "Update", "Formatting", "Game", "Light",
+        "GPS", "Sync", "Screen", "Cellular", "A task stands still",
+    ],
+    sleeps_after: &'static str = "Sleeps 3 s after a key or touch",
+    for_nobody: &'static str = "On by its switch alone",
+    at_rest: &'static str = "At rest",
+    for_terminal: &'static str = "Terminal",
+    for_messages: &'static str = "Messages",
+    for_download: &'static str = "Map download",
+    // In the order of `eject_held`.
+    card_for: [&'static str; 5] = ["Recorder", "Track", "Copying", "Sync", "Update"],
+    history_tabs: [&'static str; 2] = ["2 days", "Week"],
+    was_on: [&'static str; 8] = ["Used", "Wi-Fi", "Bluetooth", "LoRa", "Cellular", "GPS", "Sound", "USB"],
+    history_note: [&'static str; 2] =
+        ["The gauge counts nothing below 5 mA.", "Sleep may take more than you see here."],
+    no_history: &'static str = "No history yet",
+    no_history_why: &'static str = "It is kept hour by hour,\nfor a week.",
     battery_low: [[&'static str; 2]; 2] = [
         ["Battery low", "Radios are off. Tap to change."],
         ["Charge it now", "Everything is stored."],
     ],
     off_to_save: &'static str = "Off to save battery",
+    off_in_plane: &'static str = "Off in aeroplane mode",
+    // On a tile of the quick panel.
+    plane_short: &'static str = "Aeroplane",
+    saver_short: &'static str = "Saver",
     only_listens: &'static str = "Only listens",
     saver: &'static str = "Battery saver",
     saver_note: &'static str = "Radios off. By itself at 15 %",
@@ -972,11 +1002,11 @@ strings! {
     hardware_test: &'static str = "Hardware test",
 
     // Hardware test; the order is that of `Test`.
-    tests: [&'static str; 12] = [
+    tests: [&'static str; 15] = [
         "Keys", "Touch", "Display", "Lights", "Sound", "Microphone", "Card", "Wi-Fi", "GPS", "Mesh radio", "Motion",
-        "Battery",
+        "Battery", "Vibration", "USB", "Bluetooth",
     ],
-    test_texts: [&'static str; 12] = [
+    test_texts: [&'static str; 15] = [
         "Press every key once. It turns black. If touch fails too, hold ⌫ to leave.",
         "Wipe over all fields. They turn black.",
         "Four pictures follow. Look for missing dots and lines. A tap or a key shows the next one.",
@@ -989,10 +1019,18 @@ strings! {
         "Whether its chip answered at the last start. Nothing is sent.",
         "Turn the device over, and back.",
         "What the gauge of the battery says.",
+        "The motor shakes three times. Hold the device in your hand.",
+        "Plug a cable in, or pull it out. Any charger will do.",
+        "Looks for a keyboard that waits for pairing, and asks it for its name.",
     ],
     // As printed on the keys.
     key_names: [&'static str; 4] = ["alt", "shift", "mic", "sym"],
     test_seen: &'static str = "Were they clean?",
+    test_felt: &'static str = "Did you feel it?",
+    cable_in: &'static str = "A cable is in",
+    cable_out: &'static str = "There is no cable in",
+    no_keyboard_yet: &'static str = "No keyboard yet",
+    keyboards_heard: &'static str = "keyboards heard",
     test_heard: &'static str = "Did you hear it?",
     verdicts: [&'static str; 3] = ["Not tried", "Passed", "Failed"],
     never_tested: &'static str = "Nothing was tested yet",

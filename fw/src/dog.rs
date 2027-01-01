@@ -164,8 +164,12 @@ pub async fn beat() {
         mark();
         turn(Turn::Beat);
         crate::last::lives(secs());
-        // Each beat ends a sleep. Three of the slow ones fit into the time
-        // that the guard of the charger waits for one.
-        Timer::after_secs(if crate::awake::is_alone() { 6 } else { 2 }).await;
+        // Each beat ends a sleep, so the slow ones come with the guard of the
+        // charger. Three of them fit into the time that it waits for one.
+        if crate::awake::is_alone() {
+            crate::awake::round(5_000).await;
+        } else {
+            Timer::after_secs(2).await;
+        }
     }
 }

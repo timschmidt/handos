@@ -6,6 +6,8 @@
 //! [`Fake`](hand_apps::fake::Fake) is for pictures: it has invented data.
 //! [`Bare`] is for the device, and has nowhere to keep any.
 
+use crate::doze::{Reasons, Why};
+use crate::drift::Drift;
 use crate::motion::Motion;
 use crate::saver::Saver;
 use hand_apps::Id;
@@ -79,6 +81,9 @@ pub struct Bare {
     pub mesh_sends: bool,
     /// It is switched on, and its chip does not work.
     pub mesh_fails: bool,
+    /// What keeps the processor awake; `None`: nobody can tell.
+    pub drift: Drift,
+    pub awake: Option<Reasons>,
     /// The name of the model, as far as it is known.
     pub model: &'static str,
     /// The number of the release; 0 if it is none.
@@ -101,6 +106,8 @@ pub struct Bare {
     pub lacks: &'static [Id],
     /// The terminal reaches something without a network.
     pub local_console: bool,
+    /// There is a motor.
+    pub can_shake: bool,
     /// All lights go on while they are tested.
     pub can_light: bool,
     /// Satellites and positions of the receiver reach [`Map`](crate::map::Map).
@@ -148,6 +155,8 @@ impl Bare {
             radios: [None; Radio::ALL.len()],
             mesh_sends: false,
             mesh_fails: false,
+            drift: Drift::default(),
+            awake: None,
             model: "T-Deck Pro",
             build: 0,
             parts: [None; PARTS],
@@ -168,6 +177,7 @@ impl Bare {
             testing: None,
             lacks: &[],
             local_console: false,
+            can_shake: false,
             can_light: false,
             can_locate: false,
             microphone: None,
@@ -248,6 +258,12 @@ impl Device for Bare {
     fn started(&self) -> u8 {
         self.started
     }
+    fn drift(&self) -> Option<[u8; 4]> {
+        self.drift.write()
+    }
+    fn set_drift(&mut self, kept: [u8; 4]) {
+        self.drift.read(kept);
+    }
     /// The card is [`Folder`](crate::folder::Folder)'s.
     fn has(&self, p: Part) -> bool {
         match p {
@@ -275,7 +291,10 @@ impl Device for Bare {
             Feature::Pref(Pref::Region) => self.can_mesh(),
             Feature::Pref(Pref::KeyLayout) => self.radios[Radio::Bluetooth as usize].is_some(),
             // Those are the matter of `care`.
-            Feature::Request(Request::SaveCrash | Request::EjectCard | Request::UseCard | Request::FormatCard) => true,
+            Feature::Request(Request::TryShake) => self.can_shake,
+            Feature::Request(
+                Request::SaveTest | Request::SaveCrash | Request::EjectCard | Request::UseCard | Request::FormatCard,
+            ) => true,
             // The page says itself if this build has no key.
             Feature::Request(Request::LookForUpdate | Request::InstallUpdate(_)) => true,
             Feature::Planned | Feature::Request(_) | Feature::Usb => false,
@@ -367,8 +386,32 @@ impl Power for Bare {
     fn battery(&self) -> Battery {
         self.battery
     }
-    fn history(&self, _: &mut [u8]) -> usize {
-        0
+    /// That is the matter of [`drain`](crate::drain).
+    fn holding(&self, l: Load) -> Option<Holding> {
+        let mut h = Holding::default();
+        match l {
+            Load::Processor => {
+                let awake = self.awake?;
+                for (_, name) in Why::ALL.iter().zip(self.words.awake_for).filter(|(w, _)| awake.has(**w)) {
+                    h.add(name);
+                }
+                h.on = !awake.is_empty();
+            }
+            Load::Sound if !self.audio => return None,
+            Load::Sound | Load::Card => {}
+            l => {
+                let r = l.radio()?;
+                h.on = self.radio(r).on?;
+                // Switched off, it still helps the clock.
+                if l == Load::Gps && self.clock.looking {
+                    (h.on, h.by) = (true, self.words.gps_for_time.into());
+                }
+            }
+        }
+        Some(h)
+    }
+    fn hour(&self, _: usize) -> Option<Hour> {
+        None
     }
 }
 
@@ -382,15 +425,24 @@ impl Radios for Bare {
         };
         // Switched off, it still helps the clock.
         let for_time = r == Radio::Gps && on == Some(false) && self.clock.looking;
-        let saved = self.saver.hushed[r as usize] && self.radios[r as usize] == Some(true);
-        let detail = match (for_time, saved) {
-            (true, _) => self.words.gps_for_time,
-            (_, true) => self.words.off_to_save,
+        // Who keeps it off although the owner wants it.
+        let wanted = self.radios[r as usize] == Some(true);
+        let plane = wanted && r != Radio::Gps && self.flag(Flag::Aeroplane);
+        let saved = wanted && self.saver.hushed[r as usize];
+        let detail = match () {
+            () if for_time => self.words.gps_for_time,
+            () if plane => self.words.off_in_plane,
+            () if saved => self.words.off_to_save,
             _ if r == Radio::Mesh && on == Some(true) && self.mesh_fails => self.words.chip_silent,
             _ if r == Radio::Mesh && on == Some(true) && !self.mesh_sends => self.words.only_listens,
             _ => word,
         };
-        RadioState { on, short: word.into(), detail: detail.into(), share: 0 }
+        let short = match () {
+            () if plane => self.words.plane_short,
+            () if saved => self.words.saver_short,
+            () => word,
+        };
+        RadioState { on, short: short.into(), detail: detail.into() }
     }
     fn set_radio(&mut self, r: Radio, on: bool) {
         if let Some(r) = &mut self.radios[r as usize] {
@@ -538,6 +590,7 @@ impl Clocks for Bare {
 impl Bench for Bare {
     fn finding(&self, t: Test) -> Option<Finding> {
         match t {
+            Test::Vibration => self.can_shake.then(Finding::default),
             Test::Lights => self.can_light.then(Finding::default),
             Test::Gps => self.can_locate.then(Finding::default),
             Test::Microphone => self.microphone,

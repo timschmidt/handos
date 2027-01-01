@@ -354,8 +354,11 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
         let off = matches!(display.driver().mode(), Mode::Off);
         next = if off {
             Instant::MAX
-        } else if soon && calm == ALONE_SLOTS {
-            Instant::now() + ALONE_REST
+        } else if soon && calm <= ALONE_SLOTS {
+            // All of it in one sleep: nothing is left to do but to wait.
+            let left = u64::from(ALONE_SLOTS - calm) * SLOT_US;
+            calm = ALONE_SLOTS;
+            Instant::now() + ALONE_REST + Duration::from_micros(left)
         } else {
             Instant::now() + Duration::from_micros(SLOT_US)
         };

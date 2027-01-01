@@ -392,6 +392,11 @@ impl Downloads {
         if self.blocked { s.vpn_waits } else { s.no_network }
     }
 
+    /// Something is being fetched.
+    pub(crate) fn works(&self) -> bool {
+        self.running.is_some()
+    }
+
     /// What stands in the way of this one.
     pub(crate) fn trouble(&self, j: &Job, s: &Strings) -> &'static str {
         match j.failed {

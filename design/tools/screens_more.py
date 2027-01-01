@@ -505,7 +505,8 @@ def set_licence(c):
     c.text(232, BOT + 21, licence, "small", align="r")
 
 
-TESTS = ["Keys", "Touch", "Display", "Lights", "Sound", "Microphone", "Card", "Wi-Fi", "GPS", "Mesh radio", "Motion", "Battery"]
+TESTS = ["Keys", "Touch", "Display", "Lights", "Sound", "Microphone", "Card", "Wi-Fi", "GPS", "Mesh radio", "Motion", "Battery",
+         "Vibration", "USB", "Bluetooth"]
 
 
 @screen("93d-hardware-test", "Hardware test. What was found about each part, kept over a restart. A part that nobody tried is not said to be good.", SET)
@@ -515,8 +516,8 @@ def hardware_test(c):
     found = dict.fromkeys(TESTS[:10], "Passed") | {"Microphone": "Not tried", "GPS": "Failed"}
     for i, name in enumerate(TESTS[:11]):
         ui.row(c, TOP + 20 + i * ROWC, name, value=found.get(name, "Not tried"), sel=i == 0, h=ROWC)
-    ui.scrollbar(c, 0, 10, 12, y=TOP + 20, h=BOT - TOP - 20)
-    ui.bar(c, "Test all")
+    ui.scrollbar(c, 0, 10, 15, y=TOP + 20, h=BOT - TOP - 20)
+    ui.bar(c, "Test all", right=("Save to card",))
 
 
 def test_step(c, name, words):
@@ -564,6 +565,13 @@ def hardware_card(c):
     c.text(8, y, "128 kB written and read again", "uib")
     ui.bar(c, ("Done", {"default": True}))
     c.text(232, BOT + 13, "Passed", "uib", align="r")
+
+
+@screen("93h-hardware-vibration", "The motor. Only the owner can tell whether it shakes, so nothing is asked before it was tried.", SET)
+def hardware_vibration(c):
+    y = test_step(c, "Vibration", "The motor shakes three times. Hold the device in your hand.")
+    c.text(8, y, "Did you feel it?", "uib")
+    ui.bar(c, "Play", "Yes", "No", right=("Skip",))
 
 
 # -- Organiser -----------------------------------------------------------------

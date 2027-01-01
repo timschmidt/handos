@@ -75,3 +75,28 @@ fn what_the_owner_switched_on_stays() {
     b.set_flag(Flag::Saver, false);
     assert_eq!(on(&b).len(), Radio::ALL.len());
 }
+
+/// Every page says the same about who keeps a radio off, and what the owner
+/// has switched off is just off.
+#[test]
+fn a_radio_says_who_keeps_it_off() {
+    let mut b = bare();
+    b.set_radio(Radio::Mesh, false);
+    b.set_flag(Flag::Aeroplane, true);
+    b.set_flag(Flag::Saver, true);
+    let says = |b: &Bare, r| {
+        let r = b.radio(r);
+        (r.on, r.short.as_str().to_owned(), r.detail.as_str().to_owned())
+    };
+    let off = |short: &str, long: &str| (Some(false), short.to_owned(), long.to_owned());
+    // The aeroplane first: the saver gives way to a tap, and that does not.
+    for r in [Radio::Wifi, Radio::Bluetooth, Radio::Cellular] {
+        assert_eq!(says(&b, r), off(EN.plane_short, EN.off_in_plane));
+    }
+    assert_eq!(says(&b, Radio::Gps), off(EN.saver_short, EN.off_to_save));
+    assert_eq!(says(&b, Radio::Mesh), off(EN.off, EN.off));
+    b.set_flag(Flag::Aeroplane, false);
+    assert_eq!(says(&b, Radio::Wifi), off(EN.saver_short, EN.off_to_save));
+    b.set_flag(Flag::Saver, false);
+    assert_eq!(says(&b, Radio::Wifi), (Some(true), EN.on.to_owned(), EN.on.to_owned()));
+}

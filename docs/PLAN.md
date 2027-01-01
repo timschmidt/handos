@@ -169,14 +169,16 @@ Budgets, checked by the build and measured on the device:
 - **Active:** screen and touch live. **Doze:** after 3 s idle, image stays, chip in light sleep, any key or touch wakes it. Not while the Bluetooth controller runs: whether that lives through light sleep has not been tried.
 - **Standby:** lock screen drawn, panel unpowered, LoRa may listen, alarms armed.
 - **Off:** deep sleep, side key wakes. **Storage:** battery disconnected.
-- Every radio and sensor has a lease: the last user to let go switches it off. The radios page shows who holds what.
+- Each driver switches its own part off when nobody needs it, and the page "In use" shows what is on and for whom. Common leases for all parts (`hand_board::power`) are written and tested, but nothing uses them: the drivers did not need them.
+- Who only looks after something wakes the processor together with the others, at full 5 or 60 seconds since the start.
+- The battery page keeps a week, hour by hour, and estimates from the use of the last day. Below 5 mA the gauge counts nothing, so what sleep takes comes from data sheets until a battery has been let run empty once.
 - Battery saver at 15 %: Wi-Fi, BLE, GPS off, 15 fps, mesh receive in windows. At 3 %: save and switch off. Switch off itself works on the unit, with a timer as the way back; until the side key was seen to wake it, the device saves at 3 %, says so and stays on.
 - Development builds stay awake while USB is attached, because light sleep drops the debug link.
 
 ### Time
 
 - Source order: network time from three servers that must agree, GPS, cellular, mesh (marked approximate). If the owner chooses to set it by hand, nothing else changes it.
-- In sleep the chip's own oscillator counts, corrected by the measured drift. Alarms wake early and re-check.
+- In sleep the chip's own oscillator counts, corrected by the measured drift. What the crystal itself is off by is measured between two times from satellites or servers, kept, and put right (`hand_system::drift`). Alarms wake early and re-check.
 - After an empty battery the device says that the time is unknown instead of showing a wrong one. The GPS receiver does not keep the time either; it has to find satellites first.
 
 ### Security
@@ -222,7 +224,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **Recorder.** Opus or WAV, markers, attach to a note. *Done when* one hour records without a gap while the screen is used.
 - **Music** (audio model). Orpheus player, library and codecs. *Done when* FLAC plays without gaps during map dragging and Wi-Fi traffic. If quad PSRAM is too slow, codec state moves to internal memory.
 - **Games.** 4096, Solitaire, Blocks, Bricks, Salvo, re-laid for this screen. One is in memory, and each is kept where it was left. *Done when* all five can be played by keys alone and by touch alone, a restart, the lock or an alarm loses no game, and an hour of play makes at most some 150 records in the flash.
-- **Sensors and hardware test.** Motion, steps, light, radio levels, GPS detail, battery; a guided test of every part with a saved result.
+- **Sensors and hardware test.** Motion, steps, light, radio levels, GPS detail, battery; a guided test of every part with a saved result, also as a text on the card.
 
 ## Maps
 
@@ -234,7 +236,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **Attribution.** "© OpenStreetMap contributors" is always on the map, and in every exported picture.
 - **Drawing.** Vector tiles are drawn once to 1-bit pictures of 8 KB each and kept in PSRAM. Dragging only copies ready pictures. Styles: street, trail, night, large labels.
 - **Functions.** Position and accuracy, follow, heading from movement, distance, scale, search by name and category, coordinates (degrees, UTM, MGRS), waypoints, GPX in and out, track recording with statistics, mesh contacts that share a position.
-- **GPS.** Hot start through the backup cell; assistance data from the network when available; power-save modes for tracking; satellite page.
+- **GPS.** Hot start through the backup cell. At each start the receiver gets the time, and the last place as long as HandOS runs; it reckons the orbits that it has heard some three days ahead by itself. Orbits from the network (AssistNow) need an account with u-blox, so they stay out; the gate for such a file, `assist::for_today`, is there and has no caller; power-save modes for tracking; satellite page.
 - **Done when:** a 30 km area downloads, survives a break in Wi-Fi and works in aeroplane mode; dragging holds 30 fps over loaded tiles; missing tiles draw in at most 150 ms each; an 8 h track records on one charge; search over a country file answers within 1 s.
 
 ## Terminal and SSH

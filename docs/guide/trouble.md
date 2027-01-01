@@ -47,7 +47,7 @@ If **Radios** says **no VPN** behind the name of the network, the [VPN](vpn.md#i
 
 ## The battery is empty too soon
 
-**Settings**, **Power**, **Use by app** shows which app took how much while no cable was in. GPS and Wi-Fi take the most, and the device cannot sleep while one of them is on: switch off what you do not need in the quick panel.
+**Settings**, **Power**, **Use by app** shows which app took how much while no cable was in. GPS and Wi-Fi take the most, and the device cannot sleep while one of them is on: switch off what you do not need in the quick panel. **In use** on the same page tells what is on just now and for whom; **On by its switch alone** means that nothing needs it. **History** there shows in which hours they were on.
 
 ## I forgot the PIN
 
@@ -85,7 +85,7 @@ Never send a USB reset to the device from a tool that offers it. Use **Restart**
 
 ## Is a part broken?
 
-**Settings**, **About**, **Hardware test** goes through the parts one by one. A part has passed when it has shown that it works, or you have seen it. **Not tried** says nothing about the part, and **Not available** means that this version cannot test it. What was found is kept.
+**Settings**, **About**, **Hardware test** goes through the parts one by one. A part has passed when it has shown that it works, or you have seen it. **Not tried** says nothing about the part, and **Not available** means that this version cannot test it. What was found is kept. **Save to card** writes it into the folder `HandOS` as `hardware-01.txt` and so on: the version, the model, the day, each part and its result, and which chips answered. It holds no serial numbers and nothing of yours.
 
 ## Telling us
 

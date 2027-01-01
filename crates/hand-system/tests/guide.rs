@@ -332,6 +332,7 @@ fn what_is_not_built_is_in_the_list() {
         (Feature::Request(Request::EjectCard), EN.eject),
         (Feature::Request(Request::LookForUpdate), EN.pages[10]),
         (Feature::Request(Request::SaveCrash), EN.save_to_card),
+        (Feature::Request(Request::SaveTest), EN.save_to_card),
         // Of the many that only the pictures show, these.
         (Feature::Planned, EN.send_by_mesh),
         // Until the radio of the mesh sends.

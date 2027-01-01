@@ -103,7 +103,7 @@ mod tests {
     const HOUR: u64 = 3_600_000;
 
     fn battery(milliamps: i16) -> Battery {
-        Battery { percent: 50, charging: false, millivolts: 3800, milliamps, hours_left: 0 }
+        Battery { percent: 50, millivolts: 3800, milliamps, ..Battery::default() }
     }
 
     #[test]

@@ -560,12 +560,8 @@ def cellular_ask(c):
         ui.row(c, TOP + 35 + i * ROW, a, b, toggle=on, chev=True)
     ui.row(c, TOP, "Aeroplane mode", toggle=False, bold=True)
     c.rect(0, TOP + 33, W, 2)
-    y = TOP + 35 + 5 * ROW + 8
-    c.text(8, y, "Power used by radios today", "smallb")
-    for i, (n, v) in enumerate((("LoRa", .52), ("Wi-Fi", .31), ("GPS", .12))):
-        c.text(8, y + 15 + i * 13, n, "small")
-        ui.progress(c, 60, y + 15 + i * 13, 140, v)
-        c.text(232, y + 15 + i * 13, f"{round(v * 100)}%", "small", align="r")
+    c.rect(0, TOP + 35 + 5 * ROW, W, 1)
+    ui.row(c, TOP + 36 + 5 * ROW, "In use", "What is on, and for whom", chev=True)
     ui.bar(c, "Region…", right=("Reticulum",))
     ui.dialog(c, "Cellular", "The modem looks for a network and says which SIM card it has. Calls and texts can cost money.",
               [("Cancel", {"default": True}), ("Switch on", {})], "alert")

@@ -3,38 +3,61 @@
 use super::parts::{restore_list, save_list};
 use super::{Id, launcher};
 use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
-use crate::services::{Action, Feature, Flag};
+use crate::services::{Action, Feature, Flag, Hour, Load, Part, Radio, Was};
 use crate::usage::{Front, Use};
 use hand_ui::font::{NUM56, SMALL, SMALL_BOLD, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
-use hand_ui::{BAR_TOP, CONTENT, Canvas, Fill, Ink, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
+use hand_ui::{BAR_TOP, CONTENT, Canvas, Fill, Ink, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
+
+/// Hours of the chart on the first page.
+const TWO_DAYS: usize = 48;
 
 #[derive(Default)]
 pub struct Power;
 
-/// The charge over time: a line over a shaded area.
-fn chart(c: &mut Canvas<'_>, r: Rect, values: &[u8]) {
+/// The charge over time, the oldest first: a line over a shaded area. Where
+/// nobody knows it there is nothing.
+fn chart(c: &mut Canvas<'_>, r: Rect, n: usize, value: impl Fn(usize) -> Option<u8>) {
     c.frame(r, 1, Ink::Black);
     for (i, s) in ["100", "50", "0"].iter().enumerate() {
         c.text_right(r.x - 4, r.y + i as i32 * (r.h - 8) / 2, s, &SMALL, Ink::Black);
     }
     c.dots(r.x, r.y + r.h / 2, r.w, Ink::Black);
-    let steps = (values.len() as i32 - 1).max(1);
+    let steps = (n as i32 - 1).max(1);
     // Halves go down for x and never occur for y.
     let half = |a: i32, b: i32| (2 * a + b - 1) / (2 * b);
     let at = |i: usize| {
-        let v = values.get(i).copied().unwrap_or(0).min(100);
+        let v = value(i)?.min(100);
         let x = r.x + 1 + half(i as i32 * (r.w - 3), steps);
-        (x, r.bottom() - 2 - half((r.h - 4) * i32::from(v), 100))
+        Some((x, r.bottom() - 2 - half((r.h - 4) * i32::from(v), 100)))
     };
-    for i in 1..values.len() {
-        let ((xa, ya), (xb, yb)) = (at(i - 1), at(i));
-        for x in xa..xb {
-            let y = ya + ((yb - ya) * (x - xa)).div_euclid((xb - xa).max(1));
-            c.pattern(Rect::new(x, y, 1, r.bottom() - 1 - y), Fill::P25);
+    // First the area, or it would lie over the end of the line.
+    for line in [false, true] {
+        for i in 0..n {
+            let Some((xa, ya)) = at(i) else { continue };
+            let before = i.checked_sub(1).and_then(at);
+            let Some((xb, yb)) = (i + 1 < n).then(|| at(i + 1)).flatten() else {
+                if line && before.is_none() {
+                    // An hour alone.
+                    c.fill(Rect::new(xa, ya, 2, 2), Ink::Black);
+                }
+                continue;
+            };
+            if line {
+                c.line((xa, ya), (xb, yb), 2, Ink::Black);
+                continue;
+            }
+            for x in xa..xb {
+                let y = ya + ((yb - ya) * (x - xa)).div_euclid((xb - xa).max(1));
+                c.pattern(Rect::new(x, y, 1, r.bottom() - 1 - y), Fill::P25);
+            }
         }
     }
-    c.polyline((0..values.len()).map(at), 2, Ink::Black);
+}
+
+/// Whether there is anything to draw: two hours that somebody has measured.
+fn has_history(cx: &Cx<'_>, hours: usize) -> bool {
+    (0..hours).filter(|i| cx.sys.hour(*i).is_some()).take(2).count() == 2
 }
 
 impl Screen for Power {
@@ -48,11 +71,12 @@ impl Screen for Power {
         }
         // On USB nothing is taken from the battery, and nobody can say how
         // long it would last.
+        let lately: Str<32> = text!("{} {} {}", s.as_in_the_last, b.measured, s.hours);
         let (head, note) = match (b.charging, cx.sys.on_usb()) {
             (true, _) => (s.charging.into(), s.on_usb),
             (false, true) => (s.on_usb.into(), s.not_charging),
-            _ if b.hours_left == 0 => (s.not_measured.into(), ""),
-            (false, false) => (s.duration(u32::from(b.hours_left) * 60), s.at_todays_use),
+            _ if b.hours_left == 0 => (s.not_measured.into(), if b.is_known() { s.not_measured_why } else { "" }),
+            (false, false) => (s.duration(u32::from(b.hours_left) * 60), &*lately),
         };
         // As wide as it may be beside the number.
         let font = if UI_BOLD.width(&head) > 100 { &SMALL_BOLD } else { &UI_BOLD };
@@ -65,13 +89,13 @@ impl Screen for Power {
             c.text(134, 72, &text!("{v}.{cv:02} V   {sign}{amps} mA") as &Str<32>, &SMALL, Ink::Black);
         }
         c.hline(0, 92, 240);
-        let mut values = [0; 49];
-        let n = cx.sys.history(&mut values).min(values.len());
-        // The device keeps no history yet, and an empty chart promises one.
-        let below = if n == 0 { 93 } else { 211 };
-        if n > 0 {
+        // An empty chart would promise one.
+        let charted = has_history(cx, TWO_DAYS + 1);
+        let below = if charted { 211 } else { 93 };
+        if charted {
             c.text(8, 100, s.last_48_hours, &SMALL_BOLD, Ink::Black);
-            chart(c, Rect::new(30, 116, 200, 76), &values[..n]);
+            let value = |i: usize| cx.sys.hour(TWO_DAYS - i).map(|h| h.percent);
+            chart(c, Rect::new(30, 116, 200, 76), TWO_DAYS + 1, value);
             if cx.sys.knows_time() {
                 c.text(30, 196, s.weekday((now.weekday + 5) % 7), &SMALL, Ink::Black);
                 c.text_centre(130, 196, s.weekday((now.weekday + 6) % 7), &SMALL, Ink::Black);
@@ -94,7 +118,14 @@ impl Screen for Power {
                 yes: s.storage_yes,
             });
         }
-        if ui.bar().left(s.use_by_app) { Nav::Go(Id::PowerUse, 0) } else { Nav::Stay }
+        let mut bar = ui.bar();
+        if bar.left(s.use_by_app) {
+            return Nav::Go(Id::PowerUse, 0);
+        }
+        if bar.left(s.in_use) {
+            return Nav::Go(Id::PowerLoads, 0);
+        }
+        if bar.right(s.history) { Nav::Go(Id::PowerPast, 0) } else { Nav::Stay }
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -102,6 +133,114 @@ impl Screen for Power {
             cx.sys.act(Action::StorageMode);
         }
         Nav::Stay
+    }
+}
+
+/// `12d-in-use`: what is on, and who needs it. A radio's row opens its page.
+#[derive(Default)]
+pub struct PowerLoads {
+    list: ListState,
+}
+
+impl Screen for PowerLoads {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(s.in_use);
+        let all = || Load::ALL.into_iter().filter_map(|l| Some((l, cx.sys.holding(l)?)));
+        let count = all().count();
+        let event = ui.autofocus().list(CONTENT, ROW, count, &mut self.list, |c, r, i, on| {
+            let Some((l, h)) = all().nth(i) else { return };
+            let row = Row::new(s.loads[l as usize]).second(&h.by).corner(if h.on { s.on } else { s.off }).bold();
+            draw_row(c, r, &row, on);
+        });
+        let opened = match event {
+            Some(ListEvent::Open(i)) => all().nth(i).and_then(|l| l.0.radio()),
+            _ => None,
+        };
+        match opened.and_then(|r| super::radios::page_of(cx, r)) {
+            Some(page) => Nav::Go(page, 0),
+            None => Nav::Stay,
+        }
+    }
+
+    fn save(&self) -> Resume {
+        save_list(&self.list, 0, 0)
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.list = restore_list(r);
+    }
+}
+
+/// `12c-battery-history`: the charge, and below it what was on.
+#[derive(Default)]
+pub struct PowerPast {
+    tab: usize,
+}
+
+/// Where the hours lie, in both halves of the page: 168 dots for a week of 168
+/// hours.
+const HOURS_X: i32 = 61;
+const HOURS_W: i32 = Hour::MOST as i32;
+
+impl Screen for PowerPast {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let (s, now) = (cx.s, cx.sys.now());
+        ui.title_back(s.history);
+        ui.autofocus().tabs(CONTENT.y, &s.history_tabs, &mut self.tab, CONTENT);
+        let hours = if self.tab == 0 { TWO_DAYS } else { Hour::MOST };
+        if !has_history(cx, hours) {
+            ui.empty(&icons::APP_SETTINGS, s.no_history, s.no_history_why, None);
+            return Nav::Stay;
+        }
+        let c = &mut ui.c;
+        let points = (hours + 1).min(Hour::MOST);
+        let value = |i: usize| cx.sys.hour(points - 1 - i).map(|h| h.percent);
+        chart(c, Rect::new(HOURS_X - 1, 58, HOURS_W + 2, 76), points, value);
+        let at = |hour: usize| HOURS_X + hour as i32 * HOURS_W / hours as i32;
+        let days = hours / 24;
+        if cx.sys.knows_time() {
+            // The last day of a week has no room beside "Now".
+            for d in 0..days.min(6) {
+                let day = (usize::from(now.weekday) + 7 - (days - d)) % 7;
+                c.text(at(d * 24), 138, s.weekday(day as u8), &SMALL, Ink::Black);
+            }
+        }
+        c.text_right(HOURS_X + HOURS_W + 1, 138, s.now_word, &SMALL, Ink::Black);
+        let radio = |r| cx.sys.radio(r).on.is_some();
+        let there = |w: Was| match w {
+            Was::Used | Was::Usb => true,
+            Was::Wifi => radio(Radio::Wifi),
+            Was::Bluetooth => radio(Radio::Bluetooth),
+            Was::Mesh => radio(Radio::Mesh),
+            Was::Cellular => radio(Radio::Cellular),
+            Was::Gps => radio(Radio::Gps),
+            Was::Sound => cx.sys.has(Part::Audio),
+        };
+        let mut y = 158;
+        for w in Was::ALL.into_iter().filter(|w| there(*w)) {
+            c.text(8, y, s.was_on[w as usize], &SMALL, Ink::Black);
+            c.dots(HOURS_X, y + 9, HOURS_W, Ink::Black);
+            for i in 0..hours {
+                if cx.sys.hour(hours - 1 - i).is_some_and(|h| h.was(w)) {
+                    c.fill(Rect::new(at(i), y, at(i + 1) - at(i), 9), Ink::Black);
+                }
+            }
+            y += 15;
+        }
+        c.hline(0, BAR_TOP, CONTENT.w);
+        for (i, line) in s.history_note.iter().enumerate() {
+            c.text(8, BAR_TOP + 6 + 13 * i as i32, line, &SMALL, Ink::Black);
+        }
+        Nav::Stay
+    }
+
+    fn save(&self) -> Resume {
+        Resume([self.tab as u32, 0, 0, 0, 0, 0])
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.tab = r.0[0].min(1) as usize;
     }
 }
 

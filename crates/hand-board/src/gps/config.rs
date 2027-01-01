@@ -59,6 +59,18 @@ impl Settings {
     }
 }
 
+/// Lets the receiver reckon the orbits that it has heard some three days ahead, and use them at its next starts
+/// ("AssistNow Autonomous", integration manual 2.12.4: off by default). It needs no service, and keeps them in its own
+/// memory. A frame of its own, so that a receiver that refuses it takes the other settings all the same.
+pub fn orbits_ahead(buffer: &mut [u8; 17]) -> &[u8] {
+    let mut payload = [0; 4 + 5];
+    payload[1] = LAYER_RAM;
+    // CFG-ANA-USE_ANA (M10 interface 4.9.1).
+    payload[4..8].copy_from_slice(&0x1023_0001_u32.to_le_bytes());
+    payload[8] = 1;
+    frame(VALSET.0, VALSET.1, &payload, buffer).unwrap_or_default()
+}
+
 /// UBX-RXM-PMREQ (M10 interface 3.16.6): standby without an end, until something moves on the UART.
 pub(super) fn standby(buffer: &mut [u8; 24]) -> &[u8] {
     let mut payload = [0; 16];

@@ -236,6 +236,10 @@ fn tell_time(sys: &mut System, now: Instant) {
     let utc = live::unix();
     sys.set_time(utc.unwrap_or(0), Zone::Floating, now.as_millis());
     crate::rune::set_ahead(utc.map_or(0, |t| sys.local(t) - t));
+    #[cfg(feature = "doze")]
+    {
+        sys.rest.awake = Some(crate::doze::why());
+    }
 }
 
 fn follow(finger: Option<Point>, at: Instant) {
@@ -375,7 +379,8 @@ pub async fn run() {
         due = due.min(shell_due).min(boards_due).min(narrator.due().map_or(Instant::MAX, Instant::from_millis));
         if apps.is_active() {
             // Somebody has to notice when it does not answer.
-            due = due.min(Instant::now() + Duration::from_millis(500));
+            let soon = if is_alone() { RARELY } else { Duration::from_millis(500) };
+            due = due.min(Instant::now() + soon);
         }
         if code_waits {
             due = due.min(Instant::now() + SOON);
@@ -451,7 +456,8 @@ pub async fn run() {
             // What came while we were drawing belongs into the same picture.
             waiting = input::events().try_receive().ok();
             // The receiver speaks every second, and nobody has done anything.
-            if !matches!(e.what, What::Place) {
+            // Nor at a full minute: what that changes is stored at the next.
+            if !matches!(e.what, What::Place) && !(matches!(e.what, What::Live) && is_alone()) {
                 touched = start;
             }
             // Of a finger's way only the last place counts: a screen takes
@@ -742,7 +748,10 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
             shell.notify(sys, n, now);
         }
         What::Live => {
-            let time = live::apply(&mut sys.rest);
+            let (time, learned) = live::apply(&mut sys.rest);
+            if learned {
+                sys.has_learned();
+            }
             #[cfg(feature = "doze")]
             crate::doze::came(crate::doze::Round::Interface);
             if let Some((now, set)) = live::shown() {
@@ -821,6 +830,7 @@ async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &
     }
     match sys.rest.request.take() {
         Some(Request::TrySound) => sound::try_both(sys),
+        Some(Request::TryShake) => MOTOR.signal(Motor::Test),
         Some(Request::UseCard) => card::LOOK.signal(card::Want::Look(0)),
         Some(r) => println!("hand_todo {r:?}"),
         None => {}

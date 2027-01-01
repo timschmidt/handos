@@ -392,6 +392,11 @@ fn settings_arrive_or_an_error_does() {
     // The size of every value is in its key: 1 is a bit, 2 a byte (M10 interface 4.2).
     assert!(set.iter().all(|(key, value)| key >> 28 == 2 || key >> 28 == 1 && *value < 2));
 
+    // The orbits come in a frame of their own, and nowhere but into its RAM.
+    block_on(gps.send(hand_board::gps::config::orbits_ahead(&mut [0; 17]))).unwrap();
+    assert_eq!(uart.0.borrow().settings, [(0x1023_0001, 1)]);
+    block_on(gps.receive(|m| assert!(matches!(m, Message::Answer { accepted: true, .. })))).unwrap();
+
     uart.0.borrow_mut().deaf = 2;
     block_on(gps.configure(&settings, |_| {})).unwrap();
     uart.0.borrow_mut().refuses = true;
@@ -429,6 +434,9 @@ fn assistance() {
     assert_eq!(assist::time(0, 0, &mut buffer), None);
 
     let mut buffer = [0; 28];
+    // A place from a while ago says less, and after some hours nothing.
+    assert_eq!((assist::reach(5, 0), assist::reach(5, 60)), (Some(5), Some(18_005)));
+    assert_eq!((assist::reach(5, 10_000), assist::reach(5, u64::MAX), assist::reach(u32::MAX, 1)), (None, None, None));
     let place = assist::position((-485_000_000, -1_232_500_000), 10, 5000, &mut buffer).unwrap();
     assert_eq!(place[6..10], [1, 0, 0, 0]);
     assert_eq!(place[10..14], (-485_000_000_i32).to_le_bytes());

@@ -16,7 +16,7 @@
 //! it is taken off the bus before the first sleep, and comes back when the
 //! charger sees USB again: a computer never meets a device that is silent.
 //! [`crate::nap`] tries all this on a unit that cannot leave USB.
-use crate::awake::{Turn, turn};
+use crate::awake::{Turn, Who, turn};
 use crate::{cable, card, charge, input, live, mic, nap, net, panel, port, sound, ui, update};
 use core::{
     cell::{Cell, RefCell},
@@ -234,6 +234,12 @@ fn reasons() -> Reasons {
         .with(Why::Stopped, stopped)
         .with(Why::Modem, modem)
     // The lights, the receiver and the panel hold locks of their own.
+}
+
+/// The same for the owner's eyes, with those that hold locks of their own.
+pub fn why() -> Reasons {
+    let held = |who| crate::awake::holds(who);
+    reasons().with(Why::Light, held(Who::Light)).with(Why::Receiver, held(Who::Gps))
 }
 
 fn next() -> Next {

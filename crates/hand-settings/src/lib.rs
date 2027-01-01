@@ -253,6 +253,11 @@ impl<F: Nor, const N: usize, const K: usize> Store<F, N, K> {
         Ok(st)
     }
 
+    /// Gives the flash back. Everything is written already.
+    pub fn close(self) -> F {
+        self.nor
+    }
+
     /// [`mount`](Self::mount), tried up to `tries` times with a fresh
     /// driver from `make`: one read error at boot must not leave the device
     /// on default settings until the next restart. A read error never formats or writes anything. Returns the

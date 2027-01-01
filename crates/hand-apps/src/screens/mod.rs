@@ -4,7 +4,7 @@
 mod about;
 mod alarm;
 mod backup;
-mod bench;
+pub(crate) mod bench;
 mod books;
 pub(crate) mod boot;
 mod calc_pages;
@@ -150,6 +150,10 @@ screens! {
     KeyboardPair: keyboards::KeyboardPair,
     Power: power::Power,
     PowerUse: power::PowerUse,
+    /// What is on, and who needs it.
+    PowerLoads: power::PowerLoads,
+    /// The battery's last week, and what was on.
+    PowerPast: power::PowerPast,
     /// Sheet: what the USB port does.
     Usb: usb::Usb,
     Alarm: alarm::Alarm,

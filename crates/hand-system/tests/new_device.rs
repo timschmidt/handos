@@ -7,8 +7,11 @@ use device::{Metered, Parts, Traffic, Unit};
 use embedded_storage_async::nor_flash::{NorFlash as _, ReadNorFlash as _};
 use hand_apps::Id;
 use hand_apps::services::*;
+use hand_apps::strings::EN;
 use hand_settings::{Nor, Store};
 use hand_sim::flash::Failed;
+use hand_system::bare::Source;
+use hand_system::drift::Told;
 use hand_system::saver::Charge;
 use hand_ui::{Key, Point};
 
@@ -141,6 +144,29 @@ fn aeroplane_mode_forgets_no_radio() {
     assert_eq!(u.stage.sys.radio(Radio::Wifi).on, Some(true));
 }
 
+/// What was learned about the clock is there after a restart, and is written
+/// down once for each measure.
+#[test]
+fn how_the_clock_goes_is_kept() {
+    const DAY: u64 = 86_400_000_000;
+    let p = Parts::new();
+    let mut u = Unit::start(&p, None);
+    u.wait(5000);
+    for day in 0..3 {
+        // Two seconds slow in a day.
+        let utc = NOW * 1_000_000 + (day * (DAY + 2_000_000)) as i64;
+        if u.stage.sys.rest.drift.heard(Told { utc, at: day * DAY, doubt: 1000, by: Source::Gps }) {
+            u.stage.sys.has_learned();
+        }
+        let before = u.traffic.get().writes;
+        u.wait(5000);
+        assert_eq!(u.traffic.get().writes > before, day > 0, "day {day}");
+    }
+    let rate = u.stage.sys.rest.drift.rate();
+    assert_eq!(rate, 2314);
+    assert_eq!(Unit::start(&p, None).stage.sys.rest.drift.rate(), rate);
+}
+
 /// A device that ran empty has a full battery after a night at the charger.
 #[test]
 fn a_saver_that_came_by_itself_is_not_kept() {
@@ -252,7 +278,7 @@ fn what_is_missing_cannot_be_switched_on() {
     assert!((0..12).all(|p| p == 0 || !u.stage.sys.setting(p).contains("Wi-Fi")));
     assert_eq!((u.stage.sys.past_calls(), u.stage.sys.networks()), (0, 0));
     assert_eq!((u.stage.sys.collection(), u.stage.sys.track()), (Collection::NoCard, None));
-    assert_eq!(u.stage.sys.history(&mut [0; 48]), 0);
+    assert!((0..Hour::MOST).all(|i| u.stage.sys.hour(i).is_none()));
     assert!(
         [Sense::Motion, Sense::Steps, Sense::Light, Sense::Radio].iter().all(|s| u.stage.sys.reading(*s) == [None; 3])
     );
@@ -301,4 +327,27 @@ fn the_receiver_says_that_it_looks_for_the_time() {
     assert_eq!(says(&u), (Some(false), "Looks for the time".into()));
     u.stage.sys.rest.radios[Radio::Gps as usize] = Some(true);
     assert_eq!(says(&u), (Some(true), "On".into()));
+}
+
+/// The text for somebody who helps says what was found, and nothing that
+/// tells one device from another.
+#[test]
+fn the_summary_of_the_hardware_test() {
+    let mut u = Unit::start(&Parts::new(), Some(NOW));
+    u.stage.sys.rest.model = "Audio";
+    u.stage.sys.rest.parts[2] = Some(PartRow { chip: "SX1262".into(), found: true });
+    u.stage.sys.set_mesh_name("Somebody");
+    let mut t = Tested { day: Some(20_000), ..Tested::default() };
+    t.found[Test::Keys as usize] = Verdict::Passed;
+    t.found[Test::Usb as usize] = Verdict::Failed;
+    u.stage.sys.set_tested(t);
+    let all = hand_apps::hardware_summary(&u.stage.sys, &EN);
+    let lines: Vec<_> = all.lines().collect();
+    assert_eq!(lines[..5], ["HandOS 9.8.7", "Audio", "Last tested on 2024-10-04", "", "Keys: Passed"]);
+    assert!(lines.contains(&"Vibration: Not available") && lines.contains(&"USB: Failed"));
+    assert_eq!(lines.last(), Some(&"LoRa: SX1262 answered"));
+    // The longest names still fit.
+    u.stage.sys.rest.parts = [Some(PartRow { chip: "x".repeat(24).as_str().into(), found: false }); 7];
+    let all = hand_apps::hardware_summary(&u.stage.sys, &EN);
+    assert!(all.lines().last().unwrap().starts_with("Cellular: ") && all.ends_with(&format!("{}\n", EN.chip_silent)));
 }

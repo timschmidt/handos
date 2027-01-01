@@ -746,3 +746,30 @@ fn the_report_of_a_crash_goes_to_the_card() {
     s.wait(300);
     assert_eq!(s.helpers.names("/HandOS").len(), 1);
 }
+
+/// By finger and by keys: what the hardware test has found goes to the card.
+#[test]
+fn the_result_of_the_hardware_test_goes_to_the_card() {
+    let [disk, _] = cards();
+    let mut s = boot(Card::Memory(disk));
+    let mut t = Tested { day: Some(20_000), ..Tested::default() };
+    t.found[Test::Keys as usize] = Verdict::Passed;
+    s.stage.sys.set_tested(t);
+    s.stage.open(Id::HardwareTest, 0);
+    s.stage.tap(200, 303);
+    play(&mut s, "wait 1000");
+    t.found[Test::Keys as usize] = Verdict::Failed;
+    s.stage.sys.set_tested(t);
+    s.stage.open(Id::HardwareTest, 0);
+    // Past the last part lies the bar.
+    let mut keys = vec![Key::Down; Test::COUNT + 1];
+    keys.extend([Key::Right, Key::Enter]);
+    s.stage.keys(&keys);
+    play(&mut s, "wait 1000");
+    let Card::Memory(card) = eject(&mut s) else { panic!("another card") };
+    for (file, says) in [("01", "Keys: Passed\n"), ("02", "Keys: Failed\n")] {
+        let text = read(Card::Memory(card.clone()), &format!("/HandOS/hardware-{file}.txt")).expect(file);
+        let text = String::from_utf8(text).unwrap();
+        assert!(text.starts_with("HandOS ") && text.contains(says), "{text}");
+    }
+}

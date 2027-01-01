@@ -39,7 +39,10 @@ These are in the firmware and work in the simulator. On the device they have not
 - backups onto the card, and going back to one: tried with power cuts in the simulator only
 - importing and exporting appointments, contacts, tasks, notes and the vault by files on the card
 - sleeping by itself on battery: it was tried for some minutes on a cable. Whether a key, a finger and the side key wake it at once, nobody has tried yet
+- how long the battery lasts: **Settings**, **Power** works it out from what was measured, but nobody has compared it with a battery that ran empty
 - **Battery saver**: whether it comes in time shows only when a battery runs low
+- **History** and **In use** on the page of the battery, and the parts **Vibration** and **USB** of the **Hardware test**: tried in the simulator only
+- whether the GPS finds its place sooner by what it has reckoned itself, and whether the clock goes better once it has measured how wrong it goes
 - recording a track, and your position on a map
 
 ## Not on this device

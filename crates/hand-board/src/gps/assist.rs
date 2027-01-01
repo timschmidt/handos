@@ -74,6 +74,15 @@ pub fn position(
     frame(MGA, INI, &p, buffer)
 }
 
+/// How far from its last place the device may be by now, for [`position`]: an aeroplane makes 300 m in a second. `None`
+/// if that says nothing any more.
+#[must_use]
+pub fn reach(accuracy_m: u32, age_s: u64) -> Option<u32> {
+    const USELESS_M: u32 = 3_000_000;
+    let moved = u32::try_from(age_s).ok()?.checked_mul(300)?;
+    accuracy_m.checked_add(moved).filter(|r| *r <= USELESS_M)
+}
+
 /// The day of a Unix time in milliseconds.
 #[must_use]
 pub fn date_of(unix_ms: i64) -> Option<Date> {

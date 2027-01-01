@@ -188,6 +188,14 @@ impl<const N: usize> Rounds<N> {
     }
 }
 
+/// The next time after `now` that is a multiple of `every`. Whoever looks after
+/// something at such times wakes the processor together with the others.
+#[must_use]
+pub const fn next_round(now: u64, every: u64) -> u64 {
+    let every = if every == 0 { 1 } else { every };
+    (now / every + 1).saturating_mul(every)
+}
+
 /// How long until the next full minute, in microseconds, from the time since
 /// 1970. Reckoned from whole seconds it would come up to one second late.
 #[must_use]
