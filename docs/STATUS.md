@@ -41,6 +41,7 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - `boot` on the console says which it was: `glass=stood` or `glass=cleaned`.
   - Measured and not taken: ending the factory refresh in black. It would save 0.4 s of each other start, but the white of places that were used differs from the rest by 11 %, and by 5 % as it is now. The old page left less than 1 % in both.
   - New feature `glass`: the experiments with the panel alone, for `tools/panel.py`. The build `lab` with everything has long been too large for a slot.
+- **A device that nobody touches after the start locks itself too.** The time for that was worked out with each key and touch only, so one that was switched on and put down stood open until somebody came. With a PIN it did not matter: such a start ends on the lock page.
 - **Seen on the unit:** an event of nine days; the map from the Internet, by TLS, within two seconds, and its pictures deleted when it was switched off; the terminal with 30, 40 and 48 columns and on its side; its snippets.
 - **The start is 1.2 s shorter:** 5.2 s from the reset until the device can be used, 6.4 before; the plan asks for 4. The first refresh, which cleans the glass and takes 4.1 s, no longer waits for the services, and ends with Home instead of the picture of the hand. `boot` on the console tells the times.
   - What is left is that refresh, and one second before the memory is there. Not seen: a start with a PIN, and after a full switch-off.

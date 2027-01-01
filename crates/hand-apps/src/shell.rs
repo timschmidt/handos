@@ -819,6 +819,8 @@ impl Shell {
         }
         self.ask_zone(sys, now);
         self.hear_computers(sys, now);
+        // After the start perhaps nobody ever touches it, and it has to lock itself all the same.
+        self.obey(sys);
     }
 
     /// A banner of what can be found elsewhere too. One of a program that nobody has seen yet is not lost to it.
