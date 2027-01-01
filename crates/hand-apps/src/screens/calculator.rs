@@ -187,13 +187,13 @@ impl Screen for Calculator {
         for i in 0..shown {
             let Some((what, v)) = cx.sys.tape(self.back + shown - 1 - i) else { continue };
             let y = CONTENT.y + 8 + i as i32 * 18;
-            let left = ui.c.text_right(232, y, &show(v), &UI, Ink::Black);
-            ui.c.text_fit(8, y + 1, left - 16, &what, &SMALL, Ink::Black);
+            let left = ui.c.label_right(232, y, 224, &show(v), &UI, Ink::Black);
+            ui.c.label(8, y + 1, left - 16, &what, &SMALL, Ink::Black);
         }
         ui.c.dots(8, 88, 224, Ink::Black);
-        ui.c.text(8, 96, if state.radians { "rad" } else { "deg" }, &SMALL, Ink::Black);
+        ui.c.label(8, 96, 24, if state.radians { "rad" } else { "deg" }, &SMALL, Ink::Black);
         if state.memory != 0.0 {
-            ui.c.text(8, 110, "M", &SMALL, Ink::Black);
+            ui.c.label(8, 110, 24, "M", &SMALL, Ink::Black);
         }
         if self.line.is_empty() {
             let v = show(self.ans(cx).unwrap_or(0.0));
@@ -209,6 +209,8 @@ impl Screen for Calculator {
             ui.c.text_right(232, 112, line, &HEAD, Ink::Black);
         }
         ui.c.fill(Rect::new(0, 146, CONTENT.w, 2), Ink::Black);
+        // What hangs down from a large letter stays off the frame.
+        let low = 2 * i32::from(ui.c.is_large());
         for (i, (k, _)) in KEYS.iter().enumerate() {
             let n = i as i32;
             let r = Rect::new(4 + n % 5 * 47, 151 + n / 5 * 22 + i32::from(n >= 10), 44, 20);
@@ -218,7 +220,7 @@ impl Screen for Calculator {
             let ink = if on { Ink::White } else { Ink::Black };
             ui.c.card(r, 3, 1, Ink::Black, ink.flip());
             let font = if k.as_bytes()[0].is_ascii_digit() { &UI_BOLD } else { &UI };
-            ui.c.text_centre(r.x + 22, r.y + 6, k, font, ink);
+            ui.c.label_centre(r.x + 22, r.y + 6 - low, 42, k, font, ink);
             if hit.clicked {
                 self.key(cx, i);
             }

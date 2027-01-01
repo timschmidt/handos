@@ -12,7 +12,8 @@ use core::fmt;
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_apps::services::{Console, Exchange, Host, HostForm, HostState, Link};
 use hand_term::{
-    Cell, CursorLook, F4X8, F6X12, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal, Unit, cells_for,
+    Cell, CursorLook, F4X8, F6X12, F8X16, Face, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal,
+    Unit, cells_for,
 };
 use hand_ui::{Canvas, Key, Rect, Str, Told, text};
 use zeroize::{Zeroize, Zeroizing};
@@ -104,6 +105,7 @@ pub struct Remote<'m> {
     host: usize,
     link: Link,
     wide: bool,
+    large: bool,
     out: [u8; OUT],
     waiting: usize,
     wish: Option<Wish>,
@@ -127,6 +129,7 @@ impl<'m> Remote<'m> {
             host: 0,
             link: Link::Closed(Str::new()),
             wide: false,
+            large: false,
             out: [0; OUT],
             waiting: 0,
             wish: None,
@@ -305,7 +308,8 @@ impl<'m> Remote<'m> {
 
     /// The column and row at a pixel of the picture.
     fn cell_at(&self, x: i32, y: i32) -> (usize, usize) {
-        let ((w, h), (columns, rows)) = (if self.wide { (4, 8) } else { (6, 12) }, self.console_size());
+        let (face, (columns, rows)) = (self.face(), self.console_size());
+        let (w, h) = (face.width as i32, face.height as i32);
         let at = |v: i32, size, end: usize| usize::try_from(v / size).unwrap_or(0).min(end - 1);
         (at(x, w, columns), at(y, h, rows))
     }
@@ -341,7 +345,15 @@ impl<'m> Remote<'m> {
     }
 
     fn look(&self, y: i32) -> Look {
-        Look::new(if self.wide { &F4X8 } else { &F6X12 }, 0, y)
+        Look::new(self.face(), 0, y)
+    }
+
+    fn face(&self) -> &'static Face {
+        match (self.wide, self.large) {
+            (true, false) => &F4X8,
+            (false, true) => &F8X16,
+            _ => &F6X12,
+        }
     }
 
     /// Goes to `self.host`.
@@ -521,16 +533,22 @@ impl Console for Remote<'_> {
         }
         title.into()
     }
-    fn set_wide(&mut self, wide: bool) {
-        if wide != self.wide {
-            self.wide = wide;
+    fn set_wide(&mut self, wide: bool, large: bool) {
+        if (wide, large) != (self.wide, self.large) {
+            (self.wide, self.large) = (wide, large);
             let (columns, rows) = self.console_size();
-            // Both sizes fit the memory.
+            // All sizes fit the memory.
             self.resized = self.term.resize(columns, rows).is_ok();
         }
     }
     fn console_size(&self) -> (usize, usize) {
-        if self.wide { WIDE } else { UPRIGHT }
+        match (self.wide, self.large) {
+            (false, false) => UPRIGHT,
+            (true, false) => WIDE,
+            // The same picture with larger letters.
+            (false, true) => (UPRIGHT.0 * 6 / 8, UPRIGHT.1 * 12 / 16),
+            (true, true) => (WIDE.0 * 4 / 6, WIDE.1 * 8 / 12),
+        }
     }
     fn draw_console(&self, c: &mut Canvas<'_>, y: i32) {
         let mut look = self.look(y);

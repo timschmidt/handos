@@ -20,7 +20,7 @@ use crate::screens::Id;
 use crate::strings::Strings;
 use hand_games::shelf::Game;
 use hand_games::{Advance, Input, Session, Shelf, StepClock, ms_to_steps};
-use hand_ui::font::{UI, UI_BOLD};
+use hand_ui::font::{Font, UI, UI_BOLD};
 use hand_ui::tokens::layout;
 use hand_ui::{BAR_TOP, Button, CONTENT, Ink, Menu, Rect, Str, Switch, Ui, text};
 
@@ -363,14 +363,21 @@ pub fn notice(ui: &mut Ui<'_>, middle: i32, head: &str, lines: [&str; 2]) {
         return;
     }
     let n = lines.iter().filter(|l| !l.is_empty()).count() as i32;
-    let w = lines.iter().map(|l| UI.width(l)).max().unwrap_or(0).max(UI_BOLD.width(head)) + 28;
-    let h = 26 + 16 * n;
+    let (bold, plain) = (ui.c.face(&UI_BOLD), ui.c.face(&UI));
+    let wide =
+        |bold: &Font, plain: &Font| lines.iter().map(|l| plain.width(l)).max().unwrap_or(0).max(bold.width(head)) + 28;
+    // The large letters, if the widest line has room in them.
+    let (w, lead) = match wide(bold, plain) {
+        w if w <= 224 => (w, 7 + plain.cap),
+        _ => (wide(&UI_BOLD, &UI), 16),
+    };
+    let h = 10 + lead * (n + 1);
     let r = Rect::new((CONTENT.w - w) / 2, middle - h / 2, w, h);
     ui.c.round(r.inset(-2), layout::RADIUS + 1, Ink::White);
     ui.c.card(r, layout::RADIUS, layout::RULE, Ink::Black, Ink::White);
-    ui.c.text_centre(CONTENT.w / 2, r.y + 9, head, &UI_BOLD, Ink::Black);
+    ui.c.label_centre(CONTENT.w / 2, r.y + 9, w - 28, head, &UI_BOLD, Ink::Black);
     for (i, l) in lines.iter().filter(|l| !l.is_empty()).enumerate() {
-        ui.c.text_centre(CONTENT.w / 2, r.y + 25 + 16 * i as i32, l, &UI, Ink::Black);
+        ui.c.label_centre(CONTENT.w / 2, r.y + 9 + lead * (i as i32 + 1), w - 28, l, &UI, Ink::Black);
     }
 }
 
@@ -414,5 +421,5 @@ pub fn say_paused(ui: &mut Ui<'_>, t: &Table<'_>, middle: i32) {
 
 /// A small number at the right of the command bar.
 pub fn bar_number(ui: &mut Ui<'_>, n: &str) {
-    ui.c.text_right(232, BAR_TOP + 13, n, &UI_BOLD, Ink::Black);
+    ui.c.label_right(232, BAR_TOP + 13, 224, n, &UI_BOLD, Ink::Black);
 }

@@ -1551,6 +1551,12 @@ impl Shell {
             surface.tell(Told::Layer(layer.opened));
             let mut cx = cx!(self, sys, now, layer.opened, ctrl, None);
             let mut wake = None;
+            if status.large {
+                let ui = Ui::rehearse(&mut layer.ui, &status, now);
+                let mut ui = if turned { ui.sideways() } else { ui };
+                layer.screen.get_mut().view(&mut ui, &mut cx);
+                ui.finish();
+            }
             on_side(surface, turned, |s| {
                 let ui = Ui::draw(&mut layer.ui, &status, s, now);
                 let mut ui = if turned { ui.sideways() } else { ui };

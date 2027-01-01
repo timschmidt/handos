@@ -81,13 +81,13 @@ pub fn moves(g: &Bricks) -> bool {
 fn line(c: &mut Canvas<'_>, g: &Bricks, s: &crate::strings::Strings) {
     let y = CONTENT.y;
     c.fill(Rect::new(0, y + LINE - 1, CONTENT.w, 1), Ink::Black);
-    let x = c.text(6, y + 5, s.game_score, &UI, Ink::Black) + UI.width(" ");
-    c.text(x, y + 5, &grouped(g.score()), &UI_BOLD, Ink::Black);
-    c.text_centre(134, y + 5, &text!("{} {}", s.blocks_level, g.level()) as &Str<16>, &UI, Ink::Black);
+    let x = c.label(6, y + 5, 226, s.game_score, &UI, Ink::Black) + UI.width(" ");
+    c.label(x, y + 5, 232 - x, &grouped(g.score()), &UI_BOLD, Ink::Black);
+    c.label_centre(134, y + 5, 208, &text!("{} {}", s.blocks_level, g.level()) as &Str<16>, &UI, Ink::Black);
     // The lives as balls: that is what one loses.
     let (mut x, mut n) = (CONTENT.w - 5, i32::from(g.lives()));
     if n > 5 {
-        x = c.text_right(x, y + 5, &text!("{n}") as &Str<8>, &UI_BOLD, Ink::Black) - 3;
+        x = c.label_right(x, y + 5, x - 8, &text!("{n}") as &Str<8>, &UI_BOLD, Ink::Black) - 3;
         n = 1;
     }
     for i in 0..n {
@@ -109,7 +109,7 @@ fn field(c: &mut Canvas<'_>, g: &Bricks, signs: [&str; 5]) {
             let r = Rect::new(i32::from(cap.x), cap.y / ONE, CAP_W, CAP_H);
             c.round(r, 5, Ink::Black);
             let i = Power::ALL.iter().position(|q| *q == p).unwrap_or(0);
-            c.text_centre(r.x + r.w / 2, r.y + 2, signs[i], &SMALL_BOLD, Ink::White);
+            c.label_centre(r.x + r.w / 2, r.y + 2, 60, signs[i], &SMALL_BOLD, Ink::White);
         }
     }
     let (x, w) = g.paddle();

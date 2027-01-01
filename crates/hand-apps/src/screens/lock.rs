@@ -45,24 +45,24 @@ fn all(c: &mut Canvas<'_>, cx: &Cx<'_>, next: Option<&Event>, call: Option<&Call
     let s = cx.s;
     let (time, date) = clock(cx);
     c.text_centre(120, 34, &time, &NUM84, Ink::Black);
-    c.text_centre(120, 112, &date, &UI_BOLD, Ink::Black);
+    c.label_centre(120, 112, 232, &date, &UI_BOLD, Ink::Black);
     c.fill(Rect::new(16, 138, 208, 2), Ink::Black);
     if let Some(call) = call {
         c.image(16, 152, &icons::APP_PHONE, Ink::Black);
-        c.text_fit(58, 154, 166, s.call, &UI_BOLD, Ink::Black);
-        c.text_fit(58, 172, 166, &call.who, &SMALL, Ink::Black);
+        c.label(58, 154, 166, s.call, &UI_BOLD, Ink::Black);
+        c.label(58, 172, 166, &call.who, &SMALL, Ink::Black);
     } else if let Some(e) = next {
         c.image(16, 152, &icons::APP_CALENDAR, Ink::Black);
         let (head, sub) = event(cx, e);
-        c.text_fit(58, 154, 166, &head, &UI_BOLD, Ink::Black);
-        c.text_fit(58, 172, 166, &sub, &SMALL, Ink::Black);
+        c.label(58, 154, 166, &head, &UI_BOLD, Ink::Black);
+        c.label(58, 172, 166, &sub, &SMALL, Ink::Black);
     }
     let n = unread(cx.sys);
     if n > 0 {
         c.image(16, 196, &icons::APP_MESSAGES, Ink::Black);
-        c.text_fit(58, 198, 166, &news(cx, n), &UI_BOLD, Ink::Black);
+        c.label(58, 198, 166, &news(cx, n), &UI_BOLD, Ink::Black);
         if shows_names(cx) {
-            c.text_fit(58, 216, 166, &cx.sys.unread_from(), &SMALL, Ink::Black);
+            c.label(58, 216, 166, &cx.sys.unread_from(), &SMALL, Ink::Black);
         }
     }
     c.dots(16, 244, 208, Ink::Black);
@@ -76,22 +76,25 @@ fn below_picture(c: &mut Canvas<'_>, cx: &Cx<'_>, next: Option<&Event>, call: Op
     c.text(16, 190, &time, &NUM56, Ink::Black);
     // The day of the week above the date.
     let (day, rest) = date.split_once(' ').unwrap_or((&date, ""));
-    c.text_fit(28 + w, 197, 204 - w, day, &UI_BOLD, Ink::Black);
-    c.text_fit(28 + w, 213, 204 - w, rest, &SMALL, Ink::Black);
+    c.label(28 + w, 197, 204 - w, day, &UI_BOLD, Ink::Black);
+    c.label(28 + w, 213, 204 - w, rest, &SMALL, Ink::Black);
     let mut y = 238;
     if let Some(call) = call {
-        c.text_fit(16, y, 208, &text!("{} · {}", cx.s.call, call.who) as &Str<64>, &UI_BOLD, Ink::Black);
+        c.label(16, y, 208, &text!("{} · {}", cx.s.call, call.who) as &Str<64>, &UI_BOLD, Ink::Black);
         y += 16;
     } else if let Some(e) = next {
-        c.text_fit(16, y, 208, &event(cx, e).0, &UI_BOLD, Ink::Black);
+        c.label(16, y, 208, &event(cx, e).0, &UI_BOLD, Ink::Black);
         y += 16;
     }
     let n = unread(cx.sys);
     if n > 0 {
-        let end = c.text(16, y, &news(cx, n), &UI_BOLD, Ink::Black);
+        let (head, mut who) = (news(cx, n), Str::new());
         if shows_names(cx) {
-            c.text_fit(end + 8, y + 1, 224 - end, &cx.sys.unread_from(), &SMALL, Ink::Black);
+            who = cx.sys.unread_from();
         }
+        // Large only as far as the names have room behind it.
+        let end = c.label(16, y, 208 - SMALL.width(&who), &head, &UI_BOLD, Ink::Black);
+        c.label(end + 8, y + 1, 224 - end, &who, &SMALL, Ink::Black);
     }
 }
 
@@ -131,12 +134,12 @@ impl Screen for Lock {
         if missed > 0 {
             c.image(120, low, &icons::CALL, Ink::Black);
             let text: Str<24> = if missed == 1 { s.missed_call.into() } else { text!("{missed} {}", s.missed_calls) };
-            c.text_fit(136, low + 2, 88, &text, &SMALL, Ink::Black);
+            c.label(136, low + 2, 88, &text, &SMALL, Ink::Black);
         }
         if let Some(a) = cx.sys.alarm().filter(|_| known) {
             c.image(16, low, &icons::STATUS_ALARM, Ink::Black);
             let at: Str<16> = text!("{} {}", s.weekday(a.at.weekday), cx.clock(a.at.minutes() as u16));
-            c.text(34, low + 2, &at, &SMALL, Ink::Black);
+            c.label(34, low + 2, 198, &at, &SMALL, Ink::Black);
         }
         // The status, with the charge as a number instead of the clock and
         // only what still works in standby.
@@ -146,7 +149,7 @@ impl Screen for Lock {
         if !pictured {
             c.image(112, 276, &icons::LOCK, Ink::Black);
         }
-        c.text_centre(120, 300, s.unlock, &SMALL, Ink::Black);
+        c.label_centre(120, 300, 232, s.unlock, &SMALL, Ink::Black);
 
         // One that goes on, back to the page where it can be ended.
         let place = if pictured { Rect::new(0, 184, 240, 70) } else { Rect::new(0, 144, 240, 44) };

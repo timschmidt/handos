@@ -26,13 +26,14 @@ fn tile(ui: &mut Ui<'_>, r: Rect, im: &Image, name: &str, state: &str, on: bool)
     let (ink, paper) = if on { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
     ui.c.card(r, 5, 1, Ink::Black, paper);
     ui.c.image(r.x + 8, r.y + 7, im, ink);
-    ui.c.text_fit(r.x + 8, r.y + 24, 64, name, &UI, ink);
-    ui.c.text_fit(r.x + 8, r.y + 38, 64, state, &SMALL, ink);
+    ui.c.label(r.x + 8, r.y + 24, 64, name, &UI, ink);
+    let low = i32::from(ui.c.is_large());
+    ui.c.label(r.x + 8, r.y + 38 + low, 64, state, &SMALL, ink);
     hit.clicked || (hit.focused && ui.key(Key::Char(' ')))
 }
 
 fn level(ui: &mut Ui<'_>, cx: &mut Cx<'_>, y: &mut i32, name: &str, l: Level) {
-    ui.c.text(8, *y, name, &UI, Ink::Black);
+    ui.c.label(8, *y, 90, name, &UI, Ink::Black);
     let mut v = cx.sys.level(l);
     if ui.slider(100, *y - 3, 130, &mut v, 100) {
         set_level(cx, l, v);

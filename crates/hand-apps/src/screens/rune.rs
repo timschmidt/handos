@@ -260,7 +260,7 @@ impl Screen for NewProject {
         if step != 0 {
             self.choose((self.on as i32 + step).max(0) as usize);
         }
-        ui.c.text(8, CONTENT.y + 14, s.name, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, CONTENT.y + 14, 224, s.name, &SMALL_BOLD, Ink::Black);
         if ui.autofocus().field(Rect::new(50, CONTENT.y + 6, 182, 26), &mut self.edit, &mut self.name, "") {
             self.named = !self.name.is_empty();
         }
@@ -271,10 +271,10 @@ impl Screen for NewProject {
             }
             draw_radio(&mut ui.c, 8, r.y + 12, i == self.on, Ink::Black);
             tiny(&mut ui.c, 30, r.y + 4, i);
-            ui.c.text(62, r.y + 8, name, &UI_BOLD, Ink::Black);
-            ui.c.text(62, r.y + 23, what, &SMALL, Ink::Black);
+            ui.c.label(62, r.y + 8, 170, name, &UI_BOLD, Ink::Black);
+            ui.c.label(62, r.y + 23, 170, what, &SMALL, Ink::Black);
             let lines = s.count(t.text.lines().count(), s.lines);
-            ui.c.text_right(232, r.y + 9, &lines, &SMALL, Ink::Black);
+            ui.c.label_right(232, r.y + 9, 224, &lines, &SMALL, Ink::Black);
             ui.c.dots(8, r.y, 224, Ink::Black);
         }
         let mut bar = ui.bar();
@@ -347,7 +347,7 @@ impl Screen for RenameProject {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title_back(s.rename);
-        ui.c.text(8, CONTENT.y + 14, s.name, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, CONTENT.y + 14, 224, s.name, &SMALL_BOLD, Ink::Black);
         ui.autofocus().field(Rect::new(50, CONTENT.y + 6, 182, 26), &mut self.edit, &mut self.name, "");
         let mut bar = ui.bar();
         let done = bar.left(Button::new(s.done).enter());

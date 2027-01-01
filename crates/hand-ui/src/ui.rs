@@ -105,6 +105,46 @@ pub struct UiState {
     pub(crate) caret_since: u64,
     /// Backspace took something out of a field at this time.
     pub(crate) erased: Option<u64>,
+    pub(crate) bar: BarPlan,
+}
+
+/// Which words of the command bar are large. Its items come one after the
+/// other, so what there is room for is known only once all were there: each
+/// pass leaves it to the next one.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BarPlan {
+    /// The widths of each item, normal and large.
+    need: [(i32, i32); BarPlan::MOST],
+    count: usize,
+    large: [bool; BarPlan::MOST],
+}
+
+impl BarPlan {
+    const MOST: usize = 6;
+
+    pub fn begin(&mut self) {
+        self.count = 0;
+    }
+
+    /// The next item: whether it is large in this pass.
+    pub fn next(&mut self, normal: i32, large: i32) -> bool {
+        let i = self.count;
+        self.count += 1;
+        if let Some(n) = self.need.get_mut(i) {
+            *n = (normal, large);
+        }
+        self.large.get(i).copied().unwrap_or(false)
+    }
+
+    /// The first ones first, as far as all still stand beside each other.
+    fn settle(&mut self) {
+        let all = &self.need[..self.count.min(Self::MOST)];
+        let mut free = screen::WIDTH - 7 - all.iter().map(|n| n.0 + 5).sum::<i32>();
+        for (on, (normal, large)) in self.large.iter_mut().zip(all) {
+            *on = large - normal <= free;
+            free -= if *on { large - normal } else { 0 };
+        }
+    }
 }
 
 impl UiState {
@@ -264,6 +304,12 @@ impl<'a> Ui<'a> {
         Self::new(Canvas::new(surface), st, status, None, now)
     }
 
+    /// A pass that draws nowhere, before the one that does: large words in the
+    /// command bar need to know what stands beside them.
+    pub fn rehearse(st: &'a mut UiState, status: &'a Status, now: u64) -> Self {
+        Self::new(Canvas::blank(), st, status, None, now)
+    }
+
     /// Lends the clipboard and the undo steps. Without them a text only
     /// takes keys.
     #[must_use]
@@ -330,6 +376,7 @@ impl<'a> Ui<'a> {
         if !self.seen {
             self.st.focus = None;
         }
+        self.st.bar.settle();
         self.st.mode = self.mode;
         self.st.enter = self.enter;
         self.done.unused = self.input;

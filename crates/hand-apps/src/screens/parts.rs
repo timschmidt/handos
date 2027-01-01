@@ -100,7 +100,7 @@ pub fn pad_key(ui: &mut Ui<'_>, r: Rect, face: &Face<'_>) -> bool {
     let x = r.x + r.w / 2;
     match face {
         Face::Digit(s) => ui.c.text_centre(x, r.y + 11, s, &NUM26, ink),
-        Face::Word(s) => ui.c.text_centre(x, r.y + (r.h - 9) / 2, s, &hand_ui::font::UI, ink),
+        Face::Word(s) => ui.c.label_centre(x, r.y + (r.h - 9) / 2, r.w - 8, s, &hand_ui::font::UI, ink),
         Face::Icon(im) => ui.c.image(x - 8, r.y + (r.h - 16) / 2, im, ink),
     }
     hit.clicked

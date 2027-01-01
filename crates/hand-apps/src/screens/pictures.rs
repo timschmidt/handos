@@ -241,7 +241,7 @@ impl Screen for Picture {
         let shown = cx.sys.picture_shown(self.i);
         if shown != Some(true) {
             let text = if shown.is_none() { s.opening_picture } else { s.bad_picture };
-            ui.c.text_centre(AREA.w / 2, AREA.y + AREA.h / 2 - 8, text, &UI, Ink::Black);
+            ui.c.label_centre(AREA.w / 2, AREA.y + AREA.h / 2 - 8, 60, text, &UI, Ink::Black);
         } else if let Some(size) = cx.sys.picture_size(self.i) {
             self.handle(ui, size);
         }
@@ -260,12 +260,12 @@ impl Screen for Picture {
             let at: Str<40> = text!(" · {} {}, {}", s.day_month(p.at.day), t.year, cx.clock(p.at.minute));
             line.push_str(&at);
         }
-        ui.c.text(8, AREA.bottom() + 10, &line, &SMALL, Ink::Black);
+        ui.c.label(8, AREA.bottom() + 10, 224, &line, &SMALL, Ink::Black);
         if self.look.is_near() {
             let (whole, tenth) = (self.look.zoom / 256, self.look.zoom % 256 * 10 / 256);
             let more = if sharp { "" } else { " …" };
             let near: Str<16> = text!("{whole}.{tenth} ×{more}");
-            ui.c.text_right(232, AREA.bottom() + 10, &near, &SMALL, Ink::Black);
+            ui.c.label_right(232, AREA.bottom() + 10, 224, &near, &SMALL, Ink::Black);
         }
         let mut by = match ui.gesture(AREA) {
             Some(Gesture::Drop { swipe: Some(Dir::Left), .. }) if !self.look.is_near() => 1,

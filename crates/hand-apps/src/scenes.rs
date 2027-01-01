@@ -46,7 +46,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 249] = [
+pub static SCENES: [(&str, Scene); 253] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -880,6 +880,10 @@ pub static SCENES: [(&str, Scene); 249] = [
     ("l06-conversation", |s| s.large("31-conversation")),
     ("l07-sound", |s| s.large("85-sound")),
     ("l08-reader", |s| s.large("72-reader")),
+    ("l09-launcher", |s| s.large("02-launcher")),
+    ("l10-calendar-month", |s| s.large("21-calendar-month")),
+    ("l11-calculator", |s| s.large("60-calculator")),
+    ("l12-terminal", |s| s.large("50-terminal")),
     // The programs of the fake, by their ids: 1 Habits, 2 Tip, 3 Weather,
     // 4 Places, 6 Week, 7 the app from someone else.
     ("r01-projects", |s| s.open(Id::Projects, 0)),

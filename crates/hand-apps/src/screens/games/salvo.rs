@@ -111,17 +111,17 @@ fn player(g: &Salvo, i: u8, s: &Strings) -> Str<16> {
 fn line(c: &mut Canvas<'_>, g: &Salvo, s: &Strings) {
     c.fill(Rect::new(0, CONTENT.y + LINE - 1, CONTENT.w, 1), Ink::Black);
     let y = CONTENT.y + 7;
-    let x = c.text(6, y, &player(g, g.turn(), s), &UI_BOLD, Ink::Black) + 8;
+    let x = c.label(6, y, 226, &player(g, g.turn(), s), &UI_BOLD, Ink::Black) + 8;
     if let (Phase::Aim | Phase::Turn, Some(t)) = (g.phase(), g.tanks().get(usize::from(g.turn()))) {
         // Degrees from the ground on the side it points to, as one thinks.
         let up = if t.facing_right() { t.angle } else { 180 - t.angle };
-        c.text(x, y, &text!("{up}°  {}.{} %", t.power / 10, t.power % 10) as &Str<24>, &UI, Ink::Black);
+        c.label(x, y, 232 - x, &text!("{up}°  {}.{} %", t.power / 10, t.power % 10) as &Str<24>, &UI, Ink::Black);
     }
     // The wind as an arrow as long as it is strong, and its speed.
     let w = g.wind_tenths();
     let most = i32::from(g.config().wind).max(1) * 10;
     let text: Str<16> = text!("{}.{}", w.abs() / 10, w.abs() % 10);
-    let x = c.text_right(CONTENT.w - 6, y, &text, &UI, Ink::Black) - 5;
+    let x = c.label_right(CONTENT.w - 6, y, CONTENT.w - 6 - 8, &text, &UI, Ink::Black) - 5;
     if w != 0 {
         let len = 9 + 17 * i32::from(w.abs()) / most;
         // The end that points somewhere, and the way back from it.
@@ -358,7 +358,7 @@ fn row_at(i: i32) -> Rect {
 }
 
 fn head(ui: &mut Ui<'_>, title: &str, right: &str) {
-    ui.c.text(8, CONTENT.y + 11, title, &UI_BOLD, Ink::Black);
-    ui.c.text_right(CONTENT.w - 8, CONTENT.y + 12, right, &SMALL, Ink::Black);
+    ui.c.label(8, CONTENT.y + 11, 224, title, &UI_BOLD, Ink::Black);
+    ui.c.label_right(CONTENT.w - 8, CONTENT.y + 12, CONTENT.w - 8 - 8, right, &SMALL, Ink::Black);
     ui.c.hline(0, CONTENT.y + 32, CONTENT.w);
 }

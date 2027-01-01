@@ -1,7 +1,7 @@
 //! Maps, position and tracks through the real services, on a made-up village.
 
 use hand_apps::Id;
-use hand_apps::services::{Files, Finder, LatLon, Listing, Maps, PlaceFault, Saving, Trash, Trip};
+use hand_apps::services::{Files, Finder, LatLon, Listing, Maps, PlaceFault, Pref, Saving, Settings as _, Trash, Trip};
 use hand_fs::FsKind;
 use hand_fs::host::{blank, block_on};
 use hand_fs::{CacheSlot, DirEntry, MountOptions, Volume};
@@ -116,6 +116,24 @@ fn a_found_village_is_named_once() {
     };
     assert!(!framed("ferrow"));
     assert!(framed("old mast"));
+}
+
+/// The names on the map itself are larger in large text, and small again after.
+#[test]
+fn names_on_a_map_grow_with_the_text() {
+    let mut s = boot(vec![village::build()]);
+    play(&mut s, "open maps; wait 500");
+    let small = picture(&mut s);
+    s.stage.sys.set_pref(Pref::RowSize, 1);
+    play(&mut s, "wait 500; open launcher; open maps; wait 500");
+    let large = picture(&mut s);
+    // Ink where the name of the village stands.
+    let ink = |p: &[bool]| (112..134).flat_map(|y| (80..118).map(move |x| !p[y * 240 + x])).filter(|b| *b).count();
+    assert!(ink(&large) > ink(&small) + 10, "{} {}", ink(&large), ink(&small));
+    s.stage.sys.set_pref(Pref::RowSize, 0);
+    play(&mut s, "wait 500; open launcher; open maps; wait 500");
+    // Meanwhile somebody else has appeared on it, further up.
+    assert!(picture(&mut s)[135 * 240..] == small[135 * 240..]);
 }
 
 fn eject(s: &mut Sim<Real>) -> Card {

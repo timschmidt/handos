@@ -254,16 +254,16 @@ impl Screen for Channel {
         ui.c.text_fit(50, 33, 182, &ch.name, &HEAD, Ink::Black);
         let net = s.nets.get(ch.net as usize).copied().unwrap_or("");
         let kind = if ch.public { s.public_kind } else { s.private_kind };
-        ui.c.text(50, 53, &text!("{net} · {kind}") as &Str<48>, &SMALL, Ink::Black);
+        ui.c.label(50, 53, 182, &text!("{net} · {kind}") as &Str<48>, &SMALL, Ink::Black);
         ui.c.hline(0, 72, CONTENT.w);
-        ui.c.text(8, 80, s.who_reads, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, 80, 224, s.who_reads, &SMALL_BOLD, Ink::Black);
         let who: Str<160> = if ch.public {
             s.reads_public.into()
         } else {
             let [before, after] = s.reads_private;
             text!("{before}{}{after}", s.count(ch.people.into(), s.people))
         };
-        ui.c.paragraph(8, 95, 224, 15, &who, &UI, Ink::Black);
+        ui.c.prose((8, 95), 224, 15, &who, &UI, Ink::Black, 143);
 
         let now = cx.sys.now().moment();
         let heard: Str<32> = match ch.heard {
@@ -279,18 +279,18 @@ impl Screen for Channel {
         for (i, name) in s.channel_rows[..rows].iter().enumerate() {
             let y = 146 + i as i32 * 28;
             ui.c.dots(8, y, 224, Ink::Black);
-            ui.c.text(8, y + 11, name, &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, y + 11, 62, name, &SMALL_BOLD, Ink::Black);
             match i {
-                0 => _ = ui.c.text(74, y + 11, &key, &UI, Ink::Black),
-                1 => _ = ui.c.text(74, y + 11, &heard, &UI, Ink::Black),
+                0 => _ = ui.c.label(74, y + 11, 158, &key, &UI, Ink::Black),
+                1 => _ = ui.c.label(74, y + 11, 158, &heard, &UI, Ink::Black),
                 2 => {
                     let on = usize::from(ch.notify);
-                    if ui.popup(74, y + 11, s.notify.get(on).copied().unwrap_or("")) {
+                    if ui.wide_popup(74, y + 11, 158, s.notify.get(on).copied().unwrap_or("")) {
                         choose(cx, NOTIFY, s.notify, Some(on));
                     }
                 }
                 _ => {
-                    if ui.popup(74, y + 11, shared) {
+                    if ui.wide_popup(74, y + 11, 158, shared) {
                         choose(cx, POSITION, [s.not_shared, s.shared], Some(usize::from(ch.share_position)));
                     }
                 }

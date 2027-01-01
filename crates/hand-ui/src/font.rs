@@ -127,8 +127,7 @@ impl Font {
     }
 
     /// The face that takes its place with large text. Books get the one of the
-    /// interface: another with serifs would take 14 KB. Those for figures and
-    /// code stay.
+    /// interface: another with serifs would take 14 KB. Those for figures stay.
     #[must_use]
     pub fn larger(&'static self) -> &'static Font {
         let steps = [
@@ -138,6 +137,8 @@ impl Font {
             (&SMALL_BOLD, &UI_BOLD),
             (&READ, &LARGE),
             (&READ_BOLD, &HEAD),
+            (&TERM5, &TERM6),
+            (&TERM6, &TERM8),
         ];
         steps.into_iter().find(|s| core::ptr::eq(s.0, self)).map_or(self, |s| s.1)
     }

@@ -15,8 +15,8 @@ use hand_pim::zone::Zone;
 use hand_ui::font::{HEAD, SMALL, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, ROW_COMPACT};
 use hand_ui::{
-    Button, CONTENT, Image, Ink, ListEvent, ListState, Movement, Rect, Row, SCREEN, Str, Ui, draw_progress, draw_row,
-    icons, text,
+    BAR_TOP, Button, CONTENT, Image, Ink, ListEvent, ListState, Movement, Rect, Row, SCREEN, Str, Ui, draw_progress,
+    draw_row, icons, text,
 };
 
 /// The icons, in the order of `Strings::pages`.
@@ -390,8 +390,8 @@ impl SettingsPage {
                 None if cx.sys.has(Part::Card) => "…".into(),
                 None => s.free_of[1].into(),
             };
-            ui.c.text(8, y, name, &UI_BOLD, Ink::Black);
-            ui.c.text_right(232, y + 1, &line, &SMALL, Ink::Black);
+            ui.c.label(8, y, 224, name, &UI_BOLD, Ink::Black);
+            ui.c.label_right(232, y + 1, 224, &line, &SMALL, Ink::Black);
             draw_progress(&mut ui.c, Rect::new(8, y + 16, 224, 9), all.saturating_sub(free) as i32, all as i32);
             y += 36;
         }
@@ -409,11 +409,18 @@ impl SettingsPage {
             _ => s.storage_page_note,
         };
         let y = if counted { 230 } else { 110 };
-        ui.c.paragraph(8, y, 224, 13, note, &SMALL, Ink::Black);
+        ui.c.prose((8, y), 224, 13, note, &SMALL, Ink::Black, if cx.sys.trash_on_card() > 0 { 0 } else { BAR_TOP - 3 });
         let trash = cx.sys.trash_on_card();
         if trash > 0 {
             let used = kb(u32::try_from(trash.div_ceil(1000)).unwrap_or(u32::MAX));
-            ui.c.text(8, y + 30, &text!("{}: {used} {}", s.trash, s.trash_on_card) as &Str<48>, &SMALL, Ink::Black);
+            ui.c.label(
+                8,
+                y + 30,
+                224,
+                &text!("{}: {used} {}", s.trash, s.trash_on_card) as &Str<48>,
+                &SMALL,
+                Ink::Black,
+            );
         }
         // How full it is can take a while to find out, and nobody waits for that.
         let card = cx.sys.has(Part::Card);
@@ -461,9 +468,8 @@ impl SettingsPage {
             let Some(p) = cx.sys.part(i) else { continue };
             let y = 77 + i as i32 * ROW_COMPACT;
             ui.c.image(6, y + 4, if p.found { &icons::CHECK } else { &icons::REMOVE }, Ink::Black);
-            ui.c.text(28, y + 8, name, &UI, Ink::Black);
             let chip = if p.found { p.chip.as_str() } else { s.not_fitted };
-            ui.c.text_right(232, y + 9, chip, &SMALL, Ink::Black);
+            ui.c.label_ends((28, 232), y + 8, [name, chip], [&UI, &SMALL], Ink::Black);
             ui.c.dots(8, y + ROW_COMPACT - 1, 224, Ink::Black);
         }
         let mut bar = ui.bar();
@@ -500,7 +506,7 @@ fn slider(ui: &mut Ui<'_>, r: Rect, row: &Row<'_>, v: &mut i32) -> bool {
 pub(super) fn head(ui: &mut Ui<'_>, cx: &Cx<'_>, info: &str) {
     ui.c.image(8, 32, &icons::HAND_32, Ink::Black);
     ui.c.text(50, 34, &text!("{} {}", cx.s.home, cx.sys.version()) as &Str<32>, &HEAD, Ink::Black);
-    ui.c.text(50, 54, info, &SMALL, Ink::Black);
+    ui.c.label(50, 54, 182, info, &SMALL, Ink::Black);
     ui.c.hline(0, 76, SCREEN.w);
 }
 

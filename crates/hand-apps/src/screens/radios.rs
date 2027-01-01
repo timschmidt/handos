@@ -95,7 +95,7 @@ impl Screen for Radios {
         // Where nobody measures it there is nothing to say.
         let measured = Radio::ALL.iter().any(|r| cx.sys.radio(*r).share != 0);
         if measured {
-            ui.c.text(8, y, s.radio_power, &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, y, 224, s.radio_power, &SMALL_BOLD, Ink::Black);
         }
         for (i, (r, name)) in [(Radio::Mesh, s.lora), (Radio::Wifi, s.wifi), (Radio::Gps, s.gps)].iter().enumerate() {
             if !measured {
@@ -103,9 +103,9 @@ impl Screen for Radios {
             }
             let y = y + 15 + 13 * i as i32;
             let share = cx.sys.radio(*r).share;
-            ui.c.text(8, y, name, &SMALL, Ink::Black);
+            ui.c.label(8, y, 224, name, &SMALL, Ink::Black);
             draw_progress(&mut ui.c, Rect::new(60, y, 140, 8), share.into(), 100);
-            ui.c.text_right(232, y, &text!("{share}%") as &Str<8>, &SMALL, Ink::Black);
+            ui.c.label_right(232, y, 224, &text!("{share}%") as &Str<8>, &SMALL, Ink::Black);
         }
         let mut bar = ui.bar();
         if cx.sys.built(Feature::Pref(Pref::Region)) && bar.left(s.region) {

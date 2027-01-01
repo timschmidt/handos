@@ -312,6 +312,17 @@ fn a_shell_answers_and_its_end_is_told() {
     s.stage.type_text("stty size");
     s.stage.keys(&[Key::Enter]);
     until(&mut s, "28 80");
+    // Large letters are fewer, either way.
+    for (turn, size) in [(false, "18 53"), (true, "15 30")] {
+        s.stage.sys.set_pref(Pref::RowSize, 1);
+        if turn {
+            s.stage.keys(&[Key::Command('W')]);
+        }
+        s.wait(200);
+        s.stage.type_text("stty size");
+        s.stage.keys(&[Key::Enter]);
+        until(&mut s, size);
+    }
     // Ctrl-C stops what runs. The shell throws away what it has read by then,
     // so the next line has to wait for its prompt, as anybody would.
     until(&mut s, ">");

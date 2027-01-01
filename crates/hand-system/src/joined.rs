@@ -1039,7 +1039,7 @@ forward!(console: Console {
     answer_host(answer: &str);
     disconnect();
     &name() -> Str<32>;
-    set_wide(wide: bool);
+    set_wide(wide: bool, large: bool);
     &console_size() -> (usize, usize);
     &draw_console(c: &mut Canvas<'_>, y: i32);
     type_key(k: Key);

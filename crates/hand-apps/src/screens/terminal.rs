@@ -26,6 +26,8 @@ fn may_connect(cx: &Cx<'_>, i: usize) -> bool {
 #[derive(Default)]
 pub struct Terminal {
     wide: bool,
+    /// With large letters, and fewer of them.
+    large: bool,
     /// Pixels dragged that were not enough for a row.
     rest: i32,
     /// The end of the connection was told.
@@ -39,7 +41,8 @@ pub struct Terminal {
 impl Terminal {
     fn turn(&mut self, cx: &mut Cx<'_>, wide: bool) {
         self.wide = wide;
-        cx.sys.set_wide(wide);
+        self.large = crate::services::large(cx.sys);
+        cx.sys.set_wide(wide, self.large);
     }
 
     /// Where the terminal's picture begins.
@@ -56,8 +59,8 @@ impl Terminal {
             Some(s) => s.into(),
             None => text!("{columns} x {rows}   {now}"),
         };
-        let end = ui.c.text_right(SCREEN.h - 4, 3, &right, &SMALL, Ink::White);
-        ui.c.text_fit(4, 3, end - 12, &cx.sys.name(), &SMALL_BOLD, Ink::White);
+        let end = ui.c.label_right(SCREEN.h - 4, 3, SCREEN.h - 4 - 8, &right, &SMALL, Ink::White);
+        ui.c.label(4, 3, end - 12, &cx.sys.name(), &SMALL_BOLD, Ink::White);
     }
 
     fn scroll(&mut self, cx: &mut Cx<'_>, pixels: i32) {
@@ -169,6 +172,9 @@ impl Screen for Terminal {
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
+        if crate::services::large(cx.sys) != self.large {
+            self.turn(cx, self.wide);
+        }
         let link = cx.sys.link();
         let closed = matches!(link, Link::Closed(_));
         if !self.wide {
@@ -509,7 +515,7 @@ impl Screen for HostEdit {
         ui.title_back(if self.at.is_some() { s.edit_host } else { s.new_host_word });
         let row = |i: i32| Rect::new(74, CONTENT.y + 6 + i * 32, 158, 26);
         for (i, label) in s.host_fields.iter().enumerate() {
-            ui.c.text(8, row(i as i32).y + 9, label, &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, row(i as i32).y + 9, 62, label, &SMALL_BOLD, Ink::Black);
         }
         let ([name, address, port, user, command], f) = (&mut self.edits, &mut self.form);
         let mut changed = ui.autofocus().field(row(0), name, &mut f.name, "");
@@ -520,9 +526,9 @@ impl Screen for HostEdit {
             None => s.password.into(),
             Some(id) => cx.sys.secret_by_id(id).map_or(s.key_word.into(), |k| k.title),
         };
-        let choose = ui.popup(78, row(4).y + 9, &login);
+        let choose = ui.wide_popup(78, row(4).y + 9, 154, &login);
         changed |= ui.field(row(5), command, &mut f.command, s.command_hint);
-        ui.c.paragraph(8, row(6).y, 224, 13, s.login_note, &SMALL, Ink::Black);
+        ui.c.prose((8, row(6).y), 224, 13, s.login_note, &SMALL, Ink::Black, row(6).y + 30);
         // Which exchange it was, and whether the next one may be as old.
         let last: Str<48> = match self.at.and_then(|i| cx.sys.host_exchange(i)) {
             Some(x) => text!("{}{}", s.last_exchange[usize::from(x.is_quantum_safe())], x.name()),
@@ -655,7 +661,7 @@ impl Screen for HostAsks {
                 let d = Dialog { head: s.changed_host, body: &body, icon, room: 112, y: Some(24), ..Dialog::default() };
                 let used = ui.dialog(&d, &[cancel, Button::new(s.replace)], |ui, r| {
                     Self::draw_key(ui, r, kind, print);
-                    ui.c.text(r.x + 14, r.y + 66, s.type_key_end, &SMALL, Ink::Black);
+                    ui.c.label(r.x + 14, r.y + 66, 232 - (r.x + 14), s.type_key_end, &SMALL, Ink::Black);
                     field(ui, self, r, 80, false);
                 });
                 if used == Some(1) && !cx.sys.replace_key(&self.answer) {
@@ -700,7 +706,7 @@ impl Screen for HostAsks {
                         ui.c.text(frame.x + 6, frame.y + 6 + 13 * i as i32, line, &TERM6, Ink::Black);
                     }
                     field(ui, self, r, 54, !*shown);
-                    ui.c.text(r.x + 14, r.y + 86, note, &SMALL, Ink::Black);
+                    ui.c.label(r.x + 14, r.y + 86, 232 - (r.x + 14), note, &SMALL, Ink::Black);
                 });
                 if used == Some(1) {
                     cx.sys.answer_host(&self.answer);

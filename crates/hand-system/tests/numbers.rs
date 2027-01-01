@@ -107,9 +107,16 @@ fn noise_does_no_harm() {
         bytes.iter_mut().filter(|b| **b > 200).for_each(|b| *b = 0x1b);
         bytes.extend(b"\x1b[c\x1b[6n");
         r.feed(&bytes);
-        r.set_wide(i % 7 < 3);
+        r.set_wide(i % 7 < 3, i % 5 < 2);
         r.scroll_console(i % 50 - 25);
         assert!(r.outgoing().len() <= 4096);
+    }
+    // Large letters are fewer, in the same picture.
+    for (wide, large, size) in
+        [(false, false, (40, 21)), (false, true, (30, 15)), (true, false, (80, 28)), (true, true, (53, 18))]
+    {
+        r.set_wide(wide, large);
+        assert_eq!(r.console_size(), size);
     }
     r.sent(usize::MAX);
     assert_eq!(r.outgoing(), b"");

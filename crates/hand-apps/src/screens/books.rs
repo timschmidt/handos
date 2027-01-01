@@ -32,17 +32,18 @@ impl Screen for Books {
             c.fill(r, Ink::White);
             let Some(b) = cx.sys.book(i) else {
                 // Still being read: a row all the same.
-                c.text(8, r.y + 10, "…", &UI_BOLD, Ink::Black);
+                c.label(8, r.y + 10, 224, "…", &UI_BOLD, Ink::Black);
                 if !on {
                     c.dots(8, r.bottom() - 1, 224, Ink::Black);
                 }
                 return;
             };
             let (first, second) = c.two_lines(r, (10, 25));
-            c.label(8, first, 150, &b.title, &UI_BOLD, Ink::Black);
-            c.label(8, second, 150, &b.author, &SMALL, Ink::Black);
             let read: Str<8> = b.read.map_or(s.new_book.into(), |p| text!("{p} %"));
-            c.label_right(232, first, 64, &read, &SMALL, Ink::Black);
+            let left = c.label_right(232, first, 64, &read, &SMALL, Ink::Black);
+            let room = if c.is_large() { left - 16 } else { 150 };
+            c.label(8, first, room, &b.title, &UI_BOLD, Ink::Black);
+            c.label(8, second, 150, &b.author, &SMALL, Ink::Black);
             if let Some(p) = b.read {
                 draw_progress(c, Rect::new(168, second, 64, 6), p.into(), 100);
             }
@@ -210,10 +211,8 @@ impl Screen for Page {
         }
         draw_progress(&mut ui.c, Rect::new(8, BAR_TOP + 9, 224, 6), p.page as i32, p.pages as i32);
         let at: Str<32> = text!("{} {} {} {}", s.page, p.page, s.of, p.pages);
-        ui.c.text(8, BAR_TOP + 21, &at, &SMALL, Ink::Black);
-        if let Some(m) = p.minutes {
-            ui.c.text_right(232, BAR_TOP + 21, &text!("{m} {}", s.left_in_chapter) as &Str<48>, &SMALL, Ink::Black);
-        }
+        let left: Str<48> = p.minutes.map_or(Str::new(), |m| text!("{m} {}", s.left_in_chapter));
+        ui.c.label_ends((8, 232), BAR_TOP + 21, [&at, &left], [&SMALL; 2], Ink::Black);
         Nav::Stay
     }
 

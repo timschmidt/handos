@@ -32,13 +32,14 @@ impl Screen for Alarm {
         }
         let date = if known { s.short_date(&a.at) } else { Str::new() };
         let sep = if a.note.is_empty() || !known { "" } else { " · " };
-        c.text_centre(120, 204, &text!("{date}{sep}{}", a.note) as &Str<80>, &UI, Ink::White);
+        let low = 2 * i32::from(c.is_large());
+        c.label_centre(120, 204 + low, 232, &text!("{date}{sep}{}", a.note) as &Str<80>, &UI, Ink::White);
         let (snooze, stop) = (Rect::new(8, 236, 108, 44), Rect::new(124, 236, 108, 44));
         c.round_frame(snooze, 6, 2, Ink::White);
-        c.text_centre(62, 254, s.snooze, &UI_BOLD, Ink::White);
+        c.label_centre(62, 254, 100, s.snooze, &UI_BOLD, Ink::White);
         c.round(stop, 6, Ink::White);
-        c.text_centre(178, 254, s.stop, &UI_BOLD, Ink::Black);
-        c.text_centre(120, 298, &a.more, &SMALL, Ink::White);
+        c.label_centre(178, 254, 100, s.stop, &UI_BOLD, Ink::Black);
+        c.label_centre(120, 298, 232, &a.more, &SMALL, Ink::White);
 
         // The side key is not typed by chance.
         let side = matches!(ui.press(), Some(p) if p.key == Key::Lock);

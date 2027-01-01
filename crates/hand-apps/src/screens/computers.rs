@@ -6,10 +6,10 @@ use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Notice, Question, Screen};
 use crate::services::{Asked, Change, Changes, Computer, Drawer, Incoming, Lock, Outgoing, Pairing, Receiving, Wants};
 use crate::strings::{Strings, size};
-use hand_ui::font::{NUM56, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
+use hand_ui::font::{LARGE, NUM56, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, RULE};
 use hand_ui::{
-    Button, CONTENT, Dialog, Gesture, Ink, Input, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_check,
+    BAR_TOP, Button, CONTENT, Dialog, Gesture, Ink, Input, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_check,
     draw_progress, draw_row, icons, text,
 };
 
@@ -76,10 +76,9 @@ fn locked(ui: &mut Ui<'_>, cx: &Cx<'_>) -> Nav {
 fn draw_receiving(ui: &mut Ui<'_>, s: &Strings, r: &Receiving, y: i32) {
     ui.c.hline(0, y, CONTENT.w);
     let far: Str<32> = text!("{} {} {}", size(r.done), s.of_word, size(r.all));
-    let end = ui.c.text_right(232, y + 8, &far, &SMALL, Ink::Black) - 8;
     let [a, b] = if r.out { s.giving } else { s.receiving };
     let what: Str<64> = text!("{a}{}{b}", r.name);
-    ui.c.text_fit(8, y + 8, end - 8, &what, &SMALL_BOLD, Ink::Black);
+    ui.c.label_ends((8, 232), y + 8, [&what, &far], [&SMALL_BOLD, &SMALL], Ink::Black);
     let part = r.done.saturating_mul(1000).checked_div(r.all).unwrap_or(1000);
     draw_progress(&mut ui.c, Rect::new(8, y + 24, 224, 8), part.min(1000) as i32, 1000);
 }
@@ -142,7 +141,7 @@ impl Screen for Computers {
             if let Some(r) = &receiving {
                 draw_receiving(ui, s, r, 236);
             } else {
-                ui.c.paragraph(8, 238, 224, 13, s.sync_begins, &SMALL, Ink::Black);
+                ui.c.prose((8, 238), 224, 13, s.sync_begins, &SMALL, Ink::Black, BAR_TOP - 3);
             }
         }
         let mut bar = ui.bar();
@@ -184,21 +183,21 @@ impl Screen for Pair {
         let page = cx.sys.pairing();
         match page {
             Pairing::Code(code) => {
-                ui.c.text(8, 34, s.pair_steps[0], &UI, Ink::Black);
-                ui.c.text(8, 54, s.pair_command, &TERM6, Ink::Black);
-                ui.c.text(8, 80, s.pair_steps[1], &UI, Ink::Black);
+                ui.c.label(8, 34, 224, s.pair_steps[0], &UI, Ink::Black);
+                ui.c.label(8, 54, 224, s.pair_command, &TERM6, Ink::Black);
+                ui.c.label(8, 80, 224, s.pair_steps[1], &UI, Ink::Black);
                 let (a, b) = code.split_at(code.len() / 2);
                 // For the eyes only: whoever hears it could pair as well.
                 ui.c.quiet_text(113 - NUM56.width(a), 116, a, &NUM56, Ink::Black);
                 ui.c.quiet_text(127, 116, b, &NUM56, Ink::Black);
                 ui.c.tell_hidden(Rect::new(20, 116, 200, 40), &code, true);
-                ui.c.paragraph(8, 200, 224, 13, s.pair_note, &SMALL, Ink::Black);
+                ui.c.prose((8, 200), 224, 13, s.pair_note, &SMALL, Ink::Black, BAR_TOP - 3);
             }
-            Pairing::Trying => _ = ui.c.text(8, 34, s.pair_trying, &UI, Ink::Black),
+            Pairing::Trying => _ = ui.c.label(8, 34, 224, s.pair_trying, &UI, Ink::Black),
             Pairing::Used => {
                 ui.c.image(8, 34, &icons::ALERT, Ink::Black);
-                ui.c.text(32, 38, s.code_used, &UI_BOLD, Ink::Black);
-                ui.c.paragraph(8, 64, 224, 16, s.code_used_why, &UI, Ink::Black);
+                ui.c.label(32, 38, 200, s.code_used, &UI_BOLD, Ink::Black);
+                ui.c.prose((8, 64), 224, 16, s.code_used_why, &UI, Ink::Black, BAR_TOP - 3);
             }
             Pairing::Off if !cx.sys.is_open(Lock::Notes) => {
                 _ = ui.bar();
@@ -264,9 +263,13 @@ fn of_kinds(c: &Changes, s: &Strings) -> Str<96> {
 /// A line that must not be missed, and why; returns where the next begins.
 fn warn(ui: &mut Ui<'_>, x: i32, y: i32, head: &str, why: &str) -> i32 {
     ui.c.image(x + 12, y + 5, &icons::ALERT, Ink::Black);
-    ui.c.text(x + 36, y + 2, head, &UI_BOLD, Ink::Black);
+    let up = i32::from(ui.c.is_large());
+    ui.c.label(x + 36, y + 2 - up, WHY, head, &UI_BOLD, Ink::Black);
     let lines = lines_of(why);
-    ui.c.paragraph(x + 36, y + 16, WHY, 13, why, &SMALL, Ink::Black);
+    // Large letters stand closer, as the room is what it is.
+    let large = ui.c.face(&SMALL);
+    let font = if large.lines(why, WHY).count() as i32 <= lines { large } else { &SMALL };
+    ui.c.paragraph(x + 36, y + 16 + up, WHY, 13, why, font, Ink::Black);
     y + 19 + 13 * lines
 }
 
@@ -336,19 +339,27 @@ fn changes_there(c: &Changes) -> impl Iterator<Item = (usize, &Change)> {
     c.kinds.iter().enumerate().filter(|(_, k)| k.new | k.changed | k.deleted != 0)
 }
 
+/// From one line of the table to the next: with large letters more, unless
+/// the two warnings below need the room.
+fn lead(c: &Changes, large: bool) -> i32 {
+    if large && !(c.made_public() > 0 && c.loses_old()) { 18 } else { 14 }
+}
+
 /// What is about to change: a table, the warnings, and the other way.
 fn draw_changes(ui: &mut Ui<'_>, s: &Strings, c: &Changes, x: i32, mut y: i32) {
     if c.any_here() {
         for (right, head) in RIGHT.into_iter().zip(s.change_heads) {
-            ui.c.text_right(x + right, y + 4, head, &SMALL_BOLD, Ink::Black);
+            ui.c.label_right(x + right, y + 4, 48, head, &SMALL_BOLD, Ink::Black);
         }
         y += 18;
+        let lead = lead(c, ui.c.is_large());
+        let font = if lead > 14 { &LARGE } else { &UI };
         for (i, k) in changes_there(c) {
-            ui.c.text(x + 12, y, s.change_kinds[i], &UI, Ink::Black);
+            ui.c.text(x + 12, y, s.change_kinds[i], font, Ink::Black);
             for (right, n) in RIGHT.into_iter().zip([k.new, k.changed, k.deleted]) {
-                ui.c.text_right(x + right, y, &figure(n), &UI, Ink::Black);
+                ui.c.text_right(x + right, y, &figure(n), font, Ink::Black);
             }
-            y += 14;
+            y += lead;
         }
         y += 4;
     }
@@ -363,11 +374,11 @@ fn draw_changes(ui: &mut Ui<'_>, s: &Strings, c: &Changes, x: i32, mut y: i32) {
         1 => s.goes_there[0].into(),
         n => text!("{} {}", figure(n), s.goes_there[1]),
     };
-    ui.c.text(x + 12, y, &sent, &SMALL, Ink::Black);
+    ui.c.label(x + 12, y, 232 - (x + 12), &sent, &SMALL, Ink::Black);
 }
 
-fn room_for(c: &Changes, s: &Strings) -> i32 {
-    let table = if c.any_here() { 22 + 14 * changes_there(c).count() as i32 } else { 0 };
+fn room_for(c: &Changes, s: &Strings, large: bool) -> i32 {
+    let table = if c.any_here() { 22 + lead(c, large) * changes_there(c).count() as i32 } else { 0 };
     let public = if c.made_public() > 0 { 19 + 13 * lines_of(&of_kinds(c, s)) } else { 0 };
     table + public + if c.loses_old() { 32 } else { 0 } + 14
 }
@@ -409,7 +420,7 @@ impl Screen for ComputerAsks {
                 (_, true) => s.restore_it,
                 (_, false) => s.change_it,
             };
-            let d = Dialog { head, body: &body, room: room_for(c, s), ..Dialog::default() };
+            let d = Dialog { head, body: &body, room: room_for(c, s, ui.c.is_large()), ..Dialog::default() };
             ui.dialog(&d, &[no, Button::new(yes)], |ui, r| draw_changes(ui, s, c, r.x, r.y))
         } else {
             let restore = a.wants == Wants::ToRestore;
@@ -425,8 +436,8 @@ impl Screen for ComputerAsks {
                     self.private = !self.private;
                 }
                 draw_check(&mut ui.c, r.x + 12, r.y + 10, self.private, Ink::Black);
-                ui.c.text(r.x + 36, r.y + 6, s.private_too, &UI_BOLD, Ink::Black);
-                ui.c.text(r.x + 36, r.y + 21, s.private_too_note, &SMALL, Ink::Black);
+                ui.c.label(r.x + 36, r.y + 6, 232 - (r.x + 36), s.private_too, &UI_BOLD, Ink::Black);
+                ui.c.label(r.x + 36, r.y + 21, 232 - (r.x + 36), s.private_too_note, &SMALL, Ink::Black);
                 if hit.focused && ui.focus_shown() {
                     ui.c.round_frame(row, 5, RULE, Ink::Black);
                 }

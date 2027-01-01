@@ -8,7 +8,7 @@ use super::{Id, TIME_PAGE};
 use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Resume, SOME_DAY, Screen};
 use crate::services::{DateTime, Day, Event, Field, Leads, Moment, Record, Repeat, Times, weekday};
 use crate::strings::Strings;
-use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
+use hand_ui::font::{HEAD, LARGE, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW_COMPACT;
 use hand_ui::{
     BAR_TOP, Button, CONTENT, Dir, Edit, Fill, Gesture, Ink, Key, Menu, Page, Rect, Request, Str, Ui, draw_scrollbar,
@@ -272,9 +272,15 @@ impl Calendar {
                 touched = Some(d);
             }
             let ink = if d == self.day { Self::mark(ui, cx, Rect::new(x, y + 4, w, 26)) } else { Ink::Black };
-            ui.c.text_centre(x + w / 2, y + 7, letter, &SMALL, ink);
+            let up = i32::from(ui.c.is_large());
+            ui.c.label_centre(x + w / 2, y + 7 - up, w, letter, &SMALL, ink);
             let number: Str<4> = text!("{}", DateTime::at(Moment { day: d, minute: 0 }).day);
-            ui.c.text_centre(x + w / 2, y + 18, &number, &SMALL_BOLD, ink);
+            // The day is what one looks for.
+            if ui.c.is_large() {
+                ui.c.text_centre(x + w / 2, y + 17, &number, if w > 22 { &HEAD } else { &UI_BOLD }, ink);
+            } else {
+                ui.c.text_centre(x + w / 2, y + 18, &number, &SMALL_BOLD, ink);
+            }
             if dots && d != self.day && cx.sys.parts(d) != 0 {
                 ui.c.fill(Rect::new(x + w / 2 - 2, y + 30, 4, 2), Ink::Black);
             }
@@ -293,7 +299,7 @@ impl Calendar {
         // What lasts all day stands above the hours, two at most.
         for (i, e) in all().filter(|e| e.1.all_day).take(2) {
             let hit = ui.target(Rect::new(40, y0 - 1, 196, 17));
-            ui.c.text_right(36, y0 + 4, cx.s.all_day_short, &SMALL, Ink::Black);
+            ui.c.label_right(36, y0 + 4, 28, cx.s.all_day_short, &SMALL, Ink::Black);
             draw_strip(ui, y0, &e, hit.focused && ui.focus_shown());
             if hit.focused || hit.clicked || hit.held {
                 self.line = i;
@@ -308,7 +314,8 @@ impl Calendar {
         let at = |minutes: i32| y0 + ((minutes - 60 * first) * HOUR + 30).div_euclid(60);
         for i in 0..HOURS {
             let y = y0 + i * HOUR;
-            ui.c.text(6, y + 4, &cx.hour(first + i), &SMALL, Ink::Black);
+            let x = if ui.c.is_large() { 2 } else { 6 };
+            ui.c.label(x, y + 4, 37, &cx.hour(first + i), &SMALL, Ink::Black);
             ui.c.dots(40, y, 196, Ink::Black);
         }
         let hours = Rect::new(0, y0, CONTENT.w, CONTENT.bottom() - y0);
@@ -447,7 +454,7 @@ impl Calendar {
         }
         let step = if last - first > 12 { 3 } else { 2 };
         for hour in (first..last).step_by(step) {
-            ui.c.text(1, at(60 * hour) + 3, &cx.hour(hour), &SMALL, Ink::Black);
+            ui.c.label(1, at(60 * hour) + 3, LEFT - 2, &cx.hour(hour), &SMALL, Ink::Black);
             ui.c.dots(LEFT, at(60 * hour), 7 * COLUMN, Ink::Black);
         }
         for i in 0..7 {
@@ -541,7 +548,7 @@ impl Calendar {
         let first = month_start(self.day, 0);
         let (before, days) = (lead(cx, first), month_start(first, 1) - first);
         for (i, l) in week_letters(cx).iter().enumerate() {
-            ui.c.text_centre(24 + i as i32 * 32, CONTENT.y + 5, l, &SMALL_BOLD, Ink::Black);
+            ui.c.label_centre(24 + i as i32 * 32, CONTENT.y + 5, 30, l, &SMALL_BOLD, Ink::Black);
         }
         // Six weeks need lower rows to leave room for the list.
         let weeks = if before + days > 35 { 6 } else { 5 };
@@ -566,18 +573,28 @@ impl Calendar {
             }
             let on = d == self.day;
             // As in [`Calendar::mark`].
-            let (full, number) = (on && cx.sys.knows_time(), Rect::new(x + 2, y + 2, 17, 12));
+            let large = ui.c.is_large();
+            let number = if large { Rect::new(x + 1, y + 1, 23, 17) } else { Rect::new(x + 2, y + 2, 17, 12) };
+            let full = on && cx.sys.knows_time();
             ui.c.fill(number, if full { Ink::Black } else { Ink::White });
             if on && !full {
                 ui.c.frame(number, 1, Ink::Black);
             }
-            let font = if on { &SMALL_BOLD } else { &SMALL };
+            let font = match (large, on) {
+                (false, true) => &SMALL_BOLD,
+                (false, false) => &SMALL,
+                (true, true) => &HEAD,
+                (true, false) => &LARGE,
+            };
             let ink = if full { Ink::White } else { Ink::Black };
-            ui.c.text(x + 4, y + 4, &text!("{}", d - first + 1) as &Str<4>, font, ink);
+            let (dx, dy) = if large { (3, 3) } else { (4, 4) };
+            ui.c.text(x + dx, y + dy, &text!("{}", d - first + 1) as &Str<4>, font, ink);
             let parts = cx.sys.parts(d);
             for b in 0..3 {
                 if parts >> b & 1 != 0 {
-                    ui.c.fill(Rect::new(x + 4 + b * 9, y + h - 11, 7, 6), Ink::Black);
+                    let bar =
+                        if large { Rect::new(x + 4, y + h - 7, 7, 5) } else { Rect::new(x + 4, y + h - 11, 7, 6) };
+                    ui.c.fill(bar.moved(b * 9, 0), Ink::Black);
                 }
             }
         }
@@ -741,7 +758,7 @@ fn in_boxes(cx: &Cx<'_>, week: Day, boxes: &mut [Box7; BOXES]) -> usize {
 fn draw_strip(ui: &mut Ui<'_>, y: i32, e: &Event, on: bool) {
     let r = Rect::new(40, y, 196, 16);
     ui.c.card(r, 3, if on { 2 } else { 1 }, Ink::Black, Ink::White);
-    ui.c.text_fit(48, y + 4, 180, &e.title, &SMALL_BOLD, Ink::Black);
+    ui.c.label(48, y + 4, 180, &e.title, &SMALL_BOLD, Ink::Black);
 }
 
 /// When an event starts, as a list has room for it.
@@ -757,11 +774,16 @@ fn draw_event(ui: &mut Ui<'_>, r: Rect, e: &Event, on: bool) {
     ui.c.fill(Rect::new(x + 6, y + 1, 1, h - 1), Ink::Black);
     // Half an hour is a low box.
     let top = if h < 20 { y + (h - 8) / 2 } else { y + 6 };
-    ui.c.text_fit(x + 12, top, w - 18, &e.title, &UI_BOLD, Ink::Black);
+    if h < 20 {
+        ui.c.text_fit(x + 12, top, w - 18, &e.title, &UI_BOLD, Ink::Black);
+    } else {
+        ui.c.label(x + 12, top, w - 18, &e.title, &UI_BOLD, Ink::Black);
+    }
     if h > 28 {
         let sep = if e.place.is_empty() || e.note.is_empty() { "" } else { " · " };
         let second: Str<112> = text!("{}{sep}{}", e.place, e.note);
-        ui.c.text_fit(x + 12, y + 20, w - 18, &second, &SMALL, Ink::Black);
+        let low = 3 * i32::from(ui.c.is_large());
+        ui.c.label(x + 12, y + 20 + low, w - 18, &second, &SMALL, Ink::Black);
     }
 }
 
@@ -1005,12 +1027,12 @@ impl Screen for EventEdit {
             }
             cx.choose(m);
         }
-        ui.c.text(8, 184, s.event_rows[4], &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, 184, 58, s.event_rows[4], &SMALL_BOLD, Ink::Black);
         if let Some(buf) = cx.sys.text(Field::EventPlace, self.id) {
             ui.field(Rect::new(70, 176, 162, 24), place, buf, "");
         }
         ui.c.dots(8, 202, 224, Ink::Black);
-        ui.c.text(8, 212, s.event_rows[5], &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, 212, 58, s.event_rows[5], &SMALL_BOLD, Ink::Black);
         if let Some(buf) = cx.sys.text(Field::EventNotes, self.id) {
             ui.page(notes_area(204), notes, buf, &NOTES);
         }

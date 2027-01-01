@@ -590,7 +590,8 @@ pub trait Console {
     /// The host, or the title that its program has set.
     fn name(&self) -> Str<32>;
     /// Many columns, for a device on its side.
-    fn set_wide(&mut self, wide: bool);
+    /// How the picture lies, and whether its letters are large.
+    fn set_wide(&mut self, wide: bool, large: bool);
     /// Columns and rows.
     fn console_size(&self) -> (usize, usize);
     /// Draws the whole picture from row `y` of the canvas down.

@@ -848,16 +848,18 @@ def track_numbers(c, word, fast):
 
 
 # -- Terminal ------------------------------------------------------------------
+CONSOLE = ["pi@attic:~$ uptime", " 10:41:07 up 12 days, 3:18, 1 user,", "  load average: 0.08, 0.05, 0.01", "pi@attic:~$ ls -l logs", "total 48",
+           "-rw-r--r-- 1 pi pi 18231 Dec 24 mesh.lo", "g", "-rw-r--r-- 1 pi pi  9042 Dec 23 wx.csv", "pi@attic:~$ tail -4 logs/wx.csv", "10:10,1.8,71,1013.2", "10:20,1.9,70,1013.2",
+           "10:30,2.0,70,1013.1", "10:40,2.0,69,1013.1", "pi@attic:~$ git -C site status -sb", "## main...origin/main", " M map/style.toml", "?? notes/ridge.md", "pi@attic:~$ "]
+
+
 @screen("50-terminal", "Terminal. 40 columns by 21 rows at 6 x 12; the strip holds the keys a shell needs and the keyboard lacks.", TOOL)
 def terminal(c):
     ui.title(c, "pi@attic")
-    t = ["pi@attic:~$ uptime", " 10:41:07 up 12 days, 3:18, 1 user,", "  load average: 0.08, 0.05, 0.01", "pi@attic:~$ ls -l logs", "total 48",
-         "-rw-r--r-- 1 pi pi 18231 Dec 24 mesh.lo", "g", "-rw-r--r-- 1 pi pi  9042 Dec 23 wx.csv", "pi@attic:~$ tail -4 logs/wx.csv", "10:10,1.8,71,1013.2", "10:20,1.9,70,1013.2",
-         "10:30,2.0,70,1013.1", "10:40,2.0,69,1013.1", "pi@attic:~$ git -C site status -sb", "## main...origin/main", " M map/style.toml", "?? notes/ridge.md", "pi@attic:~$ "]
     y = TOP + 3
-    for i, s in enumerate(t):
+    for i, s in enumerate(CONSOLE):
         c.text(0, y + i * 12, s[:40], "term")
-    x = len(t[-1]) * 6
+    x = len(CONSOLE[-1]) * 6
     c.rect(x, y + 17 * 12, 6, 12)
     ui.key_strip(c)
 

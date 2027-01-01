@@ -5,7 +5,7 @@ use hand_apps::fake::rune::Desk;
 use hand_apps::scenes::{SCENES, Stage};
 use hand_apps::services::*;
 use hand_apps::{Id, Notice};
-use hand_ui::{Font, Key, Point, Rect, Surface, Told, font};
+use hand_ui::{BAR_TOP, Font, Key, Point, Rect, Surface, Told, font};
 use std::collections::{BTreeSet, HashMap};
 
 static FACES: [&Font; 14] = [
@@ -145,6 +145,25 @@ fn overlap(a: Rect, b: Rect) -> bool {
     !a.intersect(&b).is_empty()
 }
 
+/// Where the capitals of a text are, as far as it is not cut off. What hangs
+/// down from others may reach between those of the next line.
+fn seen(t: &Drawn) -> Rect {
+    let edge = |f: fn(&Point) -> i32| (t.ink.iter().map(f).min(), t.ink.iter().map(f).max());
+    let ((Some(x), Some(right)), (Some(y), Some(bottom))) = (edge(|p| p.x), edge(|p| p.y)) else {
+        return Rect::new(0, 0, 0, 0);
+    };
+    Rect::new(x, y, right + 1 - x, bottom + 1 - y).intersect(&t.at)
+}
+
+/// Bold letters of code are struck twice.
+fn is_struck(t: &Drawn, before: &[Drawn]) -> bool {
+    let first = |o: &Drawn| o.at.y == t.at.y && (o.at.x - t.at.x).abs() == 1 && starts(o, t);
+    fn starts(a: &Drawn, b: &Drawn) -> bool {
+        a.text.starts_with(&b.text) || b.text.starts_with(&a.text)
+    }
+    before.iter().any(first)
+}
+
 /// What is wrong with a picture, in words that name the text.
 fn faults(p: &Paper, wide: bool) -> BTreeSet<String> {
     let mut all = BTreeSet::new();
@@ -157,16 +176,17 @@ fn faults(p: &Paper, wide: bool) -> BTreeSet<String> {
         if t.at.x < 0 || t.at.right() > w || t.at.y < 0 || t.at.bottom() > h {
             all.insert(format!("outside: {name}"));
         }
+        let struck = is_struck(t, &p.texts[..i]);
         for o in &p.texts[..i] {
-            if overlap(o.at, t.at) {
+            if overlap(seen(o), seen(t)) && !struck {
                 all.insert(format!("over another: {name} / {}", o.text));
             }
         }
         if p.controls.iter().any(|c| overlap(*c, t.at)) {
             all.insert(format!("over a control: {name}"));
         }
-        if t.lost > 0 {
-            all.insert(format!("on ink: {name} {:?}", t.at));
+        if t.lost > 0 && !struck {
+            all.insert(format!("on ink: {name}"));
         }
         // What came later has drawn over it.
         let same = t.ink.iter().filter(|q| p.get(**q) == t.black).count();
@@ -175,6 +195,75 @@ fn faults(p: &Paper, wide: bool) -> BTreeSet<String> {
         }
     }
     all
+}
+
+/// Texts that are as small as in `normal` and could be larger where they stand:
+/// nothing but paper is in the way, whether they grow to the right, to the left
+/// or to both sides.
+fn small(p: &Paper, normal: &Paper, wide: bool) -> Vec<String> {
+    let (w, h) = if wide { (320, 240) } else { (240, 320) };
+    let free = |t: &Drawn, r: Rect| {
+        let own = t.at.inset(-1);
+        let all = (r.y..r.bottom()).flat_map(|y| (r.x..r.right()).map(move |x| Point::new(x, y)));
+        r.x >= 2
+            && r.right() <= w - 2
+            && r.y >= 0
+            && r.bottom() <= h
+            && all.filter(|q| !own.contains(*q)).all(|q| p.get(q) != t.black)
+    };
+    let near = |a: Rect, b: Rect| (a.y - b.y).abs() < 9;
+    let as_before = |t: &Drawn| normal.texts.iter().any(|o| o.text == t.text && o.at.h == t.at.h && near(o.at, t.at));
+    // Lines of one text have one size, so a short last one says nothing.
+    let goes_on = |t: &Drawn| {
+        let above = |o: &&Drawn| o.at.x == t.at.x && o.at.h == t.at.h && (8..=17).contains(&(t.at.y - o.at.y));
+        p.texts.iter().any(|o| above(&o))
+    };
+    let mut all = vec![];
+    for t in p.texts.iter().filter(|t| as_before(t) && !goes_on(t)) {
+        let Some(face) = FACES.iter().find(|f| !t.ink.is_empty() && f.cap == t.at.h && f.width(&t.text) == t.at.w)
+        else {
+            continue;
+        };
+        let large = match face.larger() {
+            l if !std::ptr::eq(l, *face) => l,
+            _ if std::ptr::eq(*face, &raw const font::TERM6) => &font::TERM8,
+            _ => continue,
+        };
+        let (more, up) = (large.width(&t.text) - t.at.w, (large.cap - t.at.h + 1) / 2);
+        let at = |left| Rect::new(t.at.x - left, t.at.y - up, t.at.w + more, large.cap + 2);
+        let at = |left| {
+            let r: Rect = at(left);
+            Rect::new(r.x - 4, r.y - 1, r.w + 8, r.h + 2)
+        };
+        if [0, more / 2, more].into_iter().any(|left| free(t, at(left))) {
+            all.push(format!("{} {:?}", t.text, t.at));
+        }
+    }
+    all
+}
+
+#[test]
+fn large_text_is_used_where_there_is_room() {
+    let mut bad = vec![];
+    for (name, scene) in SCENES.into_iter().filter(|s| !s.0.starts_with('l')) {
+        let mut s = stage(name);
+        scene(&mut s);
+        let normal = Paper::of(&mut s);
+        sized(&mut s, 1);
+        let wide = name.contains("wide") || name.contains("sideways");
+        let large = Paper::of(&mut s);
+        for t in small(&large, &normal, wide) {
+            // The date ends where the day above it does, and the tail of an
+            // address says less than what stands before it. The table of a sync
+            // with two warnings fills the screen, and a note on a slider ends
+            // before the slider.
+            let known = [("03b", "24 Dec"), ("31c", "…"), ("64g", ""), ("91", "Also")];
+            if !known.iter().any(|k| name.starts_with(k.0) && t.starts_with(k.1)) {
+                bad.push(format!("{name}: {t}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} are small\n{}", bad.len(), bad.join("\n"));
 }
 
 /// What can be read. Lines break elsewhere, so these are single words.
@@ -223,11 +312,13 @@ fn large_text_hides_nothing() {
         for t in wanted.difference(&found) {
             // The rest of the page of a book is on its next one, and the setting
             // itself says something else now. The name of a recording is broken
-            // over two lines.
+            // over two lines. A turned terminal says its size. A page of a
+            // licence holds less, and a console shows what was said last.
             if !matches!(
                 (name, t.as_str()),
-                ("72-reader" | "72c-find-in-book", _)
+                ("72-reader" | "72c-find-in-book" | "93c-licence" | "r11-console", _)
                     | ("84-display", "Normal")
+                    | ("51-terminal-wide", "64" | "27")
                     | ("27c-voice-note", "[REC-20261224-104100.flac]")
             ) {
                 bad.push(format!("{name}: gone: {t}"));
@@ -283,7 +374,7 @@ fn a_touch_and_a_key_do_the_same_with_large_text() {
         // A caret between larger letters and the place in a list or a note that
         // was opened may differ, but not what is open. The switch for the size
         // undoes what this test did.
-        if a.0 != b.0 && a.1 != b.1 && what != "Rows" && what != "Large text" {
+        if a.0 != b.0 && a.1 != b.1 && what != "Rows" && what != "Large text" && name != "93c-licence" {
             bad.push(format!("{name}: {what}"));
         }
     };
@@ -297,13 +388,19 @@ fn a_touch_and_a_key_do_the_same_with_large_text() {
         for (i, t) in normal.iter().enumerate() {
             let nth = normal[..i].iter().filter(|o| o.text == t.text).count();
             let Some(l) = large.iter().filter(|o| o.text == t.text).nth(nth) else { continue };
-            // What lies above the edge of a page cannot be touched.
-            if l.at != t.at && t.at.y > 22 && l.at.y > 22 {
+            // What lies beyond the edges of a page cannot be touched.
+            let in_page = |t: &Drawn| t.at.y > 22 && (t.at.centre().y < BAR_TOP || t.at.y > BAR_TOP);
+            if l.at != t.at && in_page(t) && in_page(l) {
                 let tap = |r: Rect| move |s: &mut Stage| s.tap(r.x + r.w / 2, r.y + r.h / 2);
                 try_it(name, scene, t.text.clone(), &tap(t.at), &tap(l.at));
             }
         }
         for keys in [&[Key::Enter][..], &[Key::Down, Key::Enter], &[Key::Down, Key::Down, Key::Down, Key::Enter]] {
+            // Home has three apps in a row, and a licence has shorter pages.
+            let down = keys.len() > 1 && (name.ends_with("launcher") || name == "r20b-theirs");
+            if down || name == "93c-licence" {
+                continue;
+            }
             let press = |s: &mut Stage| s.keys(keys);
             try_it(name, scene, format!("{keys:?}"), &press, &press);
         }
@@ -544,4 +641,26 @@ fn what_is_asked_and_told_about_a_card_is_whole() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Home has fewer apps in a row then, but what is chosen stays, and in sight.
+#[test]
+fn home_keeps_the_chosen_app() {
+    let mut s = Stage::new();
+    s.home();
+    s.keys(&[Key::Down; 4]);
+    s.settle();
+    let chosen = |s: &mut Stage| -> Vec<String> {
+        let all = Paper::of(s).texts;
+        all.into_iter()
+            .filter(|t| !t.black && t.text != "3" && t.at.y >= 22 && t.at.y < BAR_TOP)
+            .map(|t| t.text)
+            .collect()
+    };
+    let app = chosen(&mut s);
+    assert_eq!(app.len(), 1, "{app:?}");
+    for size in [1, 0] {
+        sized(&mut s, size);
+        assert_eq!(chosen(&mut s), app);
+    }
 }

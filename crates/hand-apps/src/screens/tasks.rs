@@ -268,7 +268,7 @@ impl Screen for TaskEdit {
                 nav = Nav::Go(Id::PickTime, one_time(540));
             }
         }
-        ui.c.text(8, 184, s.task_rows[4], &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, 184, 58, s.task_rows[4], &SMALL_BOLD, Ink::Black);
         if let Some(buf) = cx.sys.text(Field::TaskNotes, self.id) {
             ui.page(notes_area(176), &mut self.edits[1], buf, &NOTES);
         }

@@ -89,7 +89,7 @@ fn draw_chat(c: &mut Canvas<'_>, r: Rect, s: &Strings, chat: &Chat, when: &str, 
     if new {
         c.round(Rect::new(216, second - 2, 16, 13), 6, ink);
         let n: Str<4> = if chat.unread > 9 { "9+".into() } else { text!("{}", chat.unread) };
-        c.text_centre(224, second + 1, &n, &SMALL_BOLD, ink.flip());
+        c.label_centre(224, second + 1, 28, &n, &SMALL_BOLD, ink.flip());
     }
     if !on {
         c.dots(8, r.bottom() - 1, 224, Ink::Black);

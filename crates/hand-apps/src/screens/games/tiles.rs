@@ -28,9 +28,9 @@ pub fn view(ui: &mut Ui<'_>, t: &mut Table<'_>) -> Option<Ask> {
     }
     if ui.drawing() {
         let score = g.score();
-        ui.c.text(8, 32, t.s.game_score, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, 32, 224, t.s.game_score, &SMALL_BOLD, Ink::Black);
         ui.c.text(8, 45, &grouped(score), &NUM26, Ink::Black);
-        ui.c.text_right(232, 32, t.s.game_best_word, &SMALL_BOLD, Ink::Black);
+        ui.c.label_right(232, 32, 224, t.s.game_best_word, &SMALL_BOLD, Ink::Black);
         ui.c.text_right(232, 45, &grouped(best.max(score)), &NUM26, Ink::Black);
         for y in 0..g.n() {
             for x in 0..g.n() {

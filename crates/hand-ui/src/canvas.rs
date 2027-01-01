@@ -284,6 +284,24 @@ impl<'a> Canvas<'a> {
         self.text_centre(x, y - (face.cap - font.cap) / 2, s, face, ink);
     }
 
+    /// Two texts on one line, at its left and its right end: both large, or one
+    /// of them, or none, as there is room. Only the left one is ever shortened.
+    pub fn label_ends(
+        &mut self,
+        (from, to): (i32, i32),
+        y: i32,
+        [left, right]: [&str; 2],
+        [a, b]: [&'static Font; 2],
+        ink: Ink,
+    ) {
+        const APART: i32 = 10;
+        let whole = |a: &Font, b: &Font| a.width(left) + APART + b.width(right) <= to - from;
+        let pairs = [(self.face(a), self.face(b)), (self.face(a), b), (a, self.face(b))];
+        let (f, g) = pairs.into_iter().find(|p| whole(p.0, p.1)).unwrap_or((a, b));
+        let end = self.text_right(to, y + (a.cap - g.cap) / 2, right, g, ink);
+        self.text_fit(from, y - (f.cap - a.cap) / 2, end - APART - from, left, f, ink);
+    }
+
     /// The area that can be drawn on, in this canvas's coordinates.
     #[must_use]
     pub fn clip(&self) -> Rect {
@@ -697,6 +715,29 @@ impl<'a> Canvas<'a> {
             y += lead;
         }
         y
+    }
+
+    /// The same in the size that the owner wants, if the large one ends above
+    /// `bottom`. `lead` is for the normal size.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prose(
+        &mut self,
+        (x, y): (i32, i32),
+        w: i32,
+        lead: i32,
+        s: &str,
+        font: &'static Font,
+        ink: Ink,
+        bottom: i32,
+    ) -> i32 {
+        let (face, wide) = (self.face(font), lead + self.face(font).cap - font.cap);
+        // What hangs down from the last line has to be above it too.
+        let end = |n: usize| y + wide * (n as i32 - 1) + face.cap + 3;
+        if self.large && end(face.lines(s, w).count()) <= bottom {
+            self.paragraph(x, y, w, wide, s, face, ink)
+        } else {
+            self.paragraph(x, y, w, lead, s, font, ink)
+        }
     }
 }
 

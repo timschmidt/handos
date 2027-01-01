@@ -120,7 +120,7 @@ impl Screen for Vault {
                 c.label(8, y + 6, 120, &e.title, &UI_BOLD, Ink::Black);
                 c.label(8, y + 24, 126, &e.sub, &SMALL, Ink::Black);
                 if code.digits.is_empty() {
-                    c.text_right(232, y + 13, s.not_a_code, &SMALL, Ink::Black);
+                    c.label_right(232, y + 13, 224, s.not_a_code, &SMALL, Ink::Black);
                 }
                 let x = 232 - NUM26.width(&code.digits);
                 c.quiet_text(x, y + 7, &code.digits, &NUM26, Ink::Black);
@@ -225,12 +225,12 @@ impl Screen for Secret {
             if value.is_empty() {
                 return false;
             }
-            ui.c.text(8, *y + 9, label, &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, *y + 9, 224, label, &SMALL_BOLD, Ink::Black);
             if let Some(secret) = secret {
                 ui.c.quiet_fit(74, *y + 9, 158, value, &UI, Ink::Black);
                 ui.c.tell_hidden(Rect::new(74, *y + 9, 158, 9), secret, true);
             } else {
-                ui.c.text_fit(74, *y + 9, 158, value, &UI, Ink::Black);
+                ui.c.label(74, *y + 9, 158, value, &UI, Ink::Black);
             }
             ui.c.dots(8, *y + 27, 224, Ink::Black);
             *y += 28;
@@ -269,7 +269,7 @@ impl Screen for Secret {
         }
         let key = part(cx, self.id, Piece::PublicKey);
         if !key.is_empty() {
-            ui.c.text(8, y + 9, s.for_server, &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, y + 9, 224, s.for_server, &SMALL_BOLD, Ink::Black);
             for (i, line) in TERM6.lines(&key, 224).take(6).enumerate() {
                 ui.c.quiet_text(8, y + 26 + 13 * i as i32, line, &TERM6, Ink::Black);
             }
@@ -450,7 +450,7 @@ impl Screen for SecretEdit {
         let mut nav = Nav::Stay;
         for (i, (p, e)) in pieces(self.kind, new).iter().zip(&mut self.edits).enumerate() {
             let y = CONTENT.y + 6 + i as i32 * 32;
-            ui.c.text(8, y + 9, s.secret_fields[*p as usize], &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, y + 9, 224, s.secret_fields[*p as usize], &SMALL_BOLD, Ink::Black);
             if i == 0 {
                 ui.autofocus();
             }
@@ -471,7 +471,7 @@ impl Screen for SecretEdit {
             }
         }
         if self.kind == SecretKind::Key && new {
-            ui.c.paragraph(8, CONTENT.y + 46, 224, 16, s.key_made_here, &UI, Ink::Black);
+            ui.c.prose((8, CONTENT.y + 46), 224, 16, s.key_made_here, &UI, Ink::Black, 160);
         }
         let mut bar = ui.bar();
         if bar.left(Button::new(s.done).enter()) {
@@ -568,7 +568,7 @@ impl Screen for Generate {
             }
             let (least, most) = if r.words { (3, 12) } else { (8, 64) };
             let mut length = i32::from(r.length) - least;
-            ui.c.text(x, at.y + 86, &text!("{} {}", s.length_word, r.length) as &Str<24>, &UI, Ink::Black);
+            ui.c.label(x, at.y + 86, 232 - x, &text!("{} {}", s.length_word, r.length) as &Str<24>, &UI, Ink::Black);
             if ui.slider(x + 80, at.y + 81, w - 80, &mut length, most - least) {
                 r.length = (length + least) as u8;
             }
@@ -580,9 +580,9 @@ impl Screen for Generate {
                     }
                 }
             }
-            ui.c.text(x, at.y + 146, &text!("{bits} {}", s.bits_word) as &Str<24>, &SMALL_BOLD, Ink::Black);
+            ui.c.label(x, at.y + 146, 232 - x, &text!("{bits} {}", s.bits_word) as &Str<24>, &SMALL_BOLD, Ink::Black);
             let worth = s.strengths[usize::from(bits >= 50) + usize::from(bits >= 66) + usize::from(bits >= 90)];
-            ui.c.text_fit(x, at.y + 162, w, worth, &SMALL, Ink::Black);
+            ui.c.label(x, at.y + 162, w, worth, &SMALL, Ink::Black);
         });
         if self.recipe != Some(r) {
             self.make(cx, r);

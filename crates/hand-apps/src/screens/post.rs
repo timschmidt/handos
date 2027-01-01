@@ -79,7 +79,7 @@ impl Post {
         let s = cx.s;
         ui.c.label(8, y, 100, s.post_address, &SMALL_BOLD, Ink::Black);
         if p.address.is_empty() {
-            ui.c.paragraph(8, y + 14, 130, 12, s.post_no_address, &SMALL, Ink::Black);
+            ui.c.prose((8, y + 14), 130, 12, s.post_no_address, &SMALL, Ink::Black, y + 14 + 36);
             if ui.button(Rect::new(146, y + 14, 86, 26), s.make_address) {
                 cx.sys.make_identity();
             }
@@ -221,7 +221,7 @@ impl Screen for WriteTo {
         draw_digits(&mut ui.c, 78, &plain, &UI);
         ui.c.label(8, 130, 224, s.post_their_name, &SMALL_BOLD, Ink::Black);
         ui.field(Rect::new(8, 144, 224, 26), name, &mut self.name, "");
-        ui.c.paragraph(8, 180, 224, 13, s.post_write_note, &SMALL, Ink::Black);
+        ui.c.prose((8, 180), 224, 13, s.post_write_note, &SMALL, Ink::Black, hand_ui::BAR_TOP - 3);
         let write = Button::new(s.post_begin).enter();
         let mut bar = ui.bar();
         if bar.left(if digits == DIGITS { write } else { write.disabled(s.post_bad_address) }) {
