@@ -1,6 +1,6 @@
 //! Panel experiments over the USB serial port: patterns, single waveforms and
 //! page sequences, for the measurements in `tools/panel.py`, and the design
-//! packet's screens as pictures. Only in builds with the feature `lab`.
+//! packet's screens as pictures. Only in builds with the feature `glass`.
 use crate::panel::Display;
 use embassy_time::{Duration, Instant, Ticker};
 use uc8253::{

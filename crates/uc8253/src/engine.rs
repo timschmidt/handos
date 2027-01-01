@@ -870,6 +870,46 @@ impl Engine {
         self.deep_done = false;
     }
 
+    /// The charge of every black pixel, if `image` stands there as it will
+    /// stay: no gray, every white pixel at 0 and all the black ones alike,
+    /// boosts included. After the supplies were away, or in the next run of
+    /// the program, [`take_up`](Self::take_up) goes on from there.
+    pub fn stands(&self, image: &impl Image) -> Option<u8> {
+        if image.has_gray() || !self.settled() || !self.giving.is_empty() {
+            return None;
+        }
+        let black = self.ladder.black;
+        (black..=black + self.ladder.max_boosts()).find(|&charge| {
+            let k = planes_of(charge);
+            self.c.iter().enumerate().all(|(w, c)| {
+                let (hi, _) = image.levels(w);
+                c.iter().zip(k).all(|(&c, k)| c == k & !hi)
+            })
+        })
+    }
+
+    /// Declare that the panel shows `image` as [`stands`](Self::stands) had
+    /// found it, instead of a factory refresh. Like [`sync`](Self::sync)
+    /// otherwise. Returns false and changes nothing if that cannot be.
+    pub fn take_up(&mut self, image: &mut impl Image, charge: u8) -> bool {
+        let black = self.ladder.black;
+        if image.has_gray() || !(black..=black + self.ladder.max_boosts()).contains(&charge) {
+            return false;
+        }
+        self.sync(image);
+        let k = planes_of(charge);
+        for (w, c) in self.c.iter_mut().enumerate() {
+            let (hi, _) = image.levels(w);
+            *c = k.map(|k| k & !hi);
+        }
+        // So that the scan looks for boosts at all.
+        self.deep = PairSet::ALL;
+        for p in 0..PAIRS {
+            self.refresh_pair_state(&*image, p);
+        }
+        true
+    }
+
     /// Change the ladder. Only valid when every pixel is white (charge 0),
     /// for example right after [`sync`](Self::sync) with a white image;
     /// otherwise the charges would be reinterpreted. Returns false and

@@ -6,6 +6,7 @@ This is the short form. The [log for developers](../../docs/STATUS.md) has every
 
 ## 2027-01-01
 
+- **Home is there 2.5 seconds after switching on,** without any flashing; until now it took 5.4. After an update, a crash or an empty battery the display is still cleaned first. Seen on the device.
 - **On the page [Try it](../try/try.html) ghosting is a choice:** a switch under the device shows every picture clean, and the browser remembers it.
 - **Maps of whole regions with two commands:** `cargo xtask maps get michigan` downloads and builds one, `cargo xtask maps send michigan` copies it onto the card. Michigan has 191 MB.
 - **Backups onto the card, and back again.** One each night, or at once. On the device one came by itself, and going back to one worked.

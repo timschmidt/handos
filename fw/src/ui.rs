@@ -12,7 +12,7 @@ use crate::{
     dog, flash,
     hardware::{self, MOTOR, Motor},
     input::{self, Event, What},
-    light, live, lora, memory, mic, motion, music, nap, net, off, panel, port, post,
+    light, live, lora, memory, mic, motion, music, nap, net, off, panel, parts, port, post,
     restart::{self, How},
     rune, sound, ssh,
     system::{self, System},
@@ -292,6 +292,14 @@ pub async fn run() {
     memory::give_back(&mut sys.map, &mut sys.next_list);
     let canvas = CANVAS.take();
     canvas.clear(false);
+    // Then Home comes at once, and the page Starting would only flash by.
+    let at_once = panel::is_stood() && parts::has(parts::SERVICES);
+    if panel::is_stood() {
+        // Nobody sees this: the panel has to know what it shows already.
+        shell.draw_off(&mut Panel(canvas.words_mut()));
+        panel::publish(canvas, None);
+        panel::TAKEN.wait().await;
+    }
     let ms = || Instant::now().as_millis();
     let mut apps = Apps::default();
     apps.prepare();
@@ -318,7 +326,7 @@ pub async fn run() {
     loop {
         dog::interface(true);
         let mut laps = Laps::new();
-        if shell.take_dirty() {
+        if shell.take_dirty() && !(at_once && shell.screen() == Id::Boot) {
             let at = shell.next_picture(sys.flag(Flag::Saver), last.as_millis());
             Timer::at(Instant::from_millis(at)).await;
             let start = Instant::now();
@@ -348,7 +356,7 @@ pub async fn run() {
             laps.end(Part::Draw);
             // One picture ahead of the panel is enough.
             // Experiments keep the panel for longer than the dog would wait.
-            dog::interface(cfg!(not(feature = "lab")));
+            dog::interface(cfg!(not(feature = "glass")));
             panel::TAKEN.wait().await;
             DRAWN.store(true, Ordering::Relaxed);
             for at in &SEEN[..1 + usize::from(now.0 != Id::Boot)] {

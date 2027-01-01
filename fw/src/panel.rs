@@ -7,7 +7,7 @@ use crate::{
     ui,
 };
 use core::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     pin::pin,
     sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
@@ -18,7 +18,11 @@ use embassy_sync::{
     signal::Signal,
 };
 use embassy_time::{Delay, Duration, Instant, Timer, with_timeout};
-use esp_hal::gpio::{Input, Output};
+use esp_hal::{
+    gpio::{Input, Output},
+    rtc_cntl::SocResetReason,
+    system::reset_reason,
+};
 use static_cell::ConstStaticCell;
 use uc8253::{Engine, FastDisplay, Frame, Preset, Uc8253, driver::Mode, engine::Kind, frame::WORDS};
 
@@ -107,7 +111,7 @@ pub enum Order {
     /// a restart brings the panel back.
     Off,
     /// Experiments and measurements of the panel alone.
-    #[cfg(feature = "lab")]
+    #[cfg(feature = "glass")]
     Lab(crate::port::Line),
 }
 pub static ORDERS: Channel<Cs, Order, 4> = Channel::new();
@@ -182,6 +186,7 @@ fn count(_: usize, _: u32) {}
 
 /// Needs the PSRAM, and comes before everything else here.
 pub fn start() {
+    STOOD_THERE.lock(|s| s.set(read_stood()));
     let frame = memory::psram().write(Frame::white());
     NEXT.lock(|n| n.borrow_mut().frame = Some(frame));
 }
@@ -211,6 +216,73 @@ pub fn copy(out: &mut Frame) {
     });
 }
 
+/// What the next start must know about the page that stays on the glass while
+/// the device is off: a mark, the charge of its black pixels, and a sum over
+/// the page itself. With that the glass needs no cleaning, which takes 3 s and
+/// flashes. Only a start that wakes from that very sleep believes it: after
+/// any other, a picture may have been cut short, or somebody else have drawn.
+#[esp_hal::ram(unstable(rtc_fast, persistent))]
+static mut STOOD: [u32; 3] = [0; 3];
+const STANDS: u32 = 0x7061_6765;
+/// As it was left, read once by [`start`]. The interface gives that page first.
+static STOOD_THERE: Mutex<Cs, Cell<Option<(u8, u32)>>> = Mutex::new(Cell::new(None));
+
+fn leave(words: [u32; 3]) {
+    // SAFETY: plain words, each written by one store, and by one task only.
+    (0..3).for_each(|i| unsafe { (&raw mut STOOD).cast::<u32>().add(i).write_volatile(words[i]) });
+}
+
+fn read_stood() -> Option<(u8, u32)> {
+    // SAFETY: as in `leave`; the start is the only one that reads.
+    let [mark, charge, sum] = [0, 1, 2].map(|i| unsafe { (&raw const STOOD).cast::<u32>().add(i).read_volatile() });
+    leave([0; 3]);
+    let woke = reset_reason() == Some(SocResetReason::CoreDeepSleep);
+    (woke && mark == STANDS).then_some((charge as u8, sum))
+}
+
+fn sum_of(frame: &Frame) -> u32 {
+    frame.words().iter().fold(STANDS, |s, w| (s.rotate_left(5) ^ w).wrapping_mul(0x0100_0193))
+}
+
+/// Whether the page "is off" still stands there and is wanted as the first
+/// picture.
+pub fn is_stood() -> bool {
+    STOOD_THERE.lock(|s| s.get().is_some())
+}
+
+/// The page that stood there is drawn to its end before the supply goes, so
+/// every black pixel is as deep as it gets and the next start knows them all.
+async fn lay_down(display: &mut Display, frame: &mut Frame) -> bool {
+    display.engine_mut().stride = None;
+    display.engine_mut().rested(u32::MAX);
+    let done = display.sleep(frame).await;
+    match display.engine().stands(frame) {
+        Some(charge) if done.is_ok() => leave([STANDS, charge.into(), sum_of(frame)]),
+        _ => println!("hand_display the page is not whole"),
+    }
+    done.map_err(failed).is_ok()
+}
+
+static WAY: AtomicU32 = AtomicU32::new(0);
+
+/// How the glass was made ready at the start.
+pub fn way() -> &'static str {
+    ["cleaned", "stood", "cleaned, as another page stood"][WAY.load(Ordering::Relaxed) as usize % 3]
+}
+
+/// Goes on from the page that stood there. The interface draws it once more.
+async fn get_up(display: &mut Display, frame: &mut Frame) -> bool {
+    // The interface asks for it too, so it is not taken away here.
+    let Some((charge, sum)) = STOOD_THERE.lock(Cell::get) else { return false };
+    NEWS.wait().await;
+    take(frame);
+    let same = sum_of(frame) == sum;
+    let known = same && display.take_up(frame, charge).await.unwrap_or(false);
+    TAKEN.signal(());
+    WAY.store(if known { 1 } else { 2 }, Ordering::Relaxed);
+    known
+}
+
 #[embassy_executor::task]
 pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
     // During a refresh the processor must not sleep: it would drive the pixels
@@ -226,13 +298,17 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
     display.idle_power_off = POWER_SLOTS;
     let frame = FRAME.take();
     frame.clear(false);
-    #[cfg(feature = "lab")]
+    #[cfg(feature = "glass")]
     let mut lab = crate::lab::Lab::new();
 
-    if !begin(&mut display, frame).await {
-        println!("hand_display failed");
+    if get_up(&mut display, frame).await {
+        STARTED.signal(());
+    } else {
+        if !begin(&mut display, frame).await {
+            println!("hand_display failed");
+        }
+        seen_whole();
     }
-    ON_GLASS.store(Instant::now().as_millis() as u32, Ordering::Relaxed);
 
     // The start of the last refresh of a movement, and of the next slot.
     let (mut last, mut next) = (None::<Instant>, Instant::now());
@@ -247,6 +323,8 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
     let mut asked = Instant::now();
     // The interface waits to hear that its picture was taken.
     let mut owed = false;
+    // One has come since the start.
+    let mut given = false;
     loop {
         // First the refresh that still runs, then the newest picture: one with
         // boosted black takes 44 ms, and a picture chosen before that would
@@ -262,7 +340,7 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
         let blocked = held > 0 && (matches!(strides, Strides::Fixed(..)) || changes(frame) >= MANY);
         let (news, since) = if blocked { (None, None) } else { take(frame) };
         if let Some(changed) = news {
-            owed = true;
+            (owed, given) = (true, true);
             (display.engine_mut().stride, held) = match strides {
                 Strides::Fixed(pulses, stay) => (pulses, stay),
                 Strides::Auto if ui::is_playing() => (Some(GAME_PULSES), 1),
@@ -290,6 +368,9 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
             }
             owed = false;
             TAKEN.signal(());
+        }
+        if given && display.engine().settled() {
+            seen_whole();
         }
         calm = calm.saturating_add(1);
         let is_on = !matches!(display.driver().mode(), Mode::Off);
@@ -383,14 +464,10 @@ pub async fn run(spi: EpdSpi, dc: Output<'static>, busy: Input<'static>) {
             }
             Either4::Second(Order::Off) => {
                 take(frame);
-                let done = display.sleep(frame).await;
-                OFF.signal(done.is_ok());
-                if let Err(e) = done {
-                    failed(e);
-                }
+                OFF.signal(lay_down(&mut display, frame).await);
                 core::future::pending().await
             }
-            #[cfg(feature = "lab")]
+            #[cfg(feature = "glass")]
             Either4::Second(Order::Lab(line)) => lab.run(&mut display, frame, line.text()).await,
             Either4::Fourth(()) if off => match display.driver().resume().await {
                 Ok(true) => woken = Some(WAIT_SLOTS),
@@ -452,6 +529,12 @@ async fn begin(display: &mut Display, frame: &mut Frame) -> bool {
 /// When the first picture was whole, in milliseconds since the chip's timer
 /// began. 0: not yet.
 pub static ON_GLASS: AtomicU32 = AtomicU32::new(0);
+
+fn seen_whole() {
+    if ON_GLASS.load(Ordering::Relaxed) == 0 {
+        ON_GLASS.store(Instant::now().as_millis() as u32, Ordering::Relaxed);
+    }
+}
 
 /// How many pixels the waiting picture changes, if there is one.
 fn changes(frame: &Frame) -> u32 {

@@ -36,6 +36,12 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - It takes 42 KB more of the firmware, 38 of them for the two sizes of large text. Kept page numbers are counted anew once; the place in a book stays.
   - Seen on the unit, in a plain text and a book of 34,681 pages.
   - The headings, the large text and the large digits of the interface had the same fault, and got the same cure. Their capitals count 12 px now instead of 13, which they never filled, so some rows and lines moved by a pixel.
+- **After switching off, Home is there 2.5 s after the key,** and nothing flashes. Until now it took 5.4 s. Seen on the unit, which woke by a timer in the place of the key.
+  - The page "Switched off" stays on the glass and is known to the last pixel, so the cleaning can be left out. What is known is kept in the memory that lives on in deep sleep, and only a start out of that sleep believes it. After a crash, an installation or an empty battery the glass is cleaned as before.
+  - `boot` on the console says which it was: `glass=stood` or `glass=cleaned`.
+  - Measured and not taken: ending the factory refresh in black. It would save 0.4 s of each other start, but the white of places that were used differs from the rest by 11 %, and by 5 % as it is now. The old page left less than 1 % in both.
+  - New feature `glass`: the experiments with the panel alone, for `tools/panel.py`. The build `lab` with everything has long been too large for a slot.
+- **Seen on the unit:** an event of nine days; the map from the Internet, by TLS, within two seconds, and its pictures deleted when it was switched off; the terminal with 30, 40 and 48 columns and on its side; its snippets.
 - **The start is 1.2 s shorter:** 5.2 s from the reset until the device can be used, 6.4 before; the plan asks for 4. The first refresh, which cleans the glass and takes 4.1 s, no longer waits for the services, and ends with Home instead of the picture of the hand. `boot` on the console tells the times.
   - What is left is that refresh, and one second before the memory is there. Not seen: a start with a PIN, and after a full switch-off.
 - **The music player has what Orpheus had mended since it was copied, and three things more:** songs go into playlists, the words of a song are shown, and songs play slower or faster with the same pitch. Guide: [Music](guide/media.md#music). What was taken: [VENDORED](VENDORED.md).

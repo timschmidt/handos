@@ -62,9 +62,11 @@ doze-trial = ["doze"]
 # One-shot measurements: `measure WHAT` on the console. They need more PSRAM than
 # a full start leaves, so `start` alone comes first.
 measure = ["dep:hand-map", "dep:hand-term", "dep:ml-kem", "dep:x25519-dalek"]
-# All that, panel experiments and the design packet's screens as pictures. Too
-# large for a slot by now.
-lab = ["measure", "off-timer", "uc8253/selftest"]
+# Panel experiments for tools/panel.py, with the first eight screens of the
+# design packet as pages. Built with HAND_PSRAM=any: it takes 4 KB of the reserve.
+glass = []
+# All that, and every screen. Too large for a slot by now.
+lab = ["glass", "measure", "off-timer", "uc8253/selftest"]
 
 [dependencies]
 # Only the 30 FPS preset is used, so the loops for the others stay out.

@@ -102,6 +102,7 @@ pub fn fw_clippy(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     let all = [
         ("fw", "clippy --locked -- -D warnings"),
         ("fw", "clippy --locked --features steps -- -D warnings"),
+        ("fw", "clippy --locked --features glass -- -D warnings"),
         ("fw", "clippy --locked --features lab -- -D warnings"),
         ("fw", "clippy --locked --features steps,lab -- -D warnings"),
         ("fw", "clippy --locked --features release -- -D warnings"),
