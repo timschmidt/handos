@@ -4,6 +4,13 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **A power cut while the card is written no longer mixes up files.** The order of the writes comes from Orpheus, with its tests: the power fails after every single write of every operation and of random scripts, on FAT12, FAT16, FAT32 and exFAT, and then the card is used further. What is guaranteed is in the README of `hand-fs`.
+  - Seen failing before: on exFAT a file could lead to a cluster that was still free, so the next file got the same one; a folder that grew could bring back entries from behind its end, on every kind; on FAT12 a link could be torn; on exFAT a file that another system had put across two sectors could vanish. The first of these on FAT16 and FAT32 was mended already, by writing more.
+  - Now it costs less than before: beside 512 MB of data 300 writes instead of 776 on FAT32, and 592 instead of 1,542 if the file is in many pieces. There, a million sectors were read for nothing; now 259.
+  - After a cut the free space of a FAT32 card is counted anew. It had stayed too high for good.
+  - Deleting a large file goes in steps of at most 24 writes, and the trash says **Deleting…** if it takes long. Before, all of it was one piece of work, and the interface gives up the card after 5 s. Switched off in the middle, the rest of the room is lost until a computer checks the card.
+  - Files does not move, rename or delete what a map's download still needs. And whoever still has a file open that was removed or renamed cannot write into the next one.
+  - Only on the PC so far. Not known: how long a file of 4 GB takes on the unit, and how a card behaves that damages sectors when the power goes. Before a folder is deleted for good, all folders of the card are looked at in one go, as before; with very many that takes seconds.
 - **A VPN is set up in Settings alone, with the words of OpenWrt.** Guide: [VPN](guide/vpn.md).
   - Settings, VPN. **From card…** lists the `.conf` files that lie in no folder or one deep, so nobody needs the Files app, also to put another tunnel in place of the one that is there.
   - **By hand…** has two tabs, Interface and Peer, with the fields of OpenWrt's page under the same names. New are the private key, for whoever got one from the server's owner, and the MTU. If a field is wrong, its tab opens.

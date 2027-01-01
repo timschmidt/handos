@@ -17,7 +17,7 @@ use crate::folder::{Path, below, find};
 use crate::waste::{beside, is_sound, kind, may_have_marks, place_for};
 use hand_apps::services::{Carried, Errand, Trouble};
 use hand_fs::unicode::eq_ignore_case;
-use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, OpenMode, Volume};
+use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, OpenMode, Removal, Volume};
 use hand_ui::Str;
 
 /// Where copies are made.
@@ -89,6 +89,7 @@ pub(crate) struct Carrier {
     told: u64,
     /// The folder of copies may have something in it.
     litter: bool,
+    removal: Removal,
     /// The note about marks may be there.
     pair: bool,
     /// What is copied has marks, and they are not copied yet.
@@ -168,6 +169,7 @@ impl Carrier {
             bytes: 0,
             told: 0,
             litter: false,
+            removal: Removal::START,
             pair: false,
             marked: false,
             path: [0; 1100],
@@ -382,15 +384,18 @@ impl Carrier {
             return Ok((Work::More, false));
         }
         if self.litter {
-            self.litter = false;
             if let Some((_, f)) = self.files.take() {
                 // So that its entry says which clusters are to be freed.
                 _ = card.close(f).await;
             }
             if !card.is_read_only() && card.exists(FOLDER).await.unwrap_or(false) {
-                _ = card.remove_tree(FOLDER, &mut self.path, e).await;
+                let done = card.remove_tree_step(&mut self.removal, FOLDER, &mut self.path, e).await;
+                if matches!(done, Err(Error::Again)) {
+                    return Ok((Work::More, false));
+                }
                 _ = card.flush().await;
             }
+            self.litter = false;
             return Ok((Work::More, false));
         }
         match self.stage {

@@ -1316,6 +1316,13 @@
   "grey": false
  },
  {
+  "id": "88f-deleting",
+  "group": "Settings pages",
+  "note": "The trash while a long file goes for good. It is out of the list at once, but its place on the card is freed little by little, and everything else goes on.",
+  "black": 0.038,
+  "grey": false
+ },
+ {
   "id": "89-time",
   "group": "Settings pages",
   "note": "Date and time. The device asks the network first, then GPS; by hand works too.",

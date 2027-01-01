@@ -1209,6 +1209,11 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         }
         #[cfg(feature = "std")]
         self.play_again()?;
+        if self.tidy_on().await? { self.flush().await } else { Err(Error::Again) }
+    }
+
+    /// The same without the flush. True when nothing is left.
+    async fn tidy_on(&mut self) -> Result<bool, D::Error> {
         // After an error nobody tries again: what is not free then is as after a power cut.
         let mut it = core::mem::replace(&mut self.owed, Owed::NONE);
         if it.left >= Owed::LOOK {
@@ -1221,7 +1226,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                     } else {
                         Owed { cluster: at.cluster, seen: at.seen, left: Owed::LOOK + at.idx, ..it }
                     };
-                    return Err(Error::Again);
+                    return Ok(false);
                 }
                 Err(Error::Io(x)) => return Err(Error::Io(x)),
                 Err(_) => {}
@@ -1230,7 +1235,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             match self.free_some(&mut it, PER_STEP).await {
                 Ok(false) => {
                     self.owed = it;
-                    return Err(Error::Again);
+                    return Ok(false);
                 }
                 Ok(true) if it.first != 0 => self.next_free = it.first,
                 Ok(true) => {}
@@ -1239,17 +1244,15 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 Err(_) => {}
             }
         }
-        self.flush().await
+        Ok(true)
     }
 
-    /// All of it.
+    /// All of it. What it writes waits for the next flush.
     async fn tidy(&mut self) -> Result<(), D::Error> {
-        loop {
-            match self.tidy_step().await {
-                Err(Error::Again) => {}
-                r => return r,
-            }
+        while self.owed.left > 0 {
+            self.tidy_on().await?;
         }
+        Ok(())
     }
 
     /// Zero a cluster on the device (direct writes).

@@ -726,7 +726,7 @@ fn wild(s: &mut Script<'_, '_>, seed: u64) {
             5 | 6 if there => s.step(format!("remove {p}"), async |v| v.remove(&p).await),
             7 if there => s.step(format!("set_len {p}"), async |v| {
                 let mut f = v.open(&p, OpenMode::ReadWrite).await?;
-                let len = if n % 2 == 0 { f.size() / 2 } else { f.size() + cl * 3 };
+                let len = if n.is_multiple_of(2) { f.size() / 2 } else { f.size() + cl * 3 };
                 v.set_len(&mut f, len).await?;
                 v.close(f).await
             }),

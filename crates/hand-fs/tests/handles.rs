@@ -245,7 +245,7 @@ fn regress_an_old_handle_wrote_into_the_next_file() {
                     make(vol, &[2], 3).await;
                     let gone = Err(Error::NotFound);
                     if !renamed {
-                        assert_eq!(vol.write(&mut old, &sector(1, 1)).await, gone.clone().map(|()| 0));
+                        assert_eq!(vol.write(&mut old, &sector(1, 1)).await, gone.map(|()| 0));
                     }
                     assert_eq!(vol.set_len(&mut old, 0).await, gone);
                     _ = vol.write(&mut old, &sector(1, 1)).await;

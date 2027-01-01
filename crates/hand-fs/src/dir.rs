@@ -1805,27 +1805,34 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     /// nothing comes between the two changes: in one sector they reach the card together.
     pub(crate) async fn exfat_put(&mut self, loc: EntryLoc, pair: &mut [[u8; 32]; 2]) -> Result<(), D::Error> {
         let mut sum = set_checksum(set_checksum(0, &pair[0], true), &pair[1], false);
-        let (mut second, mut l) = (loc, loc);
+        let mut l = loc;
         for k in 1..=pair[0][1] {
             l = self.loc_next(l).await?;
-            if k == 1 {
-                second = l;
-                continue;
+            if k > 1 {
+                sum = set_checksum(sum, &self.raw_at(l.cluster, l.off).await?, false);
             }
-            let n = self.raw_at(l.cluster, l.off).await?;
-            sum = set_checksum(sum, &n, false);
         }
         pair[0][2..4].copy_from_slice(&sum.to_le_bytes());
-        for (l, e) in [(second, &pair[1]), (loc, &pair[0])] {
-            self.modify_entry(l, |d| d.copy_from_slice(e)).await?;
-        }
-        Ok(())
+        l = self.loc_next(loc).await?;
+        self.modify_entry(l, |d| d.copy_from_slice(&pair[1])).await?;
+        self.modify_entry(loc, |d| d.copy_from_slice(&pair[0])).await
     }
 
     /// Puts the checksum of a set right.
     pub(crate) async fn exfat_fix_checksum(&mut self, loc: EntryLoc) -> Result<(), D::Error> {
-        let mut pair = self.exfat_pair(loc).await?;
-        self.exfat_put(loc, &mut pair).await
+        let e = self.raw_at(loc.cluster, loc.off).await?;
+        if e[0] != 0x85 {
+            return Err(Error::Corrupt);
+        }
+        let sec = e[1];
+        let mut sum = set_checksum(0, &e, true);
+        let mut l = loc;
+        for _ in 0..sec {
+            l = self.loc_next(l).await?;
+            let s = self.raw_at(l.cluster, l.off).await?;
+            sum = set_checksum(sum, &s, false);
+        }
+        self.modify_entry(loc, |e| e[2..4].copy_from_slice(&sum.to_le_bytes())).await
     }
 
     /// exFAT name hash with the volume's up-case table.

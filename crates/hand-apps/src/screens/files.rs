@@ -180,6 +180,9 @@ impl Screen for Files {
         if cx.sys.more_files() {
             items = text!("{} {items}", s.more_items);
         }
+        if cx.sys.is_deleting() {
+            items = s.deleting.into();
+        }
         let left = ui.c.text_right(232, CONTENT.y + 8, &items, &SMALL, Ink::Black);
         ui.c.text_fit(8, CONTENT.y + 8, left - 16, &Self::path(cx), &SMALL_BOLD, Ink::Black);
         ui.c.hline(0, CONTENT.y + 23, CONTENT.w);

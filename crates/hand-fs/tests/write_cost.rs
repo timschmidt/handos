@@ -50,7 +50,7 @@ fn cost(fmt: Fmt, mb: usize) -> [(u64, u64); 2] {
     let dir = scratch(&format!("cost-{}", fmt.label()));
     let img = dir.join("fs.img");
     make_image(&img, fmt);
-    let r = [false, true].map(|pieces| {
+    [false, true].map(|pieces| {
         let file = FileDisk::open(&img).unwrap();
         let card = Card { file, over: HashMap::new(), data: 0, beside: 0, reads: 0 };
         let mut c = vec![CacheSlot::EMPTY; 8];
@@ -82,8 +82,7 @@ fn cost(fmt: Fmt, mb: usize) -> [(u64, u64); 2] {
         let d = vol.device();
         assert_eq!(d.data, mb as u64 * 2048);
         (d.beside, d.reads)
-    });
-    r
+    })
 }
 
 #[test]

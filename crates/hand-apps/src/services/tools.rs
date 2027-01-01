@@ -634,6 +634,10 @@ pub trait Files {
     fn restore_file(&mut self, id: u32) -> bool;
     /// Once after something was not done.
     fn card_fault(&mut self) -> Option<CardFault>;
+    /// Something is being deleted for good, here or in the trash, and that takes a while.
+    fn is_deleting(&self) -> bool {
+        false
+    }
     /// Deletes for good what the last [`CardFault::NoTrash`] was about. False
     /// if that is not possible now.
     fn delete_for_good(&mut self) -> bool;
