@@ -1,4 +1,5 @@
 //! `cargo xtask <command>`: everything a developer runs.
+mod cuts;
 mod flash;
 mod gate;
 mod install_page;
@@ -16,6 +17,9 @@ cargo xtask gate [STEP...] [--jobs N] every check a change must pass, or only th
 cargo xtask gate list                 the names of the steps
 cargo xtask soak [MINUTES] [TARGET...] [--seed N] [--jobs N]
                                       random input for all that reads outside data
+cargo xtask cuts [COUNT] [STORE...] [--seed N] [--jobs N]
+                                      at least COUNT power cuts (10,000) in everything that
+                                      is stored; `cuts list` names the stores
 cargo xtask flash compare BEFORE.bin AFTER.bin
                                       whether two copies of a whole flash hold the same
 cargo xtask maps build IN OUT.hmap [--bbox W,S,E,N] [--title TEXT]
@@ -70,6 +74,7 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.split_first() {
+        Some((&"cuts", rest)) => cuts::run(rest),
         Some((&"flash", rest)) => flash::run(rest),
         Some((&"gate", rest)) => gate::run(rest),
         Some((&"install-page", rest)) => install_page::run(rest),

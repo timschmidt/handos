@@ -1,5 +1,9 @@
 //! A memory card. One step is a block of 512 bytes, also within a write of many.
-use crate::{Dice, Medium, Tear};
+//!
+//! A block is there or not, as in all tests of `hand-fs`. No file system without a journal could do better: an entry of
+//! a folder that is half written is a file that is gone. Cards write into free flash and then change their own table,
+//! which makes a half block unlikely, but nobody promises it.
+use crate::{Medium, Tear};
 use hand_fs::host::{HostError, SparseDisk, block_on};
 use hand_fs::{BlockDevice, CacheSlot, DirEntry, Error, MountOptions, OpenMode, Sector, Volume};
 use std::cell::RefCell;
@@ -11,9 +15,8 @@ struct Inner {
     /// It was written to since the last copy.
     dirty: bool,
     steps: u64,
-    cut: Option<(u64, Tear)>,
+    cut: Option<u64>,
     off: bool,
-    random: Dice,
 }
 
 /// A clone is the same card.
@@ -23,7 +26,7 @@ pub struct Card(Rc<RefCell<Inner>>);
 impl Card {
     #[must_use]
     pub fn new(disk: SparseDisk) -> Self {
-        Self(Rc::new(RefCell::new(Inner { disk, dirty: true, steps: 0, cut: None, off: false, random: Dice(1) })))
+        Self(Rc::new(RefCell::new(Inner { disk, dirty: true, steps: 0, cut: None, off: false })))
     }
 
     /// A start of the device: what `f` does with the file system, which is not closed afterwards.
@@ -47,8 +50,8 @@ pub type Vol<'c> = Volume<'c, Card>;
 pub type Files = BTreeMap<String, Option<Vec<u8>>>;
 
 impl Medium for Card {
-    /// A block that is being written is lost, half there, or there.
-    const TEARS: &'static [Tear] = &[Tear::None, Tear::Prefix, Tear::Whole];
+    /// The power goes behind a block. Before it is the same as behind the last.
+    const TEARS: &'static [Tear] = &[Tear::Whole];
 
     fn copy(&self) -> Self {
         let mut i = self.0.borrow_mut();
@@ -57,14 +60,13 @@ impl Medium for Card {
             i.disk = std::mem::take(&mut i.disk).freeze();
         }
         let (disk, steps) = (i.disk.clone(), i.steps);
-        Self(Rc::new(RefCell::new(Inner { disk, dirty: false, steps, cut: None, off: false, random: Dice(1) })))
+        Self(Rc::new(RefCell::new(Inner { disk, dirty: false, steps, cut: None, off: false })))
     }
     fn steps(&self) -> u64 {
         self.0.borrow().steps
     }
-    fn cut(&self, at: u64, tear: Tear, seed: u64) {
-        let mut i = self.0.borrow_mut();
-        (i.cut, i.random) = (Some((at, tear)), Dice(seed | 1));
+    fn cut(&self, at: u64, _: Tear, _: u64) {
+        self.0.borrow_mut().cut = Some(at);
     }
     fn is_off(&self) -> bool {
         self.0.borrow().off
@@ -92,18 +94,9 @@ impl BlockDevice for Card {
                 return Err(HostError::PowerCut);
             }
             (i.steps, i.dirty) = (i.steps + 1, true);
-            let tear = i.cut.filter(|c| c.0 == i.steps).map(|c| c.1);
-            let mut now = *s;
-            match tear {
-                Some(Tear::None) => now = i.disk.sector(at),
-                Some(Tear::Prefix | Tear::Scattered) => {
-                    let n = (1 + i.random.below(127)) * 4;
-                    now[n..].copy_from_slice(&i.disk.sector(at)[n..]);
-                }
-                Some(Tear::Whole) | None => {}
-            }
-            i.disk.write(at, &[now]).await?;
-            if tear.is_some() {
+
+            i.disk.write(at, &[*s]).await?;
+            if i.cut == Some(i.steps) {
                 i.off = true;
                 return Err(HostError::PowerCut);
             }

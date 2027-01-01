@@ -339,6 +339,7 @@ impl<D: BlockDevice> Volume<'_, D> {
                             f.seen = 0;
                         }
                     } else {
+                        self.fat_order(l, new).await?;
                         self.fat_set(l, new).await?;
                     }
                 }

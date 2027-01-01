@@ -1968,19 +1968,26 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             self.single.iter_mut().filter(|c| **c == info.first_cluster).for_each(|c| *c = 0);
         }
         let exfat = self.g.is_exfat();
+        let gone = |e: &mut [u8]| {
+            if exfat {
+                e[0] &= 0x7F;
+            } else {
+                e[0] = 0xE5;
+            }
+        };
+        let sector = |l: EntryLoc| (l.cluster, l.off / 512);
+        if sector(info.start) != sector(info.main) {
+            // The entry that counts goes first. If the power went when only the parts of its long name were gone, the
+            // file would be there under its short one.
+            self.modify_entry(info.main, gone).await?;
+            self.cache.flush(&mut self.dev).await?;
+        }
         let mut l = info.start;
         for k in 0..info.count {
             if k > 0 {
                 l = self.loc_next(l).await?;
             }
-            self.modify_entry(l, |e| {
-                if exfat {
-                    e[0] &= 0x7F;
-                } else {
-                    e[0] = 0xE5;
-                }
-            })
-            .await?;
+            self.modify_entry(l, gone).await?;
         }
         Ok(())
     }

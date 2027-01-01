@@ -11,14 +11,15 @@ use crate::{memory, parts, update};
 use core::{arch::asm, cell::Cell, fmt::Write, hint::black_box};
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs};
 use hand_trial::fall::{self, STEPS, Way};
+use hand_trial::words;
 use hand_ui::Str;
 
 const FULL: u32 = 0x6c61_7374;
-const WORDS: usize = 16;
+const WORDS: usize = words::TEXT;
 
-/// A mark, the length and the text.
+/// See [`words`].
 #[esp_hal::ram(unstable(rtc_fast, persistent))]
-static mut LAST: [u32; WORDS + 2] = [0; WORDS + 2];
+static mut LAST: [u32; words::ALL] = [0; words::ALL];
 
 /// Another mark, as the next firmware may have these variables elsewhere.
 const FALL: u32 = 0x6661_6c6c;
@@ -184,20 +185,13 @@ pub fn keep_reason(why: &'static str) {
 /// It went on after all.
 pub fn forget_reason() {
     // SAFETY: as in `keep_words`.
-    unsafe { (&raw mut LAST).write([0; WORDS + 2]) };
+    unsafe { (&raw mut LAST).write([0; words::ALL]) };
 }
 
 fn keep_words(text: Cut) {
-    let mut all = [0; WORDS + 2];
-    all[0] = FULL;
-    all[1] = text.0.len() as u32;
-    for (to, b) in all[2..].iter_mut().zip(text.0.as_bytes().chunks(4)) {
-        let mut w = [0; 4];
-        w[..b.len()].copy_from_slice(b);
-        *to = u32::from_le_bytes(w);
-    }
-    // SAFETY: only the end of a start and the next one use it.
-    unsafe { (&raw mut LAST).write(all) };
+    let to = (&raw mut LAST).cast::<u32>();
+    // SAFETY: only the end of a start and the next one use it, and `pack` stays inside.
+    words::pack(&text.0).for_each(|(i, w)| unsafe { to.add(i).write_volatile(w) });
 }
 
 /// Once, before core 1 runs.
@@ -221,12 +215,8 @@ fn learn_words() {
         WAY_BEFORE.lock(|w| w.set(way));
     }
     // SAFETY: there is only this thread yet.
-    let all = unsafe { (&raw mut LAST).replace([0; WORDS + 2]) };
-    if all[0] != FULL {
-        return;
+    let all = unsafe { (&raw mut LAST).replace([0; words::ALL]) };
+    if let Some(text) = words::unpack(&all, &mut [0; WORDS * 4]) {
+        WORDS_BEFORE.lock(|w| w.set(Some(text.into())));
     }
-    let mut bytes = [0; WORDS * 4];
-    bytes.as_chunks_mut::<4>().0.iter_mut().zip(&all[2..]).for_each(|(to, w)| *to = w.to_le_bytes());
-    let text = bytes.get(..all[1] as usize).and_then(|b| core::str::from_utf8(b).ok());
-    WORDS_BEFORE.lock(|w| w.set(Some(text.unwrap_or("unreadable").into())));
 }

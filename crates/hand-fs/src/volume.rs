@@ -741,6 +741,21 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         Ok(self.g.classify(v))
     }
 
+    /// What was done to the FAT so far goes to the card before a change at `c`, if that lies in another sector than
+    /// `other`. With the link to a cluster and not that cluster's own, a file could be read after a power cut, but
+    /// neither made longer nor removed without an error.
+    pub(crate) async fn fat_order(&mut self, c: u32, other: u32) -> Result<(), D::Error> {
+        // A link of FAT12 can lie in two sectors.
+        let (bits, more) = match self.g.kind {
+            FsKind::Fat12 => (12, 1),
+            FsKind::Fat16 => (16, 0),
+            FsKind::Fat32 | FsKind::ExFat => (32, 0),
+        };
+        let sector = |c: u32, more: u32| (u64::from(c) * bits / 8 + u64::from(more)) / 512;
+        let same = sector(c.min(other), 0) == sector(c.max(other), more);
+        if same { Ok(()) } else { self.cache.flush_kinds(&mut self.dev, false).await }
+    }
+
     pub(crate) async fn fat_set(&mut self, c: u32, v: u32) -> Result<(), D::Error> {
         if !self.g.valid_cluster(c) {
             return Err(Error::Corrupt);
@@ -1048,6 +1063,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         self.cut();
         if let Some(last) = after {
             self.fat_set(last, self.g.eoc()).await?;
+            self.fat_order(first, last).await?;
         }
         let r = self.free_chain_inner(first, contig_len).await;
         self.next_free = first;
