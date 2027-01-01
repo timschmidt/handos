@@ -487,6 +487,19 @@ impl Programs for Fake {
         }
         Some(id)
     }
+    fn take_sample(&mut self, i: usize) -> Option<u32> {
+        let sample = hand_samples::SAMPLES.get(i)?;
+        let id = self.create_program(sample.says("name"), "")?;
+        let place = self.rune.place(id)?;
+        let Self { rune, media, .. } = self;
+        let text = media.unpack(sample)?;
+        let p = rune.get_mut(id)?;
+        (p.head.icon, p.head.in_launcher, p.head.lines) = (Some(*sample.icon), true, text.lines().count() as u32);
+        if let Some(d) = rune.desk.as_deref_mut() {
+            d.texts[place].push_str(text);
+        }
+        Some(id)
+    }
     fn duplicate_program(&mut self, id: u32) -> Option<u32> {
         let from = self.rune.place(id)?;
         let mut p = *self.rune.get(id)?;

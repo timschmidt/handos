@@ -216,8 +216,8 @@ fn words(s: &str) -> impl Iterator<Item = &str> {
         .filter(|w| w.chars().count() > 2)
 }
 
-/// What the firmware says by itself: its words, and the programs to begin
-/// with.
+/// What the firmware says by itself: its words, the programs to begin with,
+/// and the apps that come with it.
 fn own_words() -> BTreeSet<String> {
     let mut all = plain(&format!("{EN:?}").replace("\\n", " "));
     for f in std::fs::read_dir("../../design/rune").unwrap() {
@@ -225,6 +225,9 @@ fn own_words() -> BTreeSet<String> {
     }
     for e in shipped().entries() {
         all.push_str(&plain(&format!(" {} {} {}", e.name, e.args, e.words)));
+    }
+    for app in hand_samples::SAMPLES {
+        all.push_str(&plain(&format!(" {} ", app.says("name"))));
     }
     // Keys of the calculator, the model, and the channel that everybody has.
     all.push_str(" sin cos tan log deg T-Deck Pro Public");

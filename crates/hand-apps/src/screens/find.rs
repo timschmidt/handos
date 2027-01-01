@@ -1,15 +1,15 @@
 //! `07-find`: apps, every app's records and the map, as you type.
 
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::screens::{Id, launcher};
+use crate::screens::{Id, launcher, settings};
 use crate::services::{Feature, Hit, Kind};
 use crate::strings::Strings;
 use hand_ui::font::{SMALL, UI};
 use hand_ui::{CONTENT, Dir, Edit, Gesture, Ink, Key, Menu, Rect, Row, Str, Ui, draw_row, icons};
 
 const ROWS: usize = 6;
-/// The most apps, so that there is room for the rest.
-const APPS: usize = 2;
+/// The most apps, and the most settings, so that there is room for the rest.
+const FEW: usize = 2;
 
 #[derive(Default)]
 pub struct Find {
@@ -22,13 +22,14 @@ pub struct Find {
     came_back: bool,
 }
 
-const KINDS: [Kind; 7] = [Kind::App, Kind::Contact, Kind::Message, Kind::Event, Kind::Task, Kind::Note, Kind::Place];
+const KINDS: [Kind; 8] =
+    [Kind::App, Kind::Setting, Kind::Contact, Kind::Message, Kind::Event, Kind::Task, Kind::Note, Kind::Place];
 
 /// Its place among the [`names`].
-const MESSAGES: u16 = 3;
+const MESSAGES: u16 = 4;
 
-fn names(s: &Strings) -> [&'static str; 8] {
-    [s.all_apps, s.apps_word, s.contacts, s.messages, s.calendar, s.tasks, s.notes, s.maps]
+fn names(s: &Strings) -> [&'static str; 9] {
+    [s.all_apps, s.apps_word, s.settings, s.contacts, s.messages, s.calendar, s.tasks, s.notes, s.maps]
 }
 
 /// Where the hits begin.
@@ -69,8 +70,12 @@ impl Find {
             }
         };
         let what = self.text.trim();
-        launcher::find(cx, what, if only.is_some() { ROWS } else { APPS }, &mut |app, title, detail| {
+        let most = if only.is_some() { ROWS } else { FEW };
+        launcher::find(cx, what, most, &mut |app, title, detail| {
             hit(Hit { kind: Kind::App, id: app as u32, title: (&*title).into(), detail: detail.into() });
+        });
+        settings::find(cx, what, most, &mut |id, title, detail| {
+            hit(Hit { kind: Kind::Setting, id, title: title.into(), detail: detail.into() });
         });
         cx.sys.find(what, &mut hit);
         out
@@ -104,6 +109,7 @@ impl Screen for Find {
         for (i, h) in hits.iter().flatten().take(seen).enumerate() {
             let (head, icon) = match h.kind {
                 Kind::App => (s.apps_word, &icons::PLAY),
+                Kind::Setting => (s.settings, settings::icon(h.id)),
                 Kind::Contact => (s.contacts, &icons::PERSON),
                 Kind::Message => (s.messages, &icons::SEND),
                 Kind::Event => (s.calendar, &icons::FILE),
@@ -153,6 +159,7 @@ impl Screen for Find {
                     Some((id, arg)) => Nav::Go(id, arg),
                     None => Nav::Stay,
                 },
+                Kind::Setting => settings::go(cx, h.id),
                 Kind::Event => Nav::Go(Id::EventEdit, h.id),
                 Kind::Task => Nav::Go(Id::TaskEdit, h.id),
                 // A private note does not show up while it is locked.

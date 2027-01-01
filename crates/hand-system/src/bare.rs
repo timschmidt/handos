@@ -81,6 +81,8 @@ pub struct Bare {
     pub mesh_fails: bool,
     /// The name of the model, as far as it is known.
     pub model: &'static str,
+    /// The number of the release; 0 if it is none.
+    pub build: u32,
     /// The chips that were looked for at the start; `None` was not looked
     /// for, and is not listed.
     pub parts: [Option<PartRow>; PARTS],
@@ -146,6 +148,7 @@ impl Bare {
             mesh_sends: false,
             mesh_fails: false,
             model: "T-Deck Pro",
+            build: 0,
             parts: [None; PARTS],
             usb: UsbUse::default(),
             action: None,
@@ -233,6 +236,13 @@ impl Device for Bare {
     }
     fn version(&self) -> &str {
         self.version
+    }
+    fn build(&self) -> u32 {
+        self.build
+    }
+    /// [`Joined`](crate::joined::Joined) counts them.
+    fn minutes_up(&self) -> u32 {
+        0
     }
     fn started(&self) -> u8 {
         self.started

@@ -207,6 +207,10 @@ pub trait Device {
     /// If not, `now` is a number like any other, and no screen shows it.
     fn knows_time(&self) -> bool;
     fn version(&self) -> &str;
+    /// The number of the release; 0 if it is none.
+    fn build(&self) -> u32;
+    /// Since the start.
+    fn minutes_up(&self) -> u32;
     /// Start-up progress in percent.
     fn started(&self) -> u8;
     fn has(&self, p: Part) -> bool;
@@ -400,7 +404,7 @@ pub enum KeyboardTrouble {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct NoteHead {
     pub id: u32,
-    /// The first line; empty for a locked private note.
+    /// The first line; empty for a private note that is locked.
     pub title: Str<48>,
     /// The start of the text.
     pub preview: Str<48>,
@@ -414,9 +418,6 @@ pub trait Notes {
     fn note(&self, i: usize) -> Option<NoteHead>;
     /// The same by its id, wherever it is in the list.
     fn note_head(&self, id: u32) -> Option<NoteHead>;
-    /// Keeps the note's text secret, or no longer. False without a PIN, or
-    /// while private notes are locked.
-    fn set_private(&mut self, id: u32, on: bool) -> bool;
     /// Categories are those of [`Records::category`] for a note's kind.
     fn set_note_category(&mut self, id: u32, i: Option<u8>);
     /// The note's text for editing; every change is stored as it is made.
@@ -433,6 +434,8 @@ pub trait Notes {
 pub enum Kind {
     /// The screen itself finds these, among those of the launcher.
     App,
+    /// And these, among the pages of Settings.
+    Setting,
     Contact,
     Message,
     Event,

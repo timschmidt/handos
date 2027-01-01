@@ -14,6 +14,7 @@ use hand_sim::machine::{Disk, Machine as _, Real, Sim, start};
 use hand_sim::rune::{built, install};
 use hand_sim::script;
 use hand_system::rune::Arrival;
+use hand_ui::Key;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -691,4 +692,62 @@ mod on_a_large_stack {
         })* };
     }
     tests!(tip habits weather track track_is_full track_reads_gpx mines);
+}
+
+/// The way of an owner without a computer: the app Rune has them under New, and
+/// each copy is the owner's own.
+#[test]
+fn the_firmware_brings_them() {
+    let disk = Disk::new();
+    let mut s = Sim::new(start(disk.clone(), Vec::new()).unwrap());
+    s.started();
+    let engine = built();
+    if let Some(engine) = &engine {
+        s.use_rune(engine).unwrap();
+    }
+    s.stage.open(Id::Projects, 0);
+    // From the empty list by key, and from the page New by finger.
+    s.stage.keys(&[Key::Command('S')]);
+    assert_eq!(s.stage.shell.screen(), Id::Samples);
+    s.stage.keys(&[Key::Backspace, Key::Command('N')]);
+    script::run(&mut s, "tap 110 303; wait 100", 1).unwrap();
+    assert_eq!(s.stage.shell.screen(), Id::Samples);
+    for i in 0..5 {
+        if i > 0 {
+            s.stage.keys(&[Key::Down]);
+        }
+        s.stage.keys(&[Key::Enter]);
+        s.stage.settle();
+        assert!(s.stage.says("is in Home now"), "{i}");
+        assert_eq!(s.stage.sys.programs(), i + 1);
+    }
+    for (i, sample) in hand_samples::SAMPLES.iter().enumerate() {
+        let p = s.stage.sys.program_by(s.stage.sys.program(4 - i).unwrap().id).unwrap();
+        assert_eq!((&*p.name, p.foreign, p.in_launcher), (sample.says("name"), false, true));
+        assert_eq!(p.icon.as_ref(), Some(sample.icon));
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps").join(sample.says("id"));
+        let text = std::fs::read_to_string(folder.join("main.rn")).unwrap();
+        s.stage.open(Id::Code, p.id);
+        let mut is = String::new();
+        s.stage.sys.workshop(&mut |w| w.ed.text().parts(0..w.ed.text().len()).iter().for_each(|p| is += p));
+        assert!(is == text, "{}", p.name);
+    }
+    // One more by touch, with a name of its own. Then there is no room some day.
+    s.stage.open(Id::Samples, 0);
+    script::run(&mut s, "tap 120 50; wait 100; tap 30 303; wait 100", 1).unwrap();
+    let names: Vec<_> = (0..s.stage.sys.programs()).map(|i| s.stage.sys.program(i).unwrap().name).collect();
+    assert!(names.iter().any(|n| &**n == "Tip 2"), "{names:?}");
+    while s.stage.sys.take_sample(4).is_some() {}
+    s.stage.keys(&[Key::Enter]);
+    s.stage.settle();
+    assert!(s.stage.says("No room for one more, or"));
+    if engine.is_none() {
+        return;
+    }
+    // It is there after a restart, and runs.
+    s.wait(1500);
+    s.switch_off().unwrap();
+    let mut s = boot(&disk).unwrap();
+    script::run(&mut s, "key home; type mines; key enter; wait 3000", 1).unwrap();
+    assert_eq!((s.stage.shell.screen(), s.stage.sys.progress().1), (Id::RuneApp, RunState::Open));
 }

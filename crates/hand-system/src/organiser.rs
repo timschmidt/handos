@@ -14,27 +14,31 @@ mod apps;
 #[cfg(test)]
 mod lent_tests;
 
+use crate::export::Written;
 use crate::kept::Loss;
 use crate::sheet::{Sheet, TEXTS};
 use crate::stock::{Cell, Stock};
 use crate::sync::{Session, Shared, day_of};
 use crate::{Work, finish};
 use core::cell::RefCell;
-use core::ops::DerefMut;
+use core::ops::{Deref, DerefMut};
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::{
-    Agenda, Alarm, CATEGORIES, Computer, Contact, ContactRow, Contacts, DateTime, Day, Event, Field, Finder, Hit,
-    Kind as HitKind, Moment, NoteHead, Notes, Record, Records, Repeat, Task, Tasks, Thrown, Times, Trash, Waste,
+    Agenda, Alarm, CATEGORIES, Computer, Contact, ContactCode, ContactRow, Contacts, Cycle, DateTime, Day, Event,
+    Field, Finder, Hit, Kind as HitKind, MOST_CYCLES, MOST_TIMES, Moment, NoteHead, Notes, Record, Records, Repeat,
+    Spot, Task, Tasks, Thrown, Times, Trash, Unit, Until, Waste, place_in_month, weekday,
 };
 use hand_apps::strings::{Strings, clock};
-use hand_pim::calendar::{Scratch, change_occurrence, remove_occurrence, restore_event, trash_event};
+use hand_pim::calendar::{Scratch, change_occurrence, remove_occurrence, restore_event, split_series, trash_event};
 use hand_pim::query::{self, Filter, Find, KeptAlarms, List, Occurrence, Order, Ringing, Sorted, Step, View, WhoIs};
 use hand_pim::record::{self, Alarms, Birthday, Kind, Label, Reach, ReachKind, Reaches};
-use hand_pim::rule::{Freq, Rule};
+use hand_pim::rule::{End, Freq, Nth, Rule};
 use hand_pim::store::{self, Arena, BODY, Class, Env, Error, MAX_CONTENT, Memory, Remains, Store, Work as StoreWork};
 use hand_pim::text::Query;
 use hand_pim::time::Local;
+use hand_pim::vcard::{self, Version};
 use hand_pim::zone::{Zone, ZoneRule};
+use hand_qr::Code;
 use hand_sync::Partners;
 use hand_ui::{Str, TextBuf, text};
 use hand_vault::entry::MAX_ENTRY;
@@ -258,6 +262,31 @@ struct Search {
     len: usize,
 }
 
+/// The memory for what is done in one go. Between two looks at a QR code nobody
+/// needs it as a rule, so the code stays in there, and is gone when somebody
+/// else takes it.
+struct Bench<'m> {
+    all: &'m mut Scratch,
+    /// A code lies in `read`: whose, the state of the contacts then, and whether
+    /// the note is in it.
+    coded: Option<(u32, u32, Option<bool>)>,
+}
+
+impl Deref for Bench<'_> {
+    type Target = Scratch;
+
+    fn deref(&self) -> &Scratch {
+        self.all
+    }
+}
+
+impl DerefMut for Bench<'_> {
+    fn deref_mut(&mut self) -> &mut Scratch {
+        self.coded = None;
+        self.all
+    }
+}
+
 struct Inner<'m, F> {
     store: Stock<'m, F>,
     writer: Writer,
@@ -299,7 +328,7 @@ struct Inner<'m, F> {
     gone: Option<(u32, Class, usize)>,
     /// The last records that were made here, and what stood in them.
     fresh: [(u32, u64); 4],
-    scratch: &'m mut Scratch,
+    scratch: Bench<'m>,
     page: [u8; BODY],
     search: Search,
     /// The next alarm, and the store's state it is from.
@@ -464,17 +493,30 @@ fn note_lines(text: &str) -> (Str<48>, Str<48>) {
     (title.into(), preview)
 }
 
-fn rule_for(r: Repeat) -> Option<Rule> {
-    let (freq, interval, weekdays) = match r {
-        Repeat::Never | Repeat::Other => return None,
-        Repeat::Daily => (Freq::Daily, 1, 0),
-        Repeat::Weekdays => (Freq::Weekly, 1, 0b1_1111),
-        Repeat::Weekly => (Freq::Weekly, 1, 0),
-        Repeat::Fortnightly => (Freq::Weekly, 2, 0),
-        Repeat::Monthly => (Freq::Monthly, 1, 0),
-        Repeat::Yearly => (Freq::Yearly, 1, 0),
+/// The rule for something that starts on `first`.
+fn rule_for(r: Repeat, first: Day) -> Option<Rule> {
+    let c = r.cycle()?;
+    let freq = match c.unit {
+        Unit::Day => Freq::Daily,
+        Unit::Week => Freq::Weekly,
+        Unit::Month => Freq::Monthly,
+        Unit::Year => Freq::Yearly,
     };
-    Some(Rule { interval, weekdays, ..Rule::every(freq) })
+    let end = match c.until {
+        Until::Never => End::Never,
+        Until::Day(d) => End::Day(d),
+        Until::Times(n) => End::Count(n.max(1).into()),
+    };
+    let mut rule = Rule { interval: c.every, weekdays: c.days, end, ..Rule::every(freq) };
+    if c.spot != Spot::Date {
+        let nth = if c.spot == Spot::Last { -1 } else { place_in_month(first).0 as i8 };
+        rule.nth[0] = Nth { nth, weekday: weekday(first) };
+        if c.unit == Unit::Year {
+            // Else it would be counted within the year.
+            rule.months = 1 << DateTime::at(Moment { day: first, minute: 0 }).month;
+        }
+    }
+    Some(rule)
 }
 
 /// What goes after too many wrong tries.
@@ -482,29 +524,69 @@ fn is_locked_away(l: &store::Listed) -> bool {
     l.record && (l.trashed || !l.deleted) && (l.kind == SEALED || l.private)
 }
 
-/// Which choice says the same as a rule for something that starts on `day`.
-fn repeat_of(rule: Option<&Rule>, day: Day) -> Repeat {
+/// What says the same as a rule for something that starts at `start` in `zone`.
+fn repeat_of(rule: Option<&Rule>, start: Local, zone: &ZoneRule) -> Repeat {
     let Some(rule) = rule else { return Repeat::Never };
     let mut r = Rule { interval: rule.interval.max(1), ..*rule };
-    let start = DateTime::at(Moment { day, minute: 0 });
+    let (day, weekday) = (start.day, weekday(start.day));
+    let date = DateTime::at(Moment { day, minute: 0 });
     // Programs like to say what follows from the start anyway.
-    if r.freq == Freq::Weekly && r.weekdays == 1 << start.weekday {
+    if r.freq == Freq::Weekly && r.weekdays == 1 << weekday {
         r.weekdays = 0;
     }
-    if matches!(r.freq, Freq::Monthly | Freq::Yearly) && r.month_days == 1 << start.day {
+    let by_date = r.month_days == 1 << date.day;
+    if matches!(r.freq, Freq::Monthly | Freq::Yearly) && by_date {
         r.month_days = 0;
     }
-    if r.freq == Freq::Yearly && r.months == 1 << start.month {
+    if r.freq == Freq::Yearly && r.months == 1 << date.month && r.nth == [Nth::default(); 7] {
         r.months = 0;
     }
     if r.weekdays == 0 || r.interval == 1 {
         // It matters only for some days of every second week.
         r.week_start = 0;
     }
-    if r.freq == Freq::Daily && r.weekdays == 0b1_1111 && r.interval == 1 {
+    if r.freq == Freq::Daily && r.weekdays != 0 && r.interval == 1 {
         r.freq = Freq::Weekly;
     }
-    Repeat::ALL.into_iter().find(|x| rule_for(*x).is_some_and(|x| x == r)).unwrap_or(Repeat::Other)
+    let until = match r.end {
+        End::Never => Until::Never,
+        End::Day(d) => Until::Day(d),
+        End::Moment(t) => {
+            // The last day on which it can still begin.
+            let last = zone.to_local(t);
+            Until::Day(last.day - Day::from(last.secs < start.secs))
+        }
+        End::Count(n) => match u16::try_from(n) {
+            Ok(n) if n <= MOST_TIMES => Until::Times(n),
+            _ => return Repeat::Other,
+        },
+    };
+    if let Until::Day(d) = until {
+        r.end = End::Day(d);
+    }
+    if r.interval > MOST_CYCLES {
+        return Repeat::Other;
+    }
+    let unit = match r.freq {
+        Freq::Daily => Unit::Day,
+        Freq::Weekly => Unit::Week,
+        Freq::Monthly => Unit::Month,
+        Freq::Yearly => Unit::Year,
+    };
+    let spot = match r.nth[0].nth {
+        0 => Spot::Date,
+        -1 => Spot::Last,
+        // Nobody can choose the fifth one.
+        1..5 => Spot::Nth,
+        _ => return Repeat::Other,
+    };
+    let repeat = Cycle { unit, every: r.interval, days: r.weekdays, spot, until }.repeat(day);
+    // Whatever these words leave out of it makes the two differ.
+    if rule_for(repeat, day) == Some(r) { repeat } else { Repeat::Other }
+}
+
+fn task_repeat(t: &record::Task<'_>) -> Repeat {
+    repeat_of(t.rule.as_ref(), Local { day: t.due.unwrap_or_default(), secs: 0 }, &ZoneRule::UTC)
 }
 
 fn moment(l: Local) -> Moment {
@@ -576,7 +658,7 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
             last: &mut desk.last,
             gone: None,
             fresh: [(0, 0); 4],
-            scratch: &mut desk.scratch,
+            scratch: Bench { all: &mut desk.scratch, coded: None },
             page: [0; BODY],
             search: Search { what: Str::new(), find: None, hits: [none; HITS], len: 0 },
             next: None,
@@ -748,6 +830,12 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         self.0.borrow().ringing.is_some()
     }
 
+    /// A contact as a file for other programs, and its name. `None` if it is
+    /// not there, or locked.
+    pub(crate) fn contact_file(&mut self, id: u32) -> Option<(Str<48>, &[u8])> {
+        self.0.get_mut().contact_file(id)
+    }
+
     /// Opens private records with the key that the vault gives.
     ///
     /// # Errors
@@ -756,6 +844,8 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         let s = self.0.get_mut();
         s.store.unlock(key, &mut s.writer)?;
         s.kept.forget();
+        // What was looked for while they were locked may be in them.
+        s.search.what = Str::new();
         Ok(())
     }
 
@@ -1145,7 +1235,7 @@ impl<F: NorFlash> Inner<'_, F> {
         self.gone = None;
         let done = self.store.meta(id).and_then(|m| {
             if m.kind == Kind::EVENT {
-                self.store.with(|st| finish(trash_event(st, id, self.scratch, &mut self.writer)))
+                self.store.with(|st| finish(trash_event(st, id, &mut self.scratch, &mut self.writer)))
             } else {
                 self.store.trash(id, &[], &mut self.writer)
             }
@@ -1182,7 +1272,7 @@ impl<F: NorFlash> Inner<'_, F> {
         } else {
             self.store.meta(id).and_then(|m| {
                 if m.kind == Kind::EVENT {
-                    self.store.with(|st| finish(restore_event(st, id, self.scratch, &mut self.writer)))
+                    self.store.with(|st| finish(restore_event(st, id, &mut self.scratch, &mut self.writer)))
                 } else {
                     self.store.restore(id, &mut self.writer)
                 }
@@ -1450,9 +1540,16 @@ impl<F: NorFlash> Inner<'_, F> {
         let done = self.store.read(id, self.read).and_then(|(_, content)| {
             let mut e = record::Event::decode(content)?;
             e.start.day = day;
-            self.store.with(|st| finish(change_occurrence(st, id, day, &e, self.scratch, &mut self.writer)))
+            self.store.with(|st| finish(change_occurrence(st, id, day, &e, &mut self.scratch, &mut self.writer)))
         });
         self.note(done)
+    }
+
+    fn split(&mut self, id: u32, day: Day) -> Option<u32> {
+        let day = self.happens(id, day)?;
+        let done = self.store.with(|st| finish(split_series(st, id, day, &mut self.scratch, &mut self.writer)));
+        // The owner hears of it from the page.
+        if matches!(done, Err(store::Error::NotFound)) { None } else { self.note(done) }
     }
 
     fn leave_out(&mut self, id: u32, day: Day) {
@@ -1460,7 +1557,7 @@ impl<F: NorFlash> Inner<'_, F> {
         // To take it back, the whole series is put back.
         let done = self.store.read(id, self.last).map(|(m, c)| (class_of(&m), c.len()));
         self.gone = self.note(done).map(|(class, len)| (id, class, len));
-        let done = self.store.with(|st| finish(remove_occurrence(st, id, day, self.scratch, &mut self.writer)));
+        let done = self.store.with(|st| finish(remove_occurrence(st, id, day, &mut self.scratch, &mut self.writer)));
         self.note(done);
     }
 
@@ -1532,6 +1629,43 @@ impl<F: NorFlash> Inner<'_, F> {
     }
 
     // Contacts.
+
+    /// The contact as a file, and its name.
+    fn contact_file(&mut self, id: u32) -> Option<(Str<48>, &[u8])> {
+        self.settle();
+        let (meta, content) = self.store.read(id, self.read).ok().filter(|r| r.0.kind == Kind::CONTACT)?;
+        let c = record::Contact::decode(content).ok()?;
+        let category = self.names[Record::Contact as usize].get(usize::from(meta.category).wrapping_sub(1));
+        // Who reads the file need not know that it was private here.
+        let meta = store::Meta { private: false, ..meta };
+        let mut sheet = Written::new(&mut self.scratch.other[..]);
+        vcard::write(&mut sheet, Version::V3, &meta, &c, category.map_or("", |n| n)).ok()?;
+        let len = sheet.len();
+        Some((full_name(c.given, c.family, c.company), self.scratch.other.get(..len)?))
+    }
+
+    /// Makes the QR code of a contact, if it is not the last one.
+    fn make_code(&mut self, id: u32) -> Option<()> {
+        self.settle();
+        let epoch = self.store.epoch_of(Kind::CONTACT);
+        if self.scratch.coded.is_some_and(|c| (c.0, c.1) == (id, epoch)) {
+            return Some(());
+        }
+        let (_, content) = self.store.read(id, self.read).ok().filter(|r| r.0.kind == Kind::CONTACT)?;
+        let c = record::Contact::decode(content).ok()?;
+        let Scratch { read, write, other, .. } = &mut *self.scratch;
+        for note in [true, false] {
+            // What does not fit here is too long for a code all the more.
+            let mut sheet = Written::new(&mut other[..]);
+            let fits = vcard::write_short(&mut sheet, &c, note).is_ok();
+            let len = sheet.len();
+            if fits && hand_qr::encode(other.get(..len)?, &mut write[..], &mut read[..]).is_some() {
+                self.scratch.coded = Some((id, epoch, (!c.notes.is_empty()).then_some(note)));
+                return Some(());
+            }
+        }
+        None
+    }
 
     /// The contact, and its mesh address.
     fn contact(&mut self, id: u32) -> Option<(Contact, Str<72>)> {
@@ -1611,9 +1745,10 @@ impl<F: NorFlash> Inner<'_, F> {
             due: t.due,
             priority: t.priority,
             done: t.done.is_some(),
-            repeat: repeat_of(t.rule.as_ref(), t.due.unwrap_or_default()),
+            repeat: task_repeat(&t),
             remind: t.remind.map(|r| moment(r).minute),
             category: meta.category.checked_sub(1),
+            private: meta.private,
         })
     }
 
@@ -1711,7 +1846,11 @@ fn times_of(e: &record::Event<'_>, here: &ZoneRule) -> Times {
     let (start, end) = e.span(e.start.day, here);
     let at = moment(here.to_local(start));
     let odd = !e.other_rule.is_empty() || (e.rule.is_none() && e.repeats());
-    let repeat = if odd { Repeat::Other } else { repeat_of(e.rule.as_ref(), e.start.day) };
+    let mut repeat = repeat_of(e.rule.as_ref(), e.start, &e.zone.rule(here));
+    // Its days are those of its own zone: the words would say other ones.
+    if odd || (at.day != e.start.day && !e.all_day && matches!(repeat, Repeat::Own(_))) {
+        repeat = Repeat::Other;
+    }
     let alarms = e.alarms.as_slice().iter().map(|a| lead(*a)).collect();
     // An all-day event keeps no hours: these are for when it gets some.
     let (from, to) = if e.all_day {
@@ -1726,7 +1865,8 @@ fn times_of(e: &record::Event<'_>, here: &ZoneRule) -> Times {
 fn at_times<'a>(e: &record::Event<'a>, t: &Times, zone: Zone, here: &ZoneRule) -> record::Event<'a> {
     let old = times_of(e, here);
     let mut new = *e;
-    if (t.day, t.from, t.to, t.all_day) != (old.day, old.from, old.to, old.all_day) {
+    let moved = (t.day, t.from, t.to, t.all_day) != (old.day, old.from, old.to, old.all_day);
+    if moved {
         if t.all_day {
             let days = if e.all_day { e.length } else { DAY as u32 };
             (new.all_day, new.length, new.start) = (true, days, Local { day: t.day, secs: 0 });
@@ -1740,11 +1880,16 @@ fn at_times<'a>(e: &record::Event<'a>, t: &Times, zone: Zone, here: &ZoneRule) -
             new.length = u32::from(to - t.from) * 60;
         }
     }
+    if matches!(t.repeat, Repeat::Own(_)) && (moved || t.repeat != old.repeat) && new.start.day != t.day {
+        // The owner means days of their own.
+        (new.zone, new.start) = (zone, local(t.day, t.from));
+    }
     if t.repeat != old.repeat {
-        (new.rule, new.other_rule, new.extra) = (rule_for(t.repeat), "", record::Exceptions::default());
-    } else if t.repeat != Repeat::Other {
+        new.rule = rule_for(t.repeat, new.start.day);
+        (new.other_rule, new.extra) = ("", record::Exceptions::default());
+    } else if t.repeat != Repeat::Other && moved {
         // The rule follows the start to another day of the week or month.
-        new.rule = rule_for(t.repeat);
+        new.rule = rule_for(t.repeat, new.start.day);
     }
     if t.alarms != old.alarms {
         new.alarms = Alarms::default();
@@ -1840,6 +1985,38 @@ impl<F: NorFlash> Records for Organiser<'_, F> {
     fn shown_category(&self, what: Record) -> Option<u8> {
         self.0.borrow().shown[what as usize]
     }
+    fn is_private(&self, what: Record, id: u32) -> Option<bool> {
+        let meta = self.0.borrow_mut().store.meta(id).ok()?;
+        (!meta.deleted && meta.trashed.is_none() && meta.kind == kind_of(what)).then_some(meta.private)
+    }
+    fn set_private(&mut self, _: Record, id: u32, on: bool) -> bool {
+        let s = self.0.get_mut();
+        if s.store.is_locked() {
+            return false;
+        }
+        s.settle();
+        let done = (|| {
+            let (meta, content) = s.store.read(id, s.read)?;
+            s.store.put(id, Class { private: on, ..class_of(&meta) }, content, &mut s.writer)
+        })();
+        if let Some(o) = s.open.as_mut().filter(|o| o.id == id && done.is_ok()) {
+            o.private = on;
+        }
+        // At once, even if there was no room for it a moment ago.
+        s.wipe_at = 0;
+        s.note(done).is_some()
+    }
+    fn hides(&self, what: Record) -> bool {
+        let s = self.0.borrow();
+        let hidden = match what {
+            Record::Event => true,
+            // Whether one is done is as secret as the rest of it.
+            Record::Task => !s.show_done,
+            Record::Contact | Record::Note => false,
+        };
+        let is_one = |l: &store::Listed| l.record && !l.deleted && l.private && l.kind == kind_of(what);
+        hidden && s.store.is_locked() && (0..).map_while(|n| s.store.nth(n)).any(|l| is_one(&l))
+    }
 }
 
 impl<F: NorFlash> Agenda for Organiser<'_, F> {
@@ -1848,13 +2025,14 @@ impl<F: NorFlash> Agenda for Organiser<'_, F> {
         let Entry { timed, from, id, to, .. } = *s.span(day).on(day).get(i)?;
         let shown = Event { id, from, to, all_day: !timed, ..Event::default() };
         // `None` would mean the end of the day.
-        let Some((_, len)) = s.peek(id, Kind::EVENT) else { return Some(shown) };
+        let Some((meta, len)) = s.peek(id, Kind::EVENT) else { return Some(shown) };
         let Ok(e) = record::Event::decode(s.page.get(..len)?) else { return Some(shown) };
         Some(Event {
             title: e.title.into(),
             place: e.place.into(),
             note: e.notes.into(),
             repeats: e.repeats(),
+            private: meta.private,
             ..shown
         })
     }
@@ -1881,6 +2059,9 @@ impl<F: NorFlash> Agenda for Organiser<'_, F> {
     }
     fn take_out(&mut self, id: u32, day: Day) -> Option<u32> {
         self.0.get_mut().take_out(id, day)
+    }
+    fn split(&mut self, id: u32, day: Day) -> Option<u32> {
+        self.0.get_mut().split(id, day)
     }
     fn leave_out(&mut self, id: u32, day: Day) {
         self.0.get_mut().leave_out(id, day);
@@ -1913,8 +2094,8 @@ impl<F: NorFlash> Contacts for Organiser<'_, F> {
         s.find_contacts();
         let at = *s.found.get(..s.found_len)?.get(i)?;
         let id = *s.contacts.ids().get(usize::from(at))?;
-        let Some((_, len)) = s.peek(id, Kind::CONTACT) else {
-            return Some(ContactRow { id, name: s.words.private_note.into(), reach: "–".into(), star: false });
+        let Some((meta, len)) = s.peek(id, Kind::CONTACT) else {
+            return Some(ContactRow { id, private: true, ..ContactRow::default() });
         };
         let c = record::Contact::decode(s.page.get(..len)?).ok()?;
         let has = |k| c.reach.iter().find(|r| r.kind == k).map(|r| r.value);
@@ -1922,7 +2103,8 @@ impl<F: NorFlash> Contacts for Organiser<'_, F> {
             Some(_) => "",
             None => has(ReachKind::Phone).or_else(|| has(ReachKind::Email)).unwrap_or("–"),
         };
-        Some(ContactRow { id, name: sort_name(c.given, c.family, c.company), reach: reach.into(), star: c.star })
+        let name = sort_name(c.given, c.family, c.company);
+        Some(ContactRow { id, name, reach: reach.into(), star: c.star, private: meta.private })
     }
     fn contact(&self, id: u32) -> Option<Contact> {
         self.0.borrow_mut().contact(id).map(|c| c.0)
@@ -1937,6 +2119,15 @@ impl<F: NorFlash> Contacts for Organiser<'_, F> {
         });
         s.set_category(id, new.category);
     }
+    fn contact_code(&mut self, id: u32) -> Option<ContactCode<'_>> {
+        let s = self.0.get_mut();
+        s.make_code(id)?;
+        Some(ContactCode { code: Code::again(&s.scratch.read)?, with_note: s.scratch.coded?.2 })
+    }
+    /// Only what has a card can do this: see [`crate::joined::Joined`].
+    fn save_contact(&mut self, _: u32) -> bool {
+        false
+    }
 }
 
 impl<F: NorFlash> Tasks for Organiser<'_, F> {
@@ -1949,7 +2140,7 @@ impl<F: NorFlash> Tasks for Organiser<'_, F> {
         let s = &mut *self.0.borrow_mut();
         s.refresh_tasks();
         let id = *s.tasks.all().get(i)?;
-        s.task(id).or_else(|| Some(Task { id, title: s.words.private_note.into(), ..Task::default() }))
+        s.task(id).or_else(|| Some(Task { id, private: true, ..Task::default() }))
     }
     fn task(&self, id: u32) -> Option<Task> {
         self.0.borrow_mut().task(id)
@@ -1962,8 +2153,10 @@ impl<F: NorFlash> Tasks for Organiser<'_, F> {
             let old = record::Task::decode(old)?;
             let remind = t.remind.map(|m| local(t.due.unwrap_or(today), m));
             let mut new = record::Task { priority: t.priority, due: t.due, remind, ..old };
-            if t.repeat != repeat_of(old.rule.as_ref(), old.due.unwrap_or_default()) {
-                new.rule = rule_for(t.repeat);
+            // The rule follows the day.
+            let was = task_repeat(&old);
+            if t.repeat != was || (t.due != old.due && was != Repeat::Other) {
+                new.rule = rule_for(t.repeat, t.due.unwrap_or(today));
             }
             match (t.done, old.done) {
                 // One that repeats moves on to its next day.
@@ -2008,23 +2201,6 @@ impl<F: NorFlash> Notes for Organiser<'_, F> {
         let head = s.head_of(&meta);
         let (title, preview) = note_lines(s.sheet.get(0));
         Some(NoteHead { title, preview, ..head })
-    }
-    fn set_private(&mut self, id: u32, on: bool) -> bool {
-        let s = self.0.get_mut();
-        if s.store.is_locked() {
-            return false;
-        }
-        s.settle();
-        let done = (|| {
-            let (meta, content) = s.store.read(id, s.read)?;
-            s.store.put(id, Class { private: on, ..class_of(&meta) }, content, &mut s.writer)
-        })();
-        if let Some(o) = s.open.as_mut().filter(|o| o.id == id && done.is_ok()) {
-            o.private = on;
-        }
-        // At once, even if there was no room for it a moment ago.
-        s.wipe_at = 0;
-        s.note(done).is_some()
     }
     fn set_note_category(&mut self, id: u32, i: Option<u8>) {
         self.0.get_mut().set_category(id, i);

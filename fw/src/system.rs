@@ -192,6 +192,7 @@ pub fn start() -> System {
     rest.started = 40;
     // On every other board this firmware stops before there is a picture.
     rest.model = "T-Deck Pro V1.1";
+    rest.build = crate::update::BUILD;
     rest.lights = true;
     rest.can_light = true;
     rest.can_locate = true;

@@ -5,8 +5,9 @@ use super::categories;
 use super::launcher::LookUp;
 use super::parts::{Finder, FinderEvent, find_after};
 use super::pin::what;
+use super::private;
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
-use crate::services::{Lock, LockStyle, Record};
+use crate::services::Record;
 use hand_ui::font::{UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
@@ -25,10 +26,6 @@ mod command {
     pub const PRIVATE: u16 = 7;
     pub const SHOW: u16 = 8;
 }
-
-/// The question whether to set a PIN first. No note has this number, and the
-/// one above it is the shell's own question.
-const NO_LOCK: u32 = u32::MAX - 1;
 
 /// Answers of the two lists of categories start here.
 const FILTER: u16 = 32;
@@ -59,7 +56,7 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
     match (m, id) {
         (Message::Command(command::NEW), _) => return Nav::Go(Id::NoteEdit, cx.sys.add_note()),
         // Neither can read it before.
-        (Message::Command(command::DUPLICATE | command::COPY), Some(id)) if is_shut(cx, id) => {
+        (Message::Command(command::DUPLICATE | command::COPY), Some(id)) if private::is_shut(cx, Record::Note, id) => {
             return Nav::Go(Id::Pin, what::NOTES);
         }
         (Message::Command(command::DUPLICATE), Some(id)) => {
@@ -69,7 +66,7 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
         }
         (Message::Command(command::DELETE), Some(id)) => {
             let [before, after] = s.delete_note_ask;
-            let title: Str<40> = if is_shut(cx, id) { s.private_note } else { title }.into();
+            let title: Str<40> = if private::is_shut(cx, Record::Note, id) { s.private_note } else { title }.into();
             cx.ask(Question {
                 id,
                 head: s.delete_note_head,
@@ -96,32 +93,10 @@ fn act(cx: &mut Cx<'_>, id: Option<u32>, title: &str, m: Message) -> Nav {
             Ok(i) => cx.sys.set_note_category(id, i),
             Err(nav) => return nav,
         },
-        (Message::Command(command::PRIVATE), Some(id)) => {
-            let on = !cx.sys.note_head(id).is_some_and(|n| n.private);
-            if on && cx.sys.lock_style() == LockStyle::Off {
-                // It would only look as if it were kept from others.
-                cx.ask(Question {
-                    id: NO_LOCK,
-                    head: s.no_lock_head,
-                    body: s.no_lock_why.into(),
-                    icon: Some(&icons::STATUS_LOCK),
-                    yes: s.set_a_lock,
-                });
-            } else if cx.sys.set_private(id, on) {
-                cx.toast(if on { s.now_private } else { s.no_longer_private });
-            } else {
-                return Nav::Go(Id::Pin, what::NOTES);
-            }
-        }
-        (Message::Confirmed(NO_LOCK), _) => return Nav::Go(Id::LockSetup, 0),
-        _ => {}
+        (Message::Command(command::PRIVATE), Some(id)) => return private::switch(cx, Record::Note, id),
+        (m, _) => return private::answer(m).unwrap_or(Nav::Stay),
     }
     Nav::Stay
-}
-
-/// A private note that nobody has unlocked.
-fn is_shut(cx: &Cx<'_>, id: u32) -> bool {
-    !cx.sys.is_open(Lock::Notes) && cx.sys.note_head(id).is_some_and(|n| n.private)
 }
 
 #[derive(Default)]
@@ -150,11 +125,11 @@ impl Screen for Notes {
             draw_row(c, r, &Row::new(title).second(preview).corner(&cx.when(today, n.changed)).mark(mark).bold(), sel);
         });
         match event {
-            Some(ListEvent::Open(i)) => match cx.sys.note(i) {
-                Some(n) if n.private && !cx.sys.is_open(Lock::Notes) => nav = Nav::Go(Id::Pin, what::NOTES),
-                Some(n) => nav = Nav::Go(Id::NoteEdit, n.id),
-                None => {}
-            },
+            Some(ListEvent::Open(i)) => {
+                if let Some(n) = cx.sys.note(i) {
+                    nav = private::open(cx, Record::Note, n.id, Id::NoteEdit);
+                }
+            }
             // The row's own menu is the app's: it acts on the row in focus.
             Some(ListEvent::Hold(_)) | None => {}
         }
@@ -255,6 +230,9 @@ impl Screen for NoteEdit {
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        if private::is_shut(cx, Record::Note, self.id) {
+            return private::shut_page(ui, cx);
+        }
         let title = self.title(cx);
         ui.title_back(&title);
         if self.finder.is_none() {
@@ -288,6 +266,9 @@ impl Screen for NoteEdit {
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if private::is_shut(cx, Record::Note, self.id) && matches!(m, Message::Command(_)) {
+            return Nav::Go(Id::Pin, what::NOTES);
+        }
         if m == Message::Command(command::FIND) {
             self.finder = Some(Finder::default());
             return Nav::Stay;
@@ -300,7 +281,7 @@ impl Screen for NoteEdit {
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
         // The switcher shows it, also after the notes are closed.
-        if cx.sys.note_head(self.id).is_some_and(|n| n.private) {
+        if cx.sys.is_private(Record::Note, self.id) == Some(true) {
             return Str::new();
         }
         self.title(cx).as_str().into()

@@ -11,23 +11,21 @@ use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::Notice;
 use hand_apps::services::Arriving;
 use hand_apps::strings::Strings;
-use hand_fs::{BlockDevice, DirEntry, Error, OpenMode, Volume};
+use hand_fs::{BlockDevice, DirEntry, Error, Volume};
 use hand_rune_abi::calls::Permissions;
 use hand_rune_abi::package::{self, BadPackage, FILE_MAX, Icon, Manifest, Package};
-use hand_ui::{Str, text};
+use hand_ui::Str;
 
 use super::Arrival;
 use super::shelf::Shelf;
 use crate::bare::Rest;
 use crate::carry::trouble;
+use crate::export::{Written, file_name, write_new};
 use crate::folder::{Path, find};
 use crate::joined::Joined;
-use crate::proof::write_all;
 
 /// Where apps of the owner's go. Files opens them from anywhere.
 const APPS: &str = "/Apps";
-/// Files of one name that lie there beside each other.
-const MOST: u32 = 99;
 
 #[allow(clippy::large_enum_variant, reason = "there is one, in PSRAM")]
 pub(super) enum Errand {
@@ -55,21 +53,6 @@ impl Courier {
         if self.errand.take().is_some_and(|e| matches!(e, Errand::Take { .. })) {
             self.state = Arriving::Refused(words.card_troubles[hand_apps::services::Trouble::Gone as usize]);
         }
-    }
-}
-
-/// Text into a buffer of a fixed size.
-struct Sheet<'a> {
-    to: &'a mut [u8],
-    len: usize,
-}
-
-impl core::fmt::Write for Sheet<'_> {
-    fn write_str(&mut self, s: &str) -> core::fmt::Result {
-        let end = self.len + s.len();
-        self.to.get_mut(self.len..end).ok_or(core::fmt::Error)?.copy_from_slice(s.as_bytes());
-        self.len = end;
-        Ok(())
     }
 }
 
@@ -102,16 +85,6 @@ fn reason(e: BadPackage, s: &'static Strings) -> &'static str {
         BadPackage::Line(_) => 4,
         BadPackage::Hidden => 5,
     }]
-}
-
-/// A name for a file, from that of an app.
-fn file_name(name: &str) -> Str<32> {
-    let mut to = Str::<32>::new();
-    for c in name.chars() {
-        to.push(if c.is_control() || "\"*/:<>?\\|".contains(c) { '-' } else { c });
-    }
-    let plain = to.trim_matches(['.', ' ']);
-    if plain.is_empty() { "App".into() } else { plain.into() }
 }
 
 impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
@@ -211,46 +184,19 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
             version: 1,
             uses: Permissions(p.uses.0),
         };
-        let (icon, name): (Option<Icon>, _) = (p.head.icon, file_name(&p.head.name));
+        let (icon, name): (Option<Icon>, _) = (p.head.icon, file_name(&p.head.name, "App"));
         let to = &mut *rune.side.state;
         let len = Shelf::read(organiser, &part, |b| {
-            let mut sheet = Sheet { to, len: 0 };
+            let mut sheet = Written::new(to);
             let app = Package { manifest, icon, source: core::str::from_utf8(b).ok()? };
-            app.write(&mut sheet).ok().map(|()| sheet.len)
+            app.write(&mut sheet).ok().map(|()| sheet.len())
         });
         let len = len.flatten().ok_or(s.bad_app[2])?;
         let file = rune.side.state.get(..len).unwrap_or(&[]);
         // What nobody could open again is not written.
         package::read(file).map_err(|e| reason(e, s))?;
-        write(card, &name, file).await.map_err(|e| s.card_troubles[trouble(&e) as usize])
+        write_new(card, APPS, &name, "rn", file).await.map_err(|e| s.card_troubles[trouble(&e) as usize])
     }
-}
-
-/// A new file each time: what lies there may be somebody else's.
-async fn write<D: BlockDevice>(card: &mut Volume<'_, D>, name: &str, bytes: &[u8]) -> Result<(), Error<D::Error>> {
-    match card.create_dir(APPS).await {
-        Ok(()) | Err(Error::AlreadyExists) => {}
-        Err(e) => return Err(e),
-    }
-    for n in 1..=MOST {
-        let path: Str<64> = if n == 1 { text!("{APPS}/{name}.rn") } else { text!("{APPS}/{name} {n}.rn") };
-        let mut file = match card.open(&path, OpenMode::CreateNew).await {
-            Ok(f) => f,
-            Err(Error::AlreadyExists) => continue,
-            Err(e) => return Err(e),
-        };
-        let mut done = write_all(card, &mut file, bytes).await;
-        done = done.and(card.close(file).await);
-        if done.is_ok() {
-            done = card.flush().await;
-        }
-        if done.is_err() {
-            // Half an app helps nobody.
-            _ = card.remove(&path).await;
-        }
-        return done;
-    }
-    Err(Error::AlreadyExists)
 }
 
 const _: () = assert!(FILE_MAX >= super::STATE_MAX);

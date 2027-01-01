@@ -223,6 +223,14 @@ overflow-checks = false
 opt-level = "z"
 overflow-checks = true
 
+[profile.release.package.hand-qr]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-samples]
+opt-level = "z"
+overflow-checks = true
+
 [profile.release.package.hand-blue]
 opt-level = "z"
 overflow-checks = true

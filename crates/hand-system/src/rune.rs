@@ -54,7 +54,7 @@ use hand_apps::{Id, MapForRune};
 use hand_rune_abi::calls::Permissions;
 use hand_rune_abi::host::{Origin, Phase};
 use hand_rune_abi::msg::{SOURCE_MAX, STATE_MAX, Trouble};
-use hand_rune_abi::package::FILE_MAX;
+use hand_rune_abi::package::{self, FILE_MAX};
 use hand_ui::tools::TEXT_ROOM;
 use hand_ui::{Str, text};
 pub use shelf::Author;
@@ -999,6 +999,27 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         let mut p = Project::new(name);
         p.head.foreign = false;
         self.rune.shelf.add(&mut self.organiser, p, [source].into_iter())
+    }
+    fn take_sample(&mut self, i: usize) -> Option<u32> {
+        let sample = hand_samples::SAMPLES.get(i)?;
+        let Self { rune, organiser, reader, words, .. } = self;
+        let text = sample.text(reader.room()?)?;
+        let p = package::read_folder(sample.head.as_bytes(), Some(sample.icon), text.as_bytes()).ok()?;
+        let m = &p.manifest;
+        // A second one has a number, as a duplicate has.
+        let named = |name: &str| rune.shelf.all().any(|p| p.head.name == name);
+        let mut name: Str<24> = m.name.as_str().into();
+        for n in 2..=9 {
+            if !named(&name) {
+                break;
+            }
+            name = text!("{} {n}", m.name.as_str());
+        }
+        let category = words.categories.iter().position(|c| *c == m.category.as_str()).unwrap_or(3) as u8;
+        let mut new = Project { uses: m.uses, ..Project::new(&name) };
+        new.head = Program { foreign: false, in_launcher: true, icon: p.icon, category, ..new.head };
+        new.list_uses();
+        rune.shelf.add(organiser, new, [text].into_iter())
     }
     fn duplicate_program(&mut self, id: u32) -> Option<u32> {
         let Self { rune, organiser, .. } = self;

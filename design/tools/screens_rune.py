@@ -174,7 +174,27 @@ def new_project(c):
         c.text(62, y + 23, b, "small")
         c.text(232, y + 9, f"{n} lines", "small", align="r")
         c.dots(8, y, 224)
-    ui.bar(c, ("Create", {"default": True}), "Cancel", right=("Read it",))
+    ui.bar(c, ("Create", {"default": True}), "Samples", right=("Read it",))
+
+
+@screen("r02b-samples", "Samples. Whole apps that come with HandOS; each becomes an app of the owner's own.", RUNE)
+def samples(c):
+    from pathlib import Path
+    from PIL import Image
+    ui.title(c, "Samples", back=True)
+    apps = Path(__file__).resolve().parents[2] / "apps"
+    rows = (("tip", "Tip", "Divides a bill"), ("habits", "Habits", "Ticks for every day, and for how long"), ("weather", "Weather", "From a server that you choose"),
+            ("track", "Track", "How far, how long and how fast"), ("mines", "Mines", "A game: find the fields without one"))
+    for i, (f, a, b) in enumerate(rows):
+        y = TOP + i * 42
+        c.icon(Image.frombytes("1", (32, 32), bytes(v ^ 255 for v in (apps / f / "icon.bin").read_bytes())).convert("L"), 8, y + 5)
+        c.text(50, y + 9, a, "uib")
+        if a in ("Habits", "Tip", "Weather"):
+            c.text(232, y + 9, "Yours", "small", align="r")
+        c.text(50, y + 25, b, "small")
+        c.dots(8, y + 41, 224)
+    c.para(8, TOP + 5 * 42 + 10, "Each becomes an app of your own, in Home. Here in Rune you can read and change it.", 224, "small", 13)
+    ui.bar(c, "Add")
 
 
 # -- The editor ----------------------------------------------------------------
@@ -785,7 +805,7 @@ def received(c, keep="Keep", whence="Sam Bright, by mesh, 10:39", no="Delete"):
     c.dots(8, y, 224)
     c.para(8, y + 9, "Together: it could tell tides.example.org where you are.", 224, lead=15)
     c.rect(0, y + 44, W, 1)
-    c.para(8, y + 53, "Nobody has checked this app. It is 22 lines long. While it is open, your vault and private notes stay locked. You are asked again when it first wants something.", 224, "small", 13)
+    c.para(8, y + 53, "Nobody has checked this app. It is 22 lines long. While it is open, your vault and what is private stay locked. You are asked again when it first wants something.", 224, "small", 13)
     ui.bar(c, ("Read it", {"default": True}), keep, right=(no,))
 
 

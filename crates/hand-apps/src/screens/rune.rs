@@ -7,6 +7,7 @@ use super::parts::{restore_list, save_list};
 use super::rune_app::NOT_OPEN;
 use crate::screen::{Cx, Gone, Message, Nav, Notice, Reply, Resume, Screen};
 use crate::services::{Moment, RunState, Standing};
+use hand_samples::SAMPLES;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
@@ -75,6 +76,7 @@ mod command {
     pub const DELETE: u16 = 7;
     pub const NEW: u16 = 8;
     pub const REFERENCE: u16 = 9;
+    pub const SAMPLES: u16 = 10;
 }
 
 #[derive(Default)]
@@ -157,7 +159,11 @@ impl Screen for Projects {
         let s = cx.s;
         if self.at(cx) == 0 {
             // Otherwise a menu has no room for what has a button already.
-            m.item(s.new, 'N', command::NEW).item(s.reference, 'L', command::REFERENCE);
+            m.item(s.new, 'N', command::NEW).item(s.samples, 'S', command::SAMPLES).item(
+                s.reference,
+                'L',
+                command::REFERENCE,
+            );
             return;
         }
         m.item(s.run, 'R', command::RUN)
@@ -184,6 +190,7 @@ impl Screen for Projects {
             },
             Message::Command(command::NEW) => return Nav::Go(Id::NewProject, 0),
             Message::Command(command::REFERENCE) => return Nav::Go(Id::Reference, 0),
+            Message::Command(command::SAMPLES) => return Nav::Go(Id::Samples, 0),
             Message::Command(command::RENAME) => return Nav::Go(Id::RenameProject, id),
             Message::Command(command::VERSIONS) => return Nav::Go(Id::Versions, id),
             Message::Command(command::ADD) => return Nav::Go(Id::AddApp, id),
@@ -279,14 +286,77 @@ impl Screen for NewProject {
         }
         let mut bar = ui.bar();
         let create = bar.left(Button::new(s.create).enter());
-        let cancel = bar.left(s.cancel);
+        let samples = bar.left(s.samples);
         // It can be read in the editor; without a change it costs nothing.
         let read = bar.right(s.read_it);
         match () {
             () if create || read => self.create(cx),
-            () if cancel => Nav::Back,
+            () if samples => Nav::Replace(Id::Samples, 0),
             () => Nav::Stay,
         }
+    }
+
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        m.item(cx.s.samples, 'S', command::SAMPLES);
+    }
+
+    fn message(&mut self, _: &mut Cx<'_>, m: Message) -> Nav {
+        if m == Message::Command(command::SAMPLES) { Nav::Replace(Id::Samples, 0) } else { Nav::Stay }
+    }
+}
+
+/// `r02b-samples`: whole apps to begin with, or only to use.
+#[derive(Default)]
+pub struct Samples {
+    list: ListState,
+}
+
+impl Screen for Samples {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        const TILE: i32 = 42;
+        let s = cx.s;
+        ui.title_back(s.samples);
+        let area = Rect::new(0, CONTENT.y, CONTENT.w, TILE * SAMPLES.len() as i32);
+        let mut event = ui.autofocus().list(area, TILE, SAMPLES.len(), &mut self.list, |c, r, i, on| {
+            let Some(app) = SAMPLES.get(i) else { return };
+            let (name, ink) = (app.says("name"), if on { Ink::White } else { Ink::Black });
+            if on {
+                c.fill(r, Ink::Black);
+            }
+            crate::workshop::draw_icon(c, 8, r.y + 5, app.icon, ink);
+            c.text(50, r.y + 9, name, &UI_BOLD, ink);
+            let have = (0..cx.sys.programs()).filter_map(|i| cx.sys.program(i)).any(|p| !p.foreign && p.name == name);
+            if have {
+                c.text_right(232, r.y + 9, s.sample_yours, &SMALL, ink);
+            }
+            c.text_fit(50, r.y + 25, 182, s.sample_about.get(i).copied().unwrap_or(""), &SMALL, ink);
+            if !on {
+                c.dots(8, r.bottom() - 1, 224, Ink::Black);
+            }
+        });
+        ui.c.paragraph(8, area.bottom() + 10, 224, 13, s.samples_note, &SMALL, Ink::Black);
+        if ui.bar().left(s.sample_add) {
+            event = Some(ListEvent::Open(self.list.sel()));
+        }
+        if let Some(ListEvent::Open(i)) = event {
+            let id = cx.sys.take_sample(i);
+            match id.and_then(|id| cx.sys.program_by(id)) {
+                Some(p) => {
+                    let [a, b] = s.sample_added;
+                    cx.toast(&(text!("{a}{}{b}", p.name) as Str<48>));
+                }
+                None => cx.toast(s.sample_not_now),
+            }
+        }
+        Nav::Stay
+    }
+
+    fn save(&self) -> Resume {
+        save_list(&self.list, 0, 0)
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.list = restore_list(r);
     }
 }
 

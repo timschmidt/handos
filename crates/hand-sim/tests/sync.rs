@@ -228,7 +228,7 @@ fn both_sides_get_what_is_new() {
     d.pair();
     let open = d.note("From the device\nx");
     let secret = d.note("Hidden\ny");
-    assert!(d.s.stage.sys.set_private(secret, true));
+    assert!(d.s.stage.sys.set_private(Record::Note, secret, true));
     d.write("Notes/here.md", "From the folder\ny");
     let event = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:x\r\nBEGIN:VEVENT\r\nUID:a@b\r\nSUMMARY:Tide\r\n\
                  DTSTART:20261224T150000Z\r\nDTEND:20261224T160000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n\
@@ -420,7 +420,7 @@ fn an_older_tool_and_this_one_take_turns() {
     d.tool = old.clone();
     d.pair();
     let secret = d.note("Hidden");
-    assert!(d.s.stage.sys.set_private(secret, true));
+    assert!(d.s.stage.sys.set_private(Record::Note, secret, true));
     d.write("Notes/0.md", "Here 0");
     for (i, tool) in [&old, handsync(), &old, handsync(), handsync(), &old].into_iter().enumerate() {
         d.tool = tool.into();

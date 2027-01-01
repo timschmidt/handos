@@ -22,8 +22,8 @@ use crate::screens::pin::what;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{
-    CardFault, DateTime, Erased, Feature, Flag, Lock, LockStyle, Pairing, Pref, Radio, SyncNews, System, is_missed,
-    large, movement, unread,
+    CardFault, DateTime, Erased, Feature, Flag, Lock, LockStyle, Pairing, Pref, Radio, Record, SyncNews, System,
+    is_missed, large, movement, unread,
 };
 use crate::strings::{EN, Strings, figures, time};
 use crate::usage::{Front, Usage};
@@ -443,8 +443,8 @@ impl Shell {
             self.tools.forget_clip();
         }
         self.tools.forget_steps();
-        // The first line of a note that has become private since.
-        for r in self.recent.iter_mut().filter(|r| r.entry.id == Id::NoteEdit) {
+        // The name of a record that has become private since.
+        for r in self.recent.iter_mut().filter(|r| record_of(r.entry.id).is_some()) {
             r.place.wipe();
         }
     }
@@ -1262,7 +1262,14 @@ impl Shell {
                 self.message(sys, m, now);
             }
             Nav::Switch(i) => {
-                let Some(e) = self.recent.get(..self.recents).and_then(|r| r.get(i)).map(|r| r.entry) else { return };
+                let Some(r) = self.recent.get(..self.recents).and_then(|r| r.get(i)).copied() else { return };
+                let mut e = r.entry;
+                // Deleted since, by a computer or from another page: then the app
+                // opens as it does from Home.
+                if is_lost(sys, e.id, e.arg) {
+                    let Some((id, arg)) = launcher::screen(r.app) else { return };
+                    e = Entry { id, arg, resume: Resume::default() };
+                }
                 if self.is_barred(sys, e.id, e.arg) {
                     return;
                 }
@@ -1321,7 +1328,11 @@ impl Shell {
     fn forget_gone(&mut self, sys: &dyn System) {
         let mut kept = 0;
         for i in 0..self.recents {
-            let r = self.recent[i];
+            let mut r = self.recent[i];
+            if is_lost(sys, r.entry.id, r.entry.arg) {
+                // Nor does the name of what was deleted stand there any more.
+                r.place = Str::new();
+            }
             if launcher::program(r.app).is_none_or(|id| sys.program_by(id).is_some()) {
                 self.recent[kept] = r;
                 kept += 1;
@@ -1601,13 +1612,37 @@ fn event<'a>(st: &'a mut UiState, status: &'a Status, input: Input, now: u64, tu
 
 /// The page of an entry that is deleted.
 fn is_gone(sys: &dyn System, id: Id, arg: u32) -> bool {
+    // A private one that is locked is still there.
+    record_of(id).is_some_and(|what| sys.is_private(what, arg).is_none())
+}
+
+/// The same for all that the switcher may lead to, also what its page deals with
+/// itself while it is open.
+fn is_lost(sys: &dyn System, id: Id, arg: u32) -> bool {
+    let no_program = || sys.program_by(arg).is_none();
     match id {
-        Id::NoteEdit => sys.note_head(arg).is_none(),
-        Id::EventEdit => sys.times(arg).is_none(),
-        Id::TaskEdit => sys.task(arg).is_none(),
-        Id::ContactCard | Id::ContactEdit => sys.contact(arg).is_none(),
-        _ => false,
+        Id::Conversation => sys.chat(arg).is_none(),
+        Id::Letter => sys.letter_chat(arg).and_then(|c| sys.chat(c)).is_none(),
+        Id::Channel => sys.channel_by_id(arg).is_none(),
+        Id::WakeEdit => (0..).map_while(|i| sys.wake(i)).all(|w| w.id != arg),
+        Id::Secret => sys.is_open(Lock::Vault) && sys.secret_by_id(arg).is_none(),
+        Id::HostEdit => arg > 0 && sys.host_form(arg as usize - 1).is_none(),
+        Id::RenameProject | Id::Versions | Id::Code | Id::GoTo | Id::Output | Id::AppPage | Id::AppAccess => {
+            no_program()
+        }
+        _ => is_gone(sys, id, arg),
     }
+}
+
+/// What kind of record this is the page of.
+fn record_of(id: Id) -> Option<Record> {
+    Some(match id {
+        Id::NoteEdit => Record::Note,
+        Id::EventEdit | Id::EventRepeat => Record::Event,
+        Id::TaskEdit | Id::TaskRepeat => Record::Task,
+        Id::ContactCard | Id::ContactEdit | Id::ContactShare => Record::Contact,
+        _ => return None,
+    })
 }
 
 /// Nothing was entered into what this screen was opened for with New: then

@@ -16,7 +16,7 @@ At the lower right you can choose what Home shows: **All**, **Organiser**, **Com
 
 ## Everywhere at once
 
-**Find** looks through apps, contacts, events, tasks, notes, messages, and the names on your maps.
+**Find** looks through apps, the pages of **Settings**, contacts, events, tasks, notes, messages, and the names on your maps.
 
 ![Find](../../design/screens/07-find.png)
 
@@ -24,13 +24,15 @@ At the lower right you can choose what Home shows: **All**, **Organiser**, **Com
 2. Type a part of a name or of a word. The list follows while you type; if there are more than fit, it says so.
 3. `⏎` opens the first line. For another one tap it, or press `mic` twice and go down with `D`.
 
-The choice at the lower right, **All apps** at first, keeps the search to one kind of thing. Private notes are found only while they are open. **Find** does not look into settings, books, or files on the card.
+The choice at the lower right, **All apps** at first, keeps the search to one kind of thing. Private notes are found only while they are open. **Find** does not look into books or files on the card.
 
 ## In a map
 
 Maps has a search of its own, behind the magnifier: towns, streets, peaks, huts. See [Maps](maps.md).
 
 ## In Settings
+
+Type what you want to change into **Find**: “volume” leads to **Sound & haptics**, “wifi” to **Wi-Fi**. Some other words for the same thing work too, such as “brightness” or “battery”.
 
 These are the pages that people look for:
 
@@ -45,7 +47,7 @@ These are the pages that people look for:
 | switch the motor off | **Sound & haptics**, **Vibrate**. An alarm is then heard in headphones at best, and says so when you set it |
 | calm the picture while you scroll, or save some battery | **Display**, **Movement**: **15 fps** draws half as often, **Off** turns whole pages |
 | read larger letters | **Display**, **Rows**: **Large**. **Large text** in **Access** is the same switch |
-| see the version | **About** |
+| see the version, the room that is left, and for how long the device has been running | **About** |
 
 ![Settings](../../design/screens/09-settings.png)
 

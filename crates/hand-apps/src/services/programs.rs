@@ -157,6 +157,9 @@ pub trait Programs {
     /// `None` when there is no room for another one.
     fn create_program(&mut self, name: &str, source: &str) -> Option<u32>;
     fn duplicate_program(&mut self, id: u32) -> Option<u32>;
+    /// Makes one of `hand_samples::SAMPLES` an app of the owner's, in the
+    /// launcher. `None` without room for it, or while a book needs the memory.
+    fn take_sample(&mut self, i: usize) -> Option<u32>;
     fn trash_program(&mut self, id: u32);
     /// Out of the trash. False if there is no room for one more.
     fn restore_program(&mut self, id: u32) -> bool;

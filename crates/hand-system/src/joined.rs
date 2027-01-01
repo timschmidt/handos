@@ -93,6 +93,8 @@ pub struct Joined<'m, F: NorFlash, R> {
     turns: Turns,
     mail_problem: Option<hand_pim::store::Error>,
     mixed: RefCell<Mixed>,
+    /// This contact is to be written to the card.
+    pub(crate) contact_out: Option<u32>,
 }
 
 /// The settings and hosts in flash, and what is still to be written.
@@ -207,6 +209,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             turns: Turns::default(),
             mail_problem: None,
             mixed: RefCell::new(Mixed::NEW),
+            contact_out: None,
         }
     }
 
@@ -244,6 +247,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.care.set_card(there);
         self.updates.set_card();
         self.rune.set_card(self.words);
+        self.contact_out = None;
         self.vpn.set_card(there, self.words);
         self.folder.set_card(there);
         self.reader.set_card(there);
@@ -270,7 +274,11 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
                 return done;
             }
         }
-        if self.care.step(card, self.words).await || self.app_step(card).await || self.vpn_step(card).await {
+        if self.care.step(card, self.words).await
+            || self.app_step(card).await
+            || self.contact_step(card).await
+            || self.vpn_step(card).await
+        {
             return Work::Changed;
         }
         if self.care.is_ending() {
@@ -910,6 +918,9 @@ forward!(organiser: Records {
     set_category(what: Record, id: u32, i: Option<u8>);
     show_category(what: Record, i: Option<u8>);
     &shown_category(what: Record) -> Option<u8>;
+    &is_private(what: Record, id: u32) -> Option<bool>;
+    set_private(what: Record, id: u32, on: bool) -> bool;
+    &hides(what: Record) -> bool;
 });
 
 impl<F: NorFlash, R: Rest> Trash for Joined<'_, F, R> {
@@ -957,6 +968,7 @@ forward!(organiser: Agenda {
     &times(id: u32) -> Option<Times>;
     set_times(id: u32, t: Times);
     take_out(id: u32, day: Day) -> Option<u32>;
+    split(id: u32, day: Day) -> Option<u32>;
     leave_out(id: u32, day: Day);
     = fn alarm(&self) -> Option<Alarm> {
         self.alarm_shown()
@@ -973,7 +985,15 @@ forward!(organiser: Contacts {
     &contacts() -> usize;
     &contact_row(i: usize) -> Option<ContactRow>;
     set_contact(id: u32, c: &Contact);
-    = fn contact(&self, id: u32) -> Option<Contact> {
+    contact_code(id: u32) -> Option<ContactCode<'_>>;
+    = fn save_contact(&mut self, id: u32) -> bool {
+        let ready = self.folder.has_card() && self.contact_out.is_none();
+        if ready {
+            self.contact_out = Some(id);
+        }
+        ready
+    }
+    fn contact(&self, id: u32) -> Option<Contact> {
         let mut c = self.organiser.contact(id)?;
         let mesh = self.organiser.mesh_of(id).and_then(|m| self.talk.whose_key(&parse_key(&m)?));
         if let Some((chat, heard)) = mesh {
@@ -996,7 +1016,6 @@ forward!(organiser: Notes {
     &notes() -> usize;
     &note(i: usize) -> Option<NoteHead>;
     &note_head(id: u32) -> Option<NoteHead>;
-    set_private(id: u32, on: bool) -> bool;
     set_note_category(id: u32, i: Option<u8>);
     note_text(id: u32) -> Option<&mut dyn TextBuf>;
     add_note() -> u32;
@@ -1139,6 +1158,7 @@ forward!(rest: Device {
     &now() -> DateTime;
     &knows_time() -> bool;
     &version() -> &str;
+    &build() -> u32;
     &started() -> u8;
     &built(f: Feature) -> bool;
     &flag(f: Flag) -> bool;
@@ -1146,7 +1166,10 @@ forward!(rest: Device {
     act(a: Action);
     set_usb(u: UsbUse);
     &on_usb() -> bool;
-    = fn setting(&self, page: usize) -> Str<32> {
+    = fn minutes_up(&self) -> u32 {
+        u32::try_from(self.ms / 60_000).unwrap_or(u32::MAX)
+    }
+    fn setting(&self, page: usize) -> Str<32> {
         const SECURITY: usize = 5;
         const STORAGE: usize = 6;
         const VPN: usize = 13;

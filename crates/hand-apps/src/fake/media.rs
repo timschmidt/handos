@@ -95,6 +95,12 @@ const PAGE: [&str; 10] = [
 ];
 
 impl Media {
+    /// The text of a sample app.
+    pub(super) fn unpack(&mut self, s: &hand_samples::Sample) -> Option<&str> {
+        self.room.forget();
+        s.text(self.room.bytes())
+    }
+
     pub fn new() -> Self {
         Self {
             track: None,

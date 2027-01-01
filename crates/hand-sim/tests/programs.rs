@@ -578,7 +578,7 @@ fn private_records_are_for_ones_own_apps_only() {
     let hidden = note(sys, "Hidden");
     sys.set_code("", LockStyle::Pin, "2468", false);
     s.wait(300);
-    assert!(s.stage.sys.set_private(hidden, true));
+    assert!(s.stage.sys.set_private(Record::Note, hidden, true));
     let hidden = i64::from(hidden);
     let change = Entry::Note { id: hidden, title: "Mine", text: "" };
 

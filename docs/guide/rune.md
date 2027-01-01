@@ -17,6 +17,7 @@ The other templates are worth a look later: a list to tick, a drawing, a timer, 
 | Keys | What they do |
 |---|---|
 | `sym` `N` | **New**, while the list is empty; later there is a button |
+| `sym` `S` | **Samples**: apps that come with HandOS |
 | `sym` `R` | **Run** |
 | `sym` `D` | **Duplicate**, before you try something daring |
 | `sym` `E` | **Rename…** |
@@ -118,6 +119,34 @@ An app that does not let you go: press `sym`, then hold `⌫`. Or hold its name 
 ## Giving an app away
 
 On the page **About, access…** of an app of yours, `sym` `S` is **Save to card**. It writes a file into the folder `Apps`: the text of the app, its name and its picture, and what it may ask for. What the app has saved is not in it. What you wrote into the text yourself is, so look for names and passwords there. The app has to have run once since you last changed it.
+
+## Apps that come with HandOS
+
+Five small apps are in the firmware. In the app **Rune** press `sym` `S` for **Samples** while the list is empty; later it is a button of the page **New**. Choose one and press `⏎`: it is in Home then, and it is yours, with its whole text. Change what you like. If it goes wrong, delete it and take a fresh one.
+
+![Samples](../../design/screens/r02b-samples.png)
+
+| App | What it does |
+|---|---|
+| Tip | Divides a bill among several people, and rounds as you wish. |
+| Habits | You tick what you did today. It says for how long you have kept it up. |
+| Weather | Now and the next days, from a server that you name. |
+| Track | Measures a walk while it is open, and reads tracks in GPX from files that you give it. |
+| Mines | The game with the hidden mines, by finger or keys. |
+
+An app asks before it uses your position or the network, as any other does.
+
+### The server for Weather
+
+No server is built in, so that nobody learns where you are without your choice. Under its button Set up you type the name of one that answers as the free program Open-Meteo does, and that has a certificate:
+
+| You have | You type |
+|---|---|
+| Open-Meteo on a server of your own | `weather.example.org` |
+| The same under another path | `example.org/weather` |
+| A service that wants a key | `weather.example.org?apikey=your-key` |
+
+It asks only when you press Update. The server learns the place, rounded to about 10 km, and your internet address. What it has to answer stands in [the folder of the app](../../apps/weather/README.md).
 
 ## Going on
 

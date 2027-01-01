@@ -371,6 +371,13 @@
   "grey": false
  },
  {
+  "id": "22e-repeat",
+  "group": "Organiser",
+  "note": "A rule of one's own: how often, on which days, until when. Each change holds at once, and the sentence says all of it. For months and years the days give way to one line: the date, or the fourth or last of its weekday.",
+  "black": 0.091,
+  "grey": false
+ },
+ {
   "id": "23-contacts",
   "group": "Organiser",
   "note": "Contacts. Typing filters at once: the look-up line is always ready. A star marks a favourite, and the order stays that of the names. Right column: how to reach them.",
@@ -399,6 +406,13 @@
   "grey": false
  },
  {
+  "id": "24d-share",
+  "group": "Organiser",
+  "note": "A contact as a QR code. The camera of a phone reads it from the paper, and nothing is sent.",
+  "black": 0.21,
+  "grey": false
+ },
+ {
   "id": "25-tasks",
   "group": "Organiser",
   "note": "Tasks. Space ticks the focused one. A dot marks what is late.",
@@ -415,7 +429,7 @@
  {
   "id": "26-notes",
   "group": "Organiser",
-  "note": "Notes. First line is the title. A lock marks private notes: listed as \u201cPrivate\u201d until unlocked.",
+  "note": "Notes. First line is the title. A lock marks private ones, here as in the other three apps: listed as \u201cPrivate\u201d until unlocked.",
   "black": 0.172,
   "grey": false
  },
@@ -1227,7 +1241,7 @@
  {
   "id": "81-pin",
   "group": "System",
-  "note": "The PIN, for the lock screen, the vault and private notes. Number keys type without alt. After a wrong one it says so; with \"Erase after 10 wrong\" it also counts what is left.",
+  "note": "The PIN, for the lock screen, the vault and what is private. Number keys type without alt. After a wrong one it says so; with \"Erase after 10 wrong\" it also counts what is left.",
   "black": 0.142,
   "grey": false
  },
@@ -1277,7 +1291,7 @@
   "id": "87-security",
   "group": "Settings pages",
   "note": "Security. Everything here asks for the PIN first.",
-  "black": 0.075,
+  "black": 0.076,
   "grey": false
  },
  {
@@ -1402,8 +1416,8 @@
  {
   "id": "93-about",
   "group": "Settings pages",
-  "note": "About. The board and every part it found, so that a missing one is no riddle.",
-  "black": 0.096,
+  "note": "About. What runs here, how much room is left, and where the guide is.",
+  "black": 0.105,
   "grey": false
  },
  {
@@ -1446,6 +1460,13 @@
   "group": "Settings pages",
   "note": "A part that answers by itself. It has passed when it has shown that it works.",
   "black": 0.058,
+  "grey": false
+ },
+ {
+  "id": "93h-parts",
+  "group": "Settings pages",
+  "note": "The board and every part it found, so that a missing one is no riddle.",
+  "black": 0.085,
   "grey": false
  },
  {
@@ -1515,7 +1536,14 @@
   "id": "r02-new-project",
   "group": "Rune",
   "note": "A new project. A name and a shape to start from; every template runs as it is. A name nobody typed is taken from the template; it is marked, so the first letter replaces it.",
-  "black": 0.139,
+  "black": 0.14,
+  "grey": false
+ },
+ {
+  "id": "r02b-samples",
+  "group": "Rune",
+  "note": "Samples. Whole apps that come with HandOS; each becomes an app of the owner's own.",
+  "black": 0.102,
   "grey": false
  },
  {
@@ -1704,7 +1732,7 @@
   "id": "r24b-update",
   "group": "Rune",
   "note": "A newer edition of an app that is here. Update stands where Keep was and asks first. HandOS says whether the same author is proven; only then do the old permissions stay.",
-  "black": 0.181,
+  "black": 0.182,
   "grey": false
  },
  {

@@ -63,6 +63,14 @@ pub trait Records {
     /// Lists only this category from now on.
     fn show_category(&mut self, what: Record, i: Option<u8>);
     fn shown_category(&self, what: Record) -> Option<u8>;
+    /// Whether only the PIN opens it. `None` if it is deleted.
+    fn is_private(&self, what: Record, id: u32) -> Option<bool>;
+    /// Keeps all that is in it secret, or no longer. False without a PIN, or
+    /// while [`Lock::Notes`](super::Lock) is shut.
+    fn set_private(&mut self, what: Record, id: u32, on: bool) -> bool;
+    /// Lists leave private ones out as long as they are locked, and there are
+    /// some. Where a list has a line for them anyway this is false.
+    fn hides(&self, what: Record) -> bool;
 }
 
 /// What can lie in the trash. The numbers are those of `Strings::trash_kinds`.
@@ -123,6 +131,96 @@ pub trait Trash {
     fn trash_on_card(&self) -> u64;
 }
 
+/// What a rule counts in.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Unit {
+    Day,
+    #[default]
+    Week,
+    Month,
+    Year,
+}
+
+/// Which day of a month or a year: each is told by the first day.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Spot {
+    /// The 24th. Months without that day are left out.
+    #[default]
+    Date,
+    /// The fourth Thursday.
+    Nth,
+    /// The last Thursday.
+    Last,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Until {
+    #[default]
+    Never,
+    /// The last day on which it may be.
+    Day(Day),
+    /// So many times in all, with those that were left out.
+    Times(u16),
+}
+
+/// A rule by which something comes back, as its owner can make it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Cycle {
+    pub unit: Unit,
+    /// Each, or only every second or third one.
+    pub every: u16,
+    /// Of weeks: the days, bit 0 is Monday. None: that of the first day.
+    pub days: u8,
+    /// Of months and years.
+    pub spot: Spot,
+    pub until: Until,
+}
+
+/// Days, weeks or so from one time to the next, at most.
+pub const MOST_CYCLES: u16 = 999;
+/// The most times that it can be.
+pub const MOST_TIMES: u16 = 9999;
+
+const MONDAY_TO_FRIDAY: u8 = 0b1_1111;
+
+/// Which one of its weekday a day is in its month, from 1 on, and whether it
+/// is the last.
+#[must_use]
+pub fn place_in_month(day: Day) -> (u8, bool) {
+    let t = DateTime::at(Moment { day, minute: 0 });
+    let week_later = DateTime::at(Moment { day: day.saturating_add(7), minute: 0 });
+    (t.day.div_ceil(7), week_later.month != t.month)
+}
+
+fn bit(day: Day) -> u8 {
+    1 << super::weekday(day)
+}
+
+impl Cycle {
+    const fn of(unit: Unit, every: u16, days: u8) -> Self {
+        Self { unit, every, days, spot: Spot::Date, until: Until::Never }
+    }
+
+    /// The days of the week that it is on, if it begins on `first`.
+    #[must_use]
+    pub fn on(&self, first: Day) -> u8 {
+        if self.days == 0 { bit(first) } else { self.days }
+    }
+
+    /// As one of the usual ones, if it says the same.
+    #[must_use]
+    pub fn repeat(mut self, first: Day) -> Repeat {
+        self.every = self.every.max(1);
+        if self.unit != Unit::Week || self.days == bit(first) {
+            self.days = 0;
+        }
+        if matches!(self.unit, Unit::Day | Unit::Week) {
+            self.spot = Spot::Date;
+        }
+        Repeat::ALL.into_iter().find(|r| r.cycle() == Some(self)).unwrap_or(Repeat::Own(self))
+    }
+}
+
 /// How often something comes back.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Repeat {
@@ -134,14 +232,66 @@ pub enum Repeat {
     Fortnightly,
     Monthly,
     Yearly,
+    /// By a rule of the owner's own, which is none of those above.
+    Own(Cycle),
     /// A rule from elsewhere that these words cannot say. It is kept.
     Other,
 }
 
 impl Repeat {
-    /// Those that can be chosen, in the order of `Strings::repeats`.
+    /// Those that can be chosen at once, in the order of `Strings::repeats`.
     pub const ALL: [Self; 7] =
         [Self::Never, Self::Daily, Self::Weekdays, Self::Weekly, Self::Fortnightly, Self::Monthly, Self::Yearly];
+
+    /// Its line in `Strings::repeats`.
+    #[must_use]
+    pub fn line(self) -> usize {
+        let own = Self::ALL.len();
+        Self::ALL.iter().position(|r| *r == self).unwrap_or(if self == Self::Other { own + 1 } else { own })
+    }
+
+    /// The same as a rule. `None` if it never comes back, or nobody can say how.
+    #[must_use]
+    pub fn cycle(self) -> Option<Cycle> {
+        Some(match self {
+            Self::Never | Self::Other => return None,
+            Self::Daily => Cycle::of(Unit::Day, 1, 0),
+            Self::Weekdays => Cycle::of(Unit::Week, 1, MONDAY_TO_FRIDAY),
+            Self::Weekly => Cycle::of(Unit::Week, 1, 0),
+            Self::Fortnightly => Cycle::of(Unit::Week, 2, 0),
+            Self::Monthly => Cycle::of(Unit::Month, 1, 0),
+            Self::Yearly => Cycle::of(Unit::Year, 1, 0),
+            Self::Own(c) => c,
+        })
+    }
+
+    /// The first day from `day` on that it is on.
+    #[must_use]
+    pub fn first(self, day: Day) -> Day {
+        let days = self.cycle().map_or(0, |c| c.days);
+        (day..day.saturating_add(7)).find(|d| days & bit(*d) != 0).unwrap_or(day)
+    }
+
+    /// The rule and the first day, if that goes from one day to another: what
+    /// was on Monday and Thursday and now begins on a Tuesday is on Tuesday and
+    /// Thursday.
+    #[must_use]
+    pub fn moved(self, from: Day, to: Day) -> (Self, Day) {
+        let Self::Own(mut c) = self else { return (self, self.first(to)) };
+        if c.days != 0 && c.days & bit(to) == 0 {
+            c.days = c.days & !bit(from) | bit(to);
+        }
+        if c.spot == Spot::Last && !place_in_month(to).1 {
+            c.spot = Spot::Nth;
+        } else if c.spot == Spot::Nth && place_in_month(to).0 > 4 {
+            // Most months have no fifth one.
+            c.spot = Spot::Last;
+        }
+        if let Until::Day(d) = &mut c.until {
+            *d = (*d).max(to);
+        }
+        (c.repeat(to), to)
+    }
 }
 
 /// An event on one day, as lists show it.
@@ -158,6 +308,8 @@ pub struct Event {
     pub all_day: bool,
     /// There are more of it on other days.
     pub repeats: bool,
+    /// One that is locked is on no day.
+    pub private: bool,
 }
 
 /// Alarms, in minutes before the start, the nearest first.
@@ -217,6 +369,18 @@ pub struct Times {
     pub alarms: Leads,
 }
 
+impl Times {
+    /// Puts it on another day, and its rule along.
+    pub fn move_to(&mut self, day: Day) {
+        (self.repeat, self.day) = self.repeat.moved(self.day, day);
+    }
+
+    /// Gives it another rule. It begins on the next day that fits.
+    pub fn set_repeat(&mut self, r: Repeat) {
+        (self.repeat, self.day) = (r, r.first(self.day));
+    }
+}
+
 /// The next alarm, or the one that rings.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Alarm {
@@ -240,6 +404,9 @@ pub trait Agenda {
     fn set_times(&mut self, id: u32, t: Times);
     /// Makes what a repeating event is on `day` an event of its own.
     fn take_out(&mut self, id: u32, day: Day) -> Option<u32>;
+    /// Ends a repeating event before `day`, and goes on with a new one from
+    /// there. The id of that, which is the old one if nothing was before it.
+    fn split(&mut self, id: u32, day: Day) -> Option<u32>;
     /// A repeating event does not happen on `day`. [`Records::restore`] with
     /// its id takes this back.
     fn leave_out(&mut self, id: u32, day: Day);
@@ -257,6 +424,8 @@ pub struct ContactRow {
     /// The best way to reach them; empty means by mesh.
     pub reach: Str<32>,
     pub star: bool,
+    /// While it is locked the name is empty.
+    pub private: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -281,6 +450,18 @@ pub trait Contacts {
     fn contact(&self, id: u32) -> Option<Contact>;
     /// Stores the star, the birthday and the category.
     fn set_contact(&mut self, id: u32, c: &Contact);
+    /// The contact as a QR code that phones know. `None` if it is too long even
+    /// without its note, or locked.
+    fn contact_code(&mut self, id: u32) -> Option<ContactCode<'_>>;
+    /// Writes it to the card as a file that other programs know. A notice says
+    /// when it is done. False if there is no card, or it is busy.
+    fn save_contact(&mut self, id: u32) -> bool;
+}
+
+pub struct ContactCode<'a> {
+    pub code: hand_qr::Code<'a>,
+    /// There is a note, and it is in it.
+    pub with_note: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -295,6 +476,8 @@ pub struct Task {
     /// Minutes since midnight of the due day.
     pub remind: Option<u16>,
     pub category: Option<u8>,
+    /// While it is locked the list has an empty title and nothing else.
+    pub private: bool,
 }
 
 pub trait Tasks {
@@ -305,4 +488,52 @@ pub trait Tasks {
     fn set_task(&mut self, id: u32, t: &Task);
     fn show_done(&mut self, show: bool);
     fn shows_done(&self) -> bool;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Thursday 24 December 2026: the fourth Thursday, and not the last.
+    const THURSDAY: Day = 20_811;
+
+    #[test]
+    fn a_rule_that_is_one_of_the_usual_ones_has_its_name() {
+        for r in Repeat::ALL.into_iter().skip(1) {
+            assert_eq!(r.cycle().unwrap().repeat(THURSDAY), r);
+            assert_eq!(Repeat::ALL[r.line()], r);
+        }
+        let week = |every, days| Cycle { every, days, ..Cycle::default() };
+        assert_eq!(week(1, 0b1000).repeat(THURSDAY), Repeat::Weekly);
+        assert_eq!(week(0, 0).repeat(THURSDAY), Repeat::Weekly);
+        assert_eq!(week(1, 0b0100).repeat(THURSDAY), Repeat::Own(week(1, 0b0100)));
+        // What means nothing for the unit is forgotten.
+        let day = Cycle { unit: Unit::Day, every: 1, days: 3, spot: Spot::Last, until: Until::Never };
+        assert_eq!(day.repeat(THURSDAY), Repeat::Daily);
+        let own = Cycle { until: Until::Times(3), ..day }.repeat(THURSDAY);
+        assert!(own.line() == 7 && Repeat::Other.line() == 8, "{own:?}");
+    }
+
+    #[test]
+    fn a_rule_goes_along_with_its_first_day() {
+        let own = |days, spot, until| {
+            let unit = if days == 0 { Unit::Month } else { Unit::Week };
+            Repeat::Own(Cycle { unit, every: 2, days, spot, until })
+        };
+        // Monday and Thursday, from a Thursday to the Tuesday after.
+        let r = own(0b1001, Spot::Date, Until::Never);
+        assert_eq!(r.moved(THURSDAY, THURSDAY + 5), (own(0b0011, Spot::Date, Until::Never), THURSDAY + 5));
+        assert_eq!(r.moved(THURSDAY, THURSDAY + 4), (r, THURSDAY + 4));
+        // The 31st is the last Thursday, and the fifth.
+        let (nth, last) = (own(0, Spot::Nth, Until::Never), own(0, Spot::Last, Until::Never));
+        assert_eq!((place_in_month(THURSDAY), place_in_month(THURSDAY + 7)), ((4, false), (5, true)));
+        assert_eq!(nth.moved(THURSDAY, THURSDAY + 7).0, last);
+        assert_eq!(last.moved(THURSDAY + 7, THURSDAY).0, nth);
+        // It never ends before it begins: then it would be nowhere.
+        let r = own(0, Spot::Date, Until::Day(THURSDAY + 1));
+        assert_eq!(r.moved(THURSDAY, THURSDAY + 9).0, own(0, Spot::Date, Until::Day(THURSDAY + 9)));
+        // On weekdays, from a Saturday on: it begins on the Monday.
+        assert_eq!(Repeat::Weekdays.moved(THURSDAY, THURSDAY + 2), (Repeat::Weekdays, THURSDAY + 4));
+        assert_eq!(Repeat::Weekly.moved(THURSDAY, THURSDAY + 2), (Repeat::Weekly, THURSDAY + 2));
+    }
 }

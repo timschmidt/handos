@@ -1,6 +1,6 @@
 //! What a screen is, and how screens follow each other.
 
-use crate::services::{Day, Feature, Lock, Moment, Pref, Record, System, Task, Waste, day_number};
+use crate::services::{Day, Feature, Lock, Moment, Pref, Record, Repeat, System, Task, Waste, day_number};
 use crate::strings::{Strings, figures, time};
 use crate::usage::Use;
 use hand_ui::{Image, Menu, Rect, Str, Switch, TextTools, Ui, text};
@@ -159,11 +159,13 @@ pub enum Gone {
     Bookmark,
     /// Chosen in the list of the trash.
     Thrown(Waste, u32),
-    /// Not gone but ticked: a task, and when it was due.
+    /// Not gone but ticked: a task, and when it was due. One that comes so many
+    /// times has one less since.
     Tick {
         id: u32,
         due: Option<Day>,
         remind: Option<u16>,
+        repeat: Repeat,
     },
     // Of these only the last one can come back, and each has its own toast.
     Host,
@@ -206,9 +208,9 @@ impl Gone {
             Self::Program(id) => return sys.bring_back(Waste::Program, id),
             Self::File(id) => return sys.restore_file(id),
             Self::Secret(id) => sys.restore_secret(id),
-            Self::Tick { id, due, remind } => {
+            Self::Tick { id, due, remind, repeat } => {
                 if let Some(t) = sys.task(id) {
-                    sys.set_task(id, &Task { done: false, due, remind, ..t });
+                    sys.set_task(id, &Task { done: false, due, remind, repeat, ..t });
                 }
             }
             Self::Host => sys.restore_host(),

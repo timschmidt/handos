@@ -140,11 +140,11 @@ fn read(code: &Code) -> (u8, u8, Vec<u8>) {
 
 #[test]
 fn what_is_written_is_read() {
-    let (mut work, mut code) = ([0; WORK], Code::NEW);
+    let (mut work, mut room) = ([0; WORK], [0xa5; ROOM]);
     let (mut masks, mut levels, mut last) = ([0; 8], [0; 4], 0);
     for n in 0..=MAX_BYTES {
         let text: Vec<u8> = (0..n).map(|i| (i * 7 + n * 13) as u8 ^ (i >> 3) as u8).collect();
-        assert!(encode(&text, &mut work, &mut code), "{n}");
+        let code = encode(&text, &mut work, &mut room).unwrap();
         let (level, mask, got) = read(&code);
         assert_eq!(got, text, "{n}");
         assert!(code.side() >= last && code.side() % 4 == 1);
@@ -154,20 +154,21 @@ fn what_is_written_is_read() {
     }
     assert!(last == MAX_SIDE && masks.iter().all(|n| *n > 0), "{masks:?}");
     assert!(levels[0] > 40 && levels[1] > 600 && levels[2..] == [0, 0], "{levels:?}");
-    // Too much leaves nothing.
-    assert!(!encode(&[b'a'; MAX_BYTES + 1], &mut work, &mut code));
-    assert_eq!(code.side(), 0);
-    assert!(!encode(b"a", &mut work[1..], &mut code) && encode(b"", &mut work, &mut code));
-    code = Code::NEW;
-    assert!(!code.is_black(0, 0) && !code.is_black(usize::MAX, usize::MAX));
+    assert!(encode(&[b'a'; MAX_BYTES + 1], &mut work, &mut room).is_none());
+    assert!(encode(b"a", &mut work[1..], &mut room).is_none());
+    assert!(encode(b"a", &mut work, &mut room[1..]).is_none());
+    let code = encode(b"again", &mut work, &mut room).unwrap();
+    assert!(!code.is_black(code.side(), 0) && !code.is_black(usize::MAX, usize::MAX));
+    assert!(Code::again(&room).is_some_and(|c| read(&c).2 == b"again"));
+    assert!(Code::again(&room[1..]).is_none() && Code::again(&[]).is_none());
 }
 
 /// ZXing 2.2.1 has read this one from a picture, and one of each length beside
 /// it. Nothing may change by accident that only another program would notice.
 #[test]
 fn one_that_another_program_has_read() {
-    let (mut work, mut code) = ([0; WORK], Code::NEW);
-    assert!(encode("HandOS, Grüße".as_bytes(), &mut work, &mut code));
+    let (mut work, mut room) = ([0; WORK], [0xa5; ROOM]);
+    let code = encode("HandOS, Grüße".as_bytes(), &mut work, &mut room).unwrap();
     let row = |y| (0..code.side()).map(|x| if code.is_black(x, y) { '#' } else { '.' }).collect::<String>();
     let got: Vec<String> = (0..code.side()).map(row).collect();
     assert_eq!(got, READ, "{}", got.join("\n"));

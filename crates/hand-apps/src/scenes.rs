@@ -8,10 +8,10 @@
 use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
-    Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Delivery, Drawer, Errand,
-    Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post, Pref,
-    Receiving, Record, Records, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested,
-    Times, Trip, Trouble, UpdateState, Verdict, VpnFile, VpnWay, Wants,
+    Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Cycle, Delivery, Drawer,
+    Errand, Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing,
+    Post, Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System,
+    Tape, Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -46,7 +46,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 246] = [
+pub static SCENES: [(&str, Scene); 250] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -275,6 +275,12 @@ pub static SCENES: [(&str, Scene); 246] = [
         s.tap(100, 104);
         s.keys(&[Key::Right]);
     }),
+    ("22e-repeat", |s| {
+        let until = Until::Day(20_811 + 63);
+        let c = Cycle { every: 2, days: 0b1001, until, ..Cycle::default() };
+        s.sys.set_times(LUNCH, Times { repeat: Repeat::Own(c), ..s.sys.times(LUNCH).unwrap_or_default() });
+        s.open(Id::EventRepeat, LUNCH);
+    }),
     ("22d-next-day", |s| {
         s.open(Id::EventEdit, LUNCH);
         s.tap(100, 104);
@@ -289,6 +295,7 @@ pub static SCENES: [(&str, Scene); 246] = [
         s.now += 6000;
     }),
     ("24-contact", |s| s.open(Id::ContactCard, 4)),
+    ("24d-share", |s| s.open(Id::ContactShare, 4)),
     ("24b-contact-edit", |s| s.open(Id::ContactEdit, 4)),
     ("24c-birthday", |s| {
         s.open(Id::ContactEdit, 4);
@@ -822,6 +829,7 @@ pub static SCENES: [(&str, Scene); 246] = [
     ("92f-update-apps-wait", |s| s.update(UpdateState::AppsWait("0.1.0".into()))),
     ("92g-update-no-key", |s| s.update(UpdateState::NoKey)),
     ("93-about", |s| s.settings(11)),
+    ("93h-parts", |s| s.settings(14)),
     ("93b-licences", |s| {
         s.open(Id::Licences, 0);
     }),
@@ -866,6 +874,10 @@ pub static SCENES: [(&str, Scene); 246] = [
     // 4 Places, 6 Week, 7 the app from someone else.
     ("r01-projects", |s| s.open(Id::Projects, 0)),
     ("r02-new-project", |s| s.open(Id::NewProject, 0)),
+    ("r02b-samples", |s| {
+        s.touch_mode();
+        s.open(Id::Samples, 0);
+    }),
     ("r03-editor", |s| {
         s.open(Id::Code, 1);
         s.caret(".menu(\"Delete\", delete", true);

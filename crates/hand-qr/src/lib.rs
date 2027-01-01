@@ -23,19 +23,27 @@ const MAX_CHECK: usize = 30;
 /// One bit for each square, rows from the top; bit 0 is at the left.
 type Bits = [[u8; 13]; MAX_SIDE];
 
+/// Bytes of memory that a code lies in.
+pub const ROOM: usize = 1 + 13 * MAX_SIDE;
+
 /// A finished code.
-#[derive(Clone)]
-pub struct Code {
+#[derive(Clone, Copy)]
+pub struct Code<'a> {
     side: u8,
-    rows: Bits,
+    rows: &'a Bits,
 }
 
-impl Code {
-    /// None yet.
-    pub const NEW: Self = Self { side: 0, rows: [[0; 13]; MAX_SIDE] };
+impl<'a> Code<'a> {
+    /// The one that [`encode`] has left in this memory. Anything else in it gives
+    /// a picture that means nothing.
+    #[must_use]
+    pub fn again(from: &'a [u8]) -> Option<Self> {
+        let (side, rows) = from.split_first()?;
+        Some(Self { side: *side, rows: rows.as_chunks::<13>().0.first_chunk()? })
+    }
 
-    /// Squares along each side, 21 to [`MAX_SIDE`]; 0 if there is none. Around
-    /// it should be a white margin, four squares wide.
+    /// Squares along each side, 21 to [`MAX_SIDE`]. Around it should be a white
+    /// margin, four squares wide.
     #[must_use]
     pub fn side(&self) -> usize {
         self.side.into()
@@ -44,7 +52,7 @@ impl Code {
     /// Whether a square is black. What is outside is white.
     #[must_use]
     pub fn is_black(&self, x: usize, y: usize) -> bool {
-        get(&self.rows, x, y)
+        get(self.rows, x, y)
     }
 }
 
@@ -235,15 +243,15 @@ impl Writer<'_> {
     }
 }
 
-/// Makes a code of `bytes`. False if they are too many, or `work` is shorter than
-/// [`WORK`]: then `out` is empty. Nothing in `work` matters afterwards, but it holds
-/// what was encoded.
-pub fn encode(bytes: &[u8], work: &mut [u8], out: &mut Code) -> bool {
-    *out = Code::NEW;
-    let Some((words, rest)) = work.split_at_mut_checked(MAX_WORDS) else { return false };
-    let Some((fixed, _)) = rest.as_chunks_mut::<13>().0.split_first_chunk_mut::<MAX_SIDE>() else { return false };
-    let all = (1..=VERSIONS).map(|version| Form { version, level: Level::L });
-    let Some(mut form) = all.into_iter().find(|f| f.fits(bytes.len())) else { return false };
+/// Makes a code of `bytes`. `None` if they are too many, `work` is shorter than
+/// [`WORK`], or `out` than [`ROOM`]. Nothing in `work` matters afterwards, but it
+/// holds what was encoded.
+pub fn encode<'a>(bytes: &[u8], work: &mut [u8], out: &'a mut [u8]) -> Option<Code<'a>> {
+    let (words, rest) = work.split_at_mut_checked(MAX_WORDS)?;
+    let fixed = rest.as_chunks_mut::<13>().0.first_chunk_mut::<MAX_SIDE>()?;
+    let (side, rows) = out.split_first_mut()?;
+    let rows = rows.as_chunks_mut::<13>().0.first_chunk_mut::<MAX_SIDE>()?;
+    let mut form = (1..=VERSIONS).map(|version| Form { version, level: Level::L }).find(|f| f.fits(bytes.len()))?;
     let better = Form { level: Level::M, ..form };
     if better.fits(bytes.len()) {
         form = better;
@@ -261,20 +269,21 @@ pub fn encode(bytes: &[u8], work: &mut [u8], out: &mut Code) -> bool {
     for (i, b) in words[full..data].iter_mut().enumerate() {
         *b = if i % 2 == 0 { 0xec } else { 0x11 };
     }
-    out.side = form.side() as u8;
-    *fixed = [[0; 13]; MAX_SIDE];
-    draw_fixed(form, &mut out.rows, fixed);
-    draw_data(form, words, &mut out.rows, fixed);
+    *side = form.side() as u8;
+    rows.fill([0; 13]);
+    fixed.fill([0; 13]);
+    draw_fixed(form, rows, fixed);
+    draw_data(form, words, rows, fixed);
     let mut best = (u32::MAX, 0);
     for mask in 0..8 {
-        turn(mask, form, &mut out.rows, fixed);
-        draw_format(form, mask, &mut out.rows, fixed);
-        best = best.min((ugliness(&out.rows, form.side()), mask));
-        turn(mask, form, &mut out.rows, fixed);
+        turn(mask, form, rows, fixed);
+        draw_format(form, mask, rows, fixed);
+        best = best.min((ugliness(rows, form.side()), mask));
+        turn(mask, form, rows, fixed);
     }
-    turn(best.1, form, &mut out.rows, fixed);
-    draw_format(form, best.1, &mut out.rows, fixed);
-    true
+    turn(best.1, form, rows, fixed);
+    draw_format(form, best.1, rows, fixed);
+    Some(Code { side: *side, rows })
 }
 
 /// The signs by which a reader finds and straightens the code.

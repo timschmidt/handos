@@ -215,6 +215,42 @@ fn the_switcher_forgets_a_program_that_is_deleted() {
     assert_eq!(last_two(&mut s), Id::Calculator);
 }
 
+/// A computer, or another page, may have deleted what an app was left with.
+#[test]
+fn the_switcher_opens_the_app_when_its_entry_is_gone() {
+    type Take = fn(&mut Stage);
+    let cases: [(Id, u32, Id, Take); 6] = [
+        (Id::NoteEdit, 3, Id::Notes, |s| s.sys.trash(Record::Note, 3)),
+        (Id::TaskEdit, 1, Id::Tasks, |s| s.sys.trash(Record::Task, 1)),
+        (Id::ContactCard, 4, Id::Contacts, |s| s.sys.trash(Record::Contact, 4)),
+        (Id::EventRepeat, 2, Id::Calendar, |s| s.sys.trash(Record::Event, 2)),
+        (Id::Code, 1, Id::Projects, |s| s.sys.trash_program(1)),
+        (Id::HostEdit, 4, Id::Hosts, |s| {
+            s.sys.trash_host(0);
+        }),
+    ];
+    for (id, arg, first, take) in cases {
+        // Deleted before the switcher is opened, and while it is.
+        for meanwhile in [false, true] {
+            let mut s = Stage::new();
+            s.open(id, arg);
+            s.open(Id::Calculator, 0);
+            if !meanwhile {
+                take(&mut s);
+            }
+            s.hold(30, 10);
+            assert_eq!(s.shell.sheet(), Some(Id::Switcher));
+            if meanwhile {
+                take(&mut s);
+            }
+            s.keys(&[Key::Enter]);
+            assert_eq!(s.shell.screen(), first, "{id:?} {meanwhile}");
+            s.keys(&[Key::Backspace]);
+            assert_eq!(s.shell.screen(), Id::Launcher, "{id:?}");
+        }
+    }
+}
+
 #[test]
 fn the_power_menu_restarts_and_a_slip_does_nothing() {
     let mut s = Stage::new();
@@ -1524,6 +1560,30 @@ fn a_finger_marks_text_and_copies_it() {
     assert_eq!(s.sys.text_of(0).len(), text + "marked".len());
 }
 
+/// From one day on it is another event.
+#[test]
+fn a_series_is_changed_from_one_day_on() {
+    let mut s = Stage::new();
+    let day = TODAY + 7;
+    s.open(Id::Calendar, day.cast_unsigned());
+    s.tap(130, 90);
+    assert!(s.says("From Thu 31 Dec on"));
+    s.keys(&[Key::Down, Key::Down, Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::EventEdit);
+    s.type_text(" by phone");
+    for (at, name) in [(0, "Stand-up call"), (7, "Stand-up call by phone"), (14, "Stand-up call by phone")] {
+        assert_eq!(titles_on(&s, TODAY + at)[0], name);
+    }
+    // One from elsewhere, by a rule that nobody here can follow.
+    let id = s.sys.event(day, 0).unwrap().id;
+    let t = s.sys.times(id).unwrap();
+    s.sys.set_times(id, Times { repeat: Repeat::Other, ..t });
+    s.open(Id::Calendar, day.cast_unsigned());
+    s.tap(130, 90);
+    s.keys(&[Key::Down, Key::Down, Key::Enter]);
+    assert!(s.shell.screen() == Id::Calendar && s.says("It could not be stored"));
+}
+
 /// Their places are what is kept in flash.
 #[test]
 fn settings_are_numbered_in_order() {
@@ -1542,7 +1602,7 @@ fn one_of_a_series_is_changed_or_left_out() {
     let open = |s: &mut Stage, choice: usize| {
         s.tap(130, 90);
         assert_eq!(s.shell.screen(), Id::Calendar);
-        s.keys(&[Key::Down; 3][..choice]);
+        s.keys(&[Key::Down; 4][..choice]);
         s.keys(&[Key::Enter]);
     };
     open(&mut s, 1);
@@ -1551,7 +1611,7 @@ fn one_of_a_series_is_changed_or_left_out() {
     assert_eq!(names(&s, day), ["Stand-up call by phone"]);
     assert_eq!(names(&s, day + 7), ["Stand-up call"]);
     s.open(Id::Calendar, (day + 7).cast_unsigned());
-    open(&mut s, 2);
+    open(&mut s, 3);
     assert!(names(&s, day + 7).is_empty());
     assert_eq!(names(&s, day + 14).len(), 1);
     s.keys(&[Key::Command('Z')]);
@@ -1702,7 +1762,7 @@ fn a_series_is_deleted_as_a_whole_or_for_a_day() {
     let mut s = Stage::new();
     let day = TODAY + 7;
     s.open(Id::Calendar, day.cast_unsigned());
-    let last = |s: &mut Stage| s.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+    let last = |s: &mut Stage| s.keys(&[Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter]);
     // From the list that opening it shows.
     s.tap(130, 90);
     last(&mut s);
@@ -2268,9 +2328,9 @@ fn find_can_look_in_one_app_alone() {
     s.type_text("priya");
     let all = *s.frame();
     // The list of kinds is at the right of the bar; the calendar is
-    // the fourth app.
+    // the fourth app, behind the settings.
     s.tap(200, 300);
-    s.keys(&[Key::Down; 4]);
+    s.keys(&[Key::Down; 5]);
     s.keys(&[Key::Enter]);
     let one = *s.frame();
     assert_ne!(all, one);
@@ -2281,6 +2341,68 @@ fn find_can_look_in_one_app_alone() {
     assert_eq!(s.shell.screen(), Id::Find);
     s.keys(&[Key::Enter]);
     assert_eq!(s.shell.screen(), Id::EventEdit);
+}
+
+#[test]
+fn find_leads_to_the_pages_of_settings() {
+    for (typed, shows, id) in [
+        ("volume", "Sound & haptics", Id::SettingsPage),
+        ("wifi", "Radios", Id::Wifi),
+        ("Wi-Fi", "Radios", Id::Wifi),
+        ("blue", "Radios", Id::Bluetooth),
+        ("night", "White on black", Id::SettingsPage),
+        ("battery", "Power", Id::Power),
+        ("brightness", "Display", Id::SettingsPage),
+        ("24", "24 hours", Id::SettingsPage),
+        ("airplane", "Radios", Id::Radios),
+        ("licences", "About", Id::SettingsPage),
+        ("lock af", "Lock after", Id::Pin),
+    ] {
+        let mut s = Stage::new();
+        s.open(Id::Find, 0);
+        // Only settings.
+        s.tap(200, 300);
+        s.keys(&[Key::Down, Key::Down, Key::Enter]);
+        s.type_text(typed);
+        s.settle();
+        assert!(typed == "night" || s.says(shows), "{typed}");
+        s.keys(&[Key::Enter]);
+        s.settle();
+        assert_eq!(s.shell.screen(), id, "{typed}");
+        assert!(typed != "night" || s.says(shows), "{typed}");
+        s.keys(&[Key::Backspace]);
+        assert_eq!(s.shell.screen(), Id::Find, "{typed}");
+    }
+    // Beside everything else, and not for a single letter or a sign.
+    let mut s = Stage::new();
+    s.open(Id::Find, 0);
+    s.type_text("s");
+    s.settle();
+    assert!(!s.says("Screen light"));
+    s.type_text("c");
+    s.settle();
+    assert!(s.says("Screen light"));
+    s.keys(&[Key::Backspace, Key::Backspace]);
+    s.type_text("--");
+    s.settle();
+    assert!(s.says("Nothing"));
+}
+
+/// What the page says of this device, and the way to its parts.
+#[test]
+fn about_says_what_runs_and_since_when() {
+    let mut s = Stage::new();
+    s.open(Id::SettingsPage, 11);
+    s.settle();
+    for says in ["HandOS 0.1.0", "Build", "Rune", "3 days 4 h", "free of", "timschmidt.github.io/handos"] {
+        assert!(s.says(says), "{says}");
+    }
+    s.keys(&[Key::Enter]);
+    s.settle();
+    assert!(s.says("SX1262"));
+    s.keys(&[Key::Backspace]);
+    s.settle();
+    assert!(s.says("Build"));
 }
 
 /// What the first page calculated is there on the page of the bits, and
@@ -2558,6 +2680,46 @@ fn private_without_a_pin_offers_to_set_one() {
         s.sys.vault.open = [true; 3];
         s.keys(&[Key::Command('P')]);
         assert!(s.sys.note_head(id).unwrap().private);
+    }
+}
+
+/// The same for the other three, in the list and on the page of one.
+#[test]
+fn nothing_is_private_without_a_pin() {
+    let pages = [
+        (Record::Event, Id::Calendar, Id::EventEdit),
+        (Record::Contact, Id::Contacts, Id::ContactCard),
+        (Record::Contact, Id::Contacts, Id::ContactEdit),
+        (Record::Task, Id::Tasks, Id::TaskEdit),
+    ];
+    for (kind, list, page) in pages {
+        for on_page in [false, true] {
+            let mut s = Stage::new();
+            s.sys.vault.style = LockStyle::Off;
+            let day = s.sys.now().moment().day;
+            let id = match kind {
+                Record::Event => s.sys.event(day, 0).unwrap().id,
+                Record::Contact => s.sys.contact_row(0).unwrap().id,
+                _ => s.sys.task_row(0).unwrap().id,
+            };
+            let at = if on_page { page } else { list };
+            s.open(at, if on_page { id } else { 0 });
+            s.keys(&[Key::Command('P')]);
+            assert!(s.says("No PIN is set"), "{at:?}");
+            s.keys(&[Key::Enter]);
+            assert_eq!((s.shell.screen(), s.sys.is_private(kind, id)), (at, Some(false)));
+            s.keys(&[Key::Command('P'), Key::Right, Key::Enter]);
+            assert_eq!(s.shell.screen(), Id::LockSetup, "{at:?}");
+            s.keys(&[Key::Leave]);
+            // It is there still: the question was not the one about deleting.
+            assert_eq!((s.shell.screen(), s.sys.is_private(kind, id)), (at, Some(false)));
+            s.sys.vault.style = LockStyle::Pin;
+            s.sys.vault.open = [true; 3];
+            s.keys(&[Key::Command('P')]);
+            assert_eq!(s.sys.is_private(kind, id), Some(true), "{at:?}");
+            s.keys(&[Key::Command('P')]);
+            assert_eq!(s.sys.is_private(kind, id), Some(false), "{at:?}");
+        }
     }
 }
 

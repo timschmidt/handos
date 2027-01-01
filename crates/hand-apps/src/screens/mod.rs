@@ -32,11 +32,13 @@ mod pictures;
 pub(crate) mod pin;
 mod post;
 mod power;
+mod private;
 mod quick;
 mod radios;
 mod recorder;
 mod reference;
 mod rename;
+mod repeat;
 mod rune;
 mod rune_app;
 mod sensors;
@@ -162,8 +164,14 @@ screens! {
     /// Argument: the contact's id, also for its editor.
     ContactCard: contacts::ContactCard,
     ContactEdit: contacts::ContactEdit,
+    /// A QR code of a contact. Argument: its id.
+    ContactShare: contacts::ContactShare,
     Tasks: tasks::Tasks,
     TaskEdit: tasks::TaskEdit,
+    /// The rule by which an event comes back. Argument: its id.
+    EventRepeat: repeat::EventRepeat,
+    /// The same for a task.
+    TaskRepeat: repeat::TaskRepeat,
     Messages: messages::Messages,
     /// Argument: the conversation.
     Conversation: messages::Conversation,
@@ -235,6 +243,8 @@ screens! {
     /// The programs in Rune.
     Projects: rune::Projects,
     NewProject: rune::NewProject,
+    /// Apps that come with HandOS.
+    Samples: rune::Samples,
     /// Argument: the program's id, as for all below but the reference.
     RenameProject: rune::RenameProject,
     Versions: rune::Versions,
