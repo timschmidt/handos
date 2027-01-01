@@ -2,6 +2,14 @@
 
 Newest first. Each entry says what was done, how it was checked, and what is still open.
 
+## 2027-01-01
+
+- **Books are set in Literata,** in normal and in large text, which had the letters of the interface until now. The small letters are 8 px high instead of 7.
+  - All letters of a line stand on it. Until now `b d h k l t` stood a pixel lower than the others: Pillow, which drew the letters on the PC, rounds the place of each by itself. `design/tools/ft.py` now asks FreeType, and a test looks at the feet of the letters.
+  - No character was lost. New in normal size are arrows, ₽ and ₴. The few Cyrillic letters that Literata lacks come from DejaVu Serif.
+  - It takes 42 KB more of the firmware, 38 of them for the two sizes of large text. Kept page numbers are counted anew once; the place in a book stays.
+  - Not yet: the headings and the large text of the interface have the same fault, and get the same cure. Not seen on the glass yet.
+
 ## 2026-12-31
 
 - **How fast apps open on the unit,** one tap on each of 14 apps, from the finger to the start of the refresh; the first dots have changed 25 ms after that.

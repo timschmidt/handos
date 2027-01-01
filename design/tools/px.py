@@ -10,6 +10,8 @@ import tomllib
 
 from PIL import Image, ImageDraw, ImageFont
 
+import ft
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 T = tomllib.loads((ROOT / "tokens.toml").read_text())
 W, H = T["screen"]["width"], T["screen"]["height"]
@@ -40,6 +42,38 @@ class TTF:
         for c in s:
             d.text((x, y - self.top), c, font=self.f, fill=fill)
             x += self.adv(c)
+        return x
+
+
+class Book:
+    """Literata for books, cut for a size in points and a weight. The rare letters that it does not have come from
+    DejaVu Serif, a little smaller, as its small letters are larger."""
+
+    def __init__(self, size, points, weight, spare):
+        self.f = ft.Font(ROOT / "fonts/Literata.ttf", size, (points, weight))
+        self.spare = ft.Font(FD + "dejavu-serif-fonts/DejaVuSerifCondensed" + spare, size - 1)
+        self.cap = self.f.glyph("H")[2]
+
+    def has(self, c):
+        return self.f.has(c) or self.spare.has(c)
+
+    def glyph(self, c):
+        return (self.f if self.f.has(c) or not self.spare.has(c) else self.spare).glyph(c)
+
+    def adv(self, c):
+        return self.glyph(c)[3]
+
+    def width(self, s):
+        return sum(self.adv(c) for c in s)
+
+    def draw(self, d, x, y, s, fill):
+        for c in s:
+            rows, left, up, adv = self.glyph(c)
+            for j, row in enumerate(rows):
+                for i, bit in enumerate(row):
+                    if bit:
+                        d.point((x + left + i, y + self.cap - up + j), fill=fill)
+            x += adv
         return x
 
 
@@ -85,8 +119,10 @@ F = {
     "smallb": TTF(DJ + "-Bold.ttf", 10),
     "head": TTF(DJ + "Condensed-Bold.ttf", 17),
     "large": TTF(DJ + "Condensed.ttf", 17),
-    "read": TTF("dejavu-serif-fonts/DejaVuSerifCondensed.ttf", 14),
-    "readb": TTF("dejavu-serif-fonts/DejaVuSerifCondensed-Bold.ttf", 16),
+    "read": Book(16, 10, 400, ".ttf"),
+    "readb": Book(17, 12, 700, "-Bold.ttf"),
+    "readl": Book(20, 12, 400, ".ttf"),
+    "readlb": Book(21, 18, 700, "-Bold.ttf"),
     "num24": TTF(FI + "-Medium.otf", 26),
     "num48": TTF(FI + "-Medium.otf", 56),
     "num72": TTF(FI + "-Medium.otf", 84),

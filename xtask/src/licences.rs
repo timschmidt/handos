@@ -47,6 +47,7 @@ const INSIDE: &[(&str, &str, &str, &str)] = &[
     ("hand-speech", "CMU Pronouncing Dictionary", "BSD-2-Clause", "crates/hand-speech/data/LICENSE-CMUDICT"),
     ("hand-ui", "DejaVu fonts", "Bitstream-Vera", "crates/hand-ui/assets/LICENSE-DejaVu.txt"),
     ("hand-ui", "Fira Sans", "OFL-1.1", "crates/hand-ui/assets/LICENSE-Fira.txt"),
+    ("hand-ui", "Literata", "OFL-1.1", "crates/hand-ui/assets/LICENSE-Literata.txt"),
     ("hand-ui", "Spleen", "BSD-2-Clause", "crates/hand-ui/assets/LICENSE-Spleen.txt"),
 ];
 

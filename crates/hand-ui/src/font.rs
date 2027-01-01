@@ -126,8 +126,7 @@ impl Font {
         if self.cell.0 != 0 { self.cell.0 } else { self.glyph(c).advance }
     }
 
-    /// The face that takes its place with large text. Books get the one of the
-    /// interface: another with serifs would take 14 KB. Those for figures and
+    /// The face that takes its place with large text. Those for figures and
     /// code stay.
     #[must_use]
     pub fn larger(&'static self) -> &'static Font {
@@ -136,8 +135,8 @@ impl Font {
             (&UI_BOLD, &HEAD),
             (&SMALL, &UI),
             (&SMALL_BOLD, &UI_BOLD),
-            (&READ, &LARGE),
-            (&READ_BOLD, &HEAD),
+            (&READ, &READ_LARGE),
+            (&READ_BOLD, &READ_LARGE_BOLD),
         ];
         steps.into_iter().find(|s| core::ptr::eq(s.0, self)).map_or(self, |s| s.1)
     }
@@ -224,11 +223,17 @@ face!(
     /// DejaVu Sans Condensed 17: the interface with large text.
     LARGE, "large");
 face!(
-    /// DejaVu Serif Condensed 14: the reader.
+    /// Literata 16: the reader.
     READ, "read");
 face!(
-    /// DejaVu Serif Condensed Bold 16: the reader's headings.
+    /// Literata Bold 17: the reader's headings.
     READ_BOLD, "read-bold");
+face!(
+    /// Literata 20: the reader with large text.
+    READ_LARGE, "read-large");
+face!(
+    /// Literata Bold 21: its headings with large text.
+    READ_LARGE_BOLD, "read-large-bold");
 face!(
     /// Fira Sans Medium 26: secondary figures, and ASCII.
     NUM26, "num26");
@@ -252,7 +257,7 @@ face!(
 mod tests {
     use super::*;
 
-    static ALL: [&Font; 14] = [
+    static ALL: [&Font; 16] = [
         &UI,
         &UI_BOLD,
         &SMALL,
@@ -261,6 +266,8 @@ mod tests {
         &LARGE,
         &READ,
         &READ_BOLD,
+        &READ_LARGE,
+        &READ_LARGE_BOLD,
         &NUM26,
         &NUM56,
         &NUM84,
@@ -277,6 +284,26 @@ mod tests {
                 assert!(f.has(c), "{c} {:04x}", c as u32);
             }
             for c in (0xa1..0x180).chain(0x400..0x500).filter(|c| *c != 0xad).filter_map(char::from_u32) {
+                assert!(f.has(c), "{c} {:04x}", c as u32);
+            }
+        }
+    }
+
+    /// Once some letters of a line stood a pixel higher than others.
+    #[test]
+    fn letters_of_books_stand_on_the_line() {
+        for f in [&READ, &READ_BOLD, &READ_LARGE, &READ_LARGE_BOLD] {
+            let foot = |c: char| f.glyph(c).dy + f.glyph(c).h;
+            for c in
+                "abcdehiklmnorstuvwxzABCDEGHIKLMNOPRSTUVWXZ0123456789абвгежзиклмнопстхАБВГЕЖЗИКЛМНОПСТХαδεικλνοπστυω"
+                    .chars()
+            {
+                assert!(f.has(c));
+                assert_eq!(foot(c), f.cap, "{c}");
+            }
+            // Letters of Kazakh and Uzbek, and signs.
+            assert!("ҐґЎўҚқҒғҲҳӨөҮүҰұҢңҺһӘә₽₴€←→↑↓⁄".chars().all(|c| f.has(c)));
+            for c in (0xa1..0x180).chain(0x400..0x460).filter(|c| *c != 0xad).filter_map(char::from_u32) {
                 assert!(f.has(c), "{c} {:04x}", c as u32);
             }
         }

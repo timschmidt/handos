@@ -5,7 +5,7 @@ import random
 import icons as I
 import story
 import ui
-from px import B, BOT, Canvas, F, H, ROW, ROWC, TITLE, TOP, W, Wh
+from px import B, BOT, Canvas, F, H, ROW, ROWC, TITLE, TOP, W, Wh, wrap
 from screens_system import screen
 from ui import act
 
@@ -1183,7 +1183,7 @@ def reader(c):
     ui.title(c, "The Glass Ferry")
     c.text(120, TOP + 14, "4", "readb", align="c")
     c.text(120, TOP + 36, "The Tide Table", "readb", align="c")
-    c.para(12, TOP + 64, "    " + TIDE_TABLE, 218, "read", 19, maxl=11)
+    c.para(12, TOP + 64, TIDE_TABLE, 216, "read", 19, maxl=10)
     c.rect(0, BOT, W, 1)
     ui.progress(c, 8, BOT + 9, 224, .31, 6)
     c.text(8, BOT + 21, "Page 62 of 201", "small")
@@ -1193,9 +1193,11 @@ def reader(c):
 @screen("72c-find-in-book", "Finding in the open book, from this page on. It goes through the whole text on the card; the page turns to what it finds.", MED)
 def book_find(c):
     reader(c)
-    x, y = 12 + F["read"].width("town kept time by "), TOP + 64 + 2 * 19
+    lines = wrap(TIDE_TABLE, "read", 216)
+    row = next(i for i, ln in enumerate(lines) if "the ferry" in ln)
+    x, y = 12 + F["read"].width(lines[row].split("the ferry")[0]), TOP + 64 + row * 19
     w = F["read"].width("the ferry")
-    c.rect(x - 1, y - 3, w + 2, 18)
+    c.rect(x - 1, y - 3, w + 2, 19)
     c.text(x, y, "the ferry", "read", Wh)
     find_line(c, "the ferry")
 

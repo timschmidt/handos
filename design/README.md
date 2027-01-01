@@ -15,7 +15,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
 - `icons/`: 27 app icons (32 px), 37 action icons (16 px), 16 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
-- `fonts/`: Spleen (BSD-2-Clause) for the terminal.
+- `fonts/`: Spleen (BSD-2-Clause) for the terminal, and Literata (SIL OFL) for books.
 - `rune-api.md`: the HandOS functions for Rune apps, a proposal. `rune/`: six complete small apps; five are the templates of a new project.
 - `tools/`: the generator. `python3 tools/build.py` redraws everything and fails if a screen has the wrong size or a forbidden grey. It needs Python 3.11 or later, Pillow, the DejaVu and Fira Sans fonts, and Inkscape for three of the sheet PNGs. `tools/keycount.py` counts the key presses that a Rune file costs.
 
@@ -56,12 +56,12 @@ Free-standing controls have touch targets of at least 34 px (6.7 mm) both ways. 
 - **DejaVu Sans 12** for the interface, bold for titles, unread items and the primary line. **DejaVu Sans 10** for second lines.
 - **DejaVu Sans Condensed Bold 17** for names and headings inside a page, and **DejaVu Sans Condensed 17** for large text.
 - **Fira Sans Medium** at 26, 56 and 84 for figures: time, battery, calculator, codes.
-- **DejaVu Serif Condensed** for the reader only.
+- **Literata** for the reader only: 16 for text and bold 17 for headings, 20 and 21 with large text. It was made for reading books on screens. Its cut for small print is used, with wider letters and spaces. The few letters that it lacks, of some Cyrillic alphabets, come from DejaVu Serif Condensed.
 - **Spleen** 5 × 8, 6 × 12 and 8 × 16 for the terminal, coordinates, keys and logs. A 4 × 8 face for 80 columns still has to be drawn. Keywords in code are bold: the same glyph struck twice, one pixel apart.
 
 Fonts are rasterised once, on the PC, to 1 bit with whole-pixel widths. There is no antialiasing and no scaling on the device. Text is left-aligned; only figures and single labels inside a control are centred. Text that does not fit ends in "…".
 
-DejaVu, Fira Sans (SIL OFL) and Spleen allow embedding; their licence texts ship in the About screen.
+DejaVu, Fira Sans and Literata (both SIL OFL) and Spleen allow embedding; their licence texts ship in the About screen.
 
 ## Black, white and fills
 

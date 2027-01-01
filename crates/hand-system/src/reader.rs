@@ -23,12 +23,13 @@ const PIECES: usize = 48;
 const LEFT: i16 = 12;
 const TOP: i16 = 9;
 
-/// The page of the screens.
+/// The page of the screens. `font` has to be another number with each change
+/// of the faces or their widths, or kept pages would end at the old places.
 const PAGE: Params =
-    Params { width: 216, height: 252, line: 19, gap: 6, indent: 14, inset: 14, justify: false, font: 1 };
+    Params { width: 216, height: 252, line: 19, gap: 6, indent: 14, inset: 14, justify: false, font: 3 };
 
 /// The same with large text.
-const LARGE_PAGE: Params = Params { line: 23, gap: 7, font: 2, ..PAGE };
+const LARGE_PAGE: Params = Params { line: 24, gap: 7, font: 4, ..PAGE };
 
 /// The faces of a page, large or not.
 struct Fonts(bool);

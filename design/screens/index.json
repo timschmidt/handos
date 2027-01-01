@@ -1102,7 +1102,7 @@
   "id": "72-reader",
   "group": "Media",
   "note": "Reader. A page is a page: no scrolling. Space turns it; the panel then settles to full black.",
-  "black": 0.138,
+  "black": 0.144,
   "grey": false
  },
  {
@@ -1116,7 +1116,7 @@
   "id": "72c-find-in-book",
   "group": "Media",
   "note": "Finding in the open book, from this page on. It goes through the whole text on the card; the page turns to what it finds.",
-  "black": 0.151,
+  "black": 0.16,
   "grey": false
  },
  {
@@ -1500,8 +1500,8 @@
  {
   "id": "l08-reader",
   "group": "Large text",
-  "note": "Large text: a book. The larger letters are those of the interface; the place in the book stays the same.",
-  "black": 0.133,
+  "note": "Large text: a book. Literata has larger letters for it, too; the place in the book stays the same.",
+  "black": 0.131,
   "grey": false
  },
  {

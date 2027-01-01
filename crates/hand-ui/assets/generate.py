@@ -28,12 +28,13 @@ FULL = [*ASCII, *range(0xA0, 0x180), *range(0x218, 0x21C), *range(0x370, 0x400),
         0x2044, 0x20AC, 0x20BD, 0x20B4, 0x2116, 0x2122, *range(0x2190, 0x219A), 0x21E7, 0x2212, 0x221A, 0x221E, 0x2248,
         0x2260, 0x2264, 0x2265, 0x232B, 0x23CE, 0x2605, 0x2606, 0x2713, 0x2717]
 READ = [*ASCII, *range(0xA0, 0x180), *range(0x218, 0x21C), *range(0x370, 0x400), *range(0x400, 0x500), 0x1E9E,
-        *range(0x2010, 0x2016), *range(0x2018, 0x201F), 0x2020, 0x2021, 0x2022, 0x2026, 0x2030, 0x2032, 0x2033, 0x2039, 0x203A, 0x20AC, 0x2116, 0x2122, 0x2212]
+        *range(0x2010, 0x2016), *range(0x2018, 0x201F), 0x2020, 0x2021, 0x2022, 0x2026, 0x2030, 0x2032, 0x2033, 0x2039, 0x203A, 0x2044, 0x20AC, 0x20B4, 0x20BD, 0x2116, 0x2122, *range(0x2190, 0x219A), 0x2212]
 FIGURES = [ord(c) for c in " %+,-./0123456789:°−"]
 # file: (face of design/tools/px.py, characters)
 FACES = {
     "ui": ("ui", FULL), "ui-bold": ("uib", FULL), "small": ("small", FULL), "small-bold": ("smallb", FULL),
     "head": ("head", FULL), "large": ("large", FULL), "read": ("read", READ), "read-bold": ("readb", READ),
+    "read-large": ("readl", READ), "read-large-bold": ("readlb", READ),
     "num26": ("num24", [*ASCII, *(ord(c) for c in "°×÷−π€£")]), "num56": ("num48", FIGURES), "num84": ("num72", FIGURES),
     "term5": ("term5", None), "term6": ("term", None), "term8": ("term8", None),
 }
@@ -65,7 +66,10 @@ def pack(codes, cap, cell_w, cell_h, table, data):
 
 def outline(face, want):
     ft = px.F[face]
-    have = TTFont(ft.f.path).getBestCmap()
+    if isinstance(ft, px.Book):
+        have = {c for c in want if ft.has(chr(c))}
+    else:
+        have = TTFont(ft.f.path).getBestCmap()
     codes = sorted(c for c in set(want) if c in have)
     table, data, seen = b"", b"", {}
     for c in codes:

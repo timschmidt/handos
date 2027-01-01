@@ -4,7 +4,7 @@ use super::Fake;
 use super::tools::wave;
 use crate::services::*;
 use hand_ui::Str;
-use hand_ui::font::{LARGE, READ};
+use hand_ui::font::{READ, READ_LARGE};
 
 const TODAY: Day = 20_811;
 
@@ -80,19 +80,10 @@ const PICTURES: [&str; 14] = [
     "reeds.jpg",
     "lamp.png",
 ];
-/// A page as the layout would break it.
-const PAGE: [&str; 10] = [
-    "Nobody in Orrin owned a clock",
-    "that agreed with another, so the",
-    "town kept time by the ferry. When",
-    "its bell came over the water the",
-    "bakers opened and the school",
-    "shut, and if there was fog, the day",
-    "simply waited. Ida had the only",
-    "tide table. She had ruled it",
-    "herself, in pencil, on the back of a",
-    "chart of some other sea.",
-];
+/// The text of a page.
+const PAGE: &str = "Nobody in Orrin owned a clock that agreed with another, so the town kept time by the ferry. When \
+    its bell came over the water the bakers opened and the school shut, and if there was fog, the day simply waited. \
+    Ida had the only tide table. She had ruled it herself, in pencil, on the back of a chart of some other sea.";
 
 impl Media {
     pub fn new() -> Self {
@@ -315,7 +306,7 @@ impl Books for Fake {
         let words = &*self.media.words;
         match words.is_empty() {
             true => Hunt::Idle,
-            false if PAGE.iter().any(|l| l.contains(words)) => Hunt::Found,
+            false if PAGE.contains(words) => Hunt::Found,
             false => Hunt::Nowhere,
         }
     }
@@ -334,7 +325,12 @@ impl Books for Fake {
         self.media.page = 1 + 18 * i as i32;
     }
     fn bookmark(&self, i: usize) -> Option<(Str<32>, u8)> {
-        self.media.bookmarks.iter().flatten().nth(i).map(|p| (PAGE[0].into(), (p * 100 / 201) as u8))
+        self.media
+            .bookmarks
+            .iter()
+            .flatten()
+            .nth(i)
+            .map(|p| ("Nobody in Orrin owned a clock".into(), (p * 100 / 201) as u8))
     }
     fn add_bookmark(&mut self) -> bool {
         let page = self.media.page;
@@ -390,16 +386,8 @@ impl Books for Fake {
             0 => Some(head(14, "4")),
             1 => Some(head(36, "The Tide Table")),
             _ => {
-                // With large text the lines are broken again.
-                let mut whole: Str<400> = Str::new();
-                for l in PAGE {
-                    whole.push_str(l);
-                    whole.push(' ');
-                }
-                let line = |l: usize| {
-                    if large(self) { LARGE.lines(&whole, 216).nth(l) } else { PAGE.get(l).copied() }
-                };
-                let (font, lead, most) = if large(self) { (&LARGE, 23, 8) } else { (&READ, 19, 10) };
+                let (font, lead, most) = if large(self) { (&READ_LARGE, 24, 7) } else { (&READ, 19, 10) };
+                let line = |l: usize| font.lines(PAGE, 216).nth(l);
                 // The line with what was found comes in three pieces.
                 let mut left = i - 2;
                 for (l, text) in (0..most).map_while(|l| Some((l, line(l)?))) {

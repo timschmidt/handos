@@ -197,10 +197,10 @@ def sound(c):
     ui.bar(c, "Try")
 
 
-@screen("l08-reader", "Large text: a book. The larger letters are those of the interface; the place in the book stays the same.", LARGE)
+@screen("l08-reader", "Large text: a book. Literata has larger letters for it, too; the place in the book stays the same.", LARGE)
 def reader(c):
     A.reader(c)
     c.rect(0, TOP, W, BOT - TOP, Wh)
-    c.text(120, TOP + 14, "4", "head", align="c")
-    c.text(120, TOP + 36, "The Tide Table", "head", align="c")
-    c.para(12, TOP + 64, A.TIDE_TABLE, 216, "large", 23, maxl=8)
+    c.text(120, TOP + 14, "4", "readlb", align="c")
+    c.text(120, TOP + 36, "The Tide Table", "readlb", align="c")
+    c.para(12, TOP + 64, A.TIDE_TABLE, 216, "readl", 24, maxl=7)

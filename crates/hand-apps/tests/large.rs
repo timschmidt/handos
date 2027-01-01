@@ -8,7 +8,7 @@ use hand_apps::{Id, Notice};
 use hand_ui::{Font, Key, Point, Rect, Surface, Told, font};
 use std::collections::{BTreeSet, HashMap};
 
-static FACES: [&Font; 14] = [
+static FACES: [&Font; 16] = [
     &font::UI,
     &font::UI_BOLD,
     &font::SMALL,
@@ -17,6 +17,8 @@ static FACES: [&Font; 14] = [
     &font::LARGE,
     &font::READ,
     &font::READ_BOLD,
+    &font::READ_LARGE,
+    &font::READ_LARGE_BOLD,
     &font::NUM26,
     &font::NUM56,
     &font::NUM84,

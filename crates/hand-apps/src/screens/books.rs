@@ -195,7 +195,7 @@ impl Screen for Page {
             let x = if l.centred { 120 - font.width(&l.text) / 2 } else { x };
             let ink = if l.found { Ink::White } else { Ink::Black };
             if l.found {
-                ui.c.fill(Rect::new(x - 1, y - 3, font.width(&l.text) + 2, ui.c.face(&READ).cap + 7), Ink::Black);
+                ui.c.fill(Rect::new(x - 1, y - 3, font.width(&l.text) + 2, ui.c.face(&READ).cap + 8), Ink::Black);
             }
             ui.c.text(x, y, &l.text, font, ink);
         }
