@@ -828,3 +828,50 @@ fn an_old_day_follows_its_event() {
         }
     }
 }
+
+#[test]
+fn contacts_and_notes_too() {
+    let (mut flash, mut arena) = (formatted(64), small());
+    let mut s = open(&mut flash, &mut arena).unwrap();
+    // The name and the text of it, and when it was changed in the other program.
+    let mut read = |person: &str, text: &str, modified: u32| {
+        let mut table = vec![(0, 0); 100];
+        let (mut scratch, mut env) = (Box::new(Scratch::NEW), TestEnv::new());
+        let card = format!(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:one@example\r\nFN:{person}\r\nN:;{person};;;\r\nTEL:+49 30 1\r\nREV:{}\r\nEND:VCARD\r\n",
+            if modified == 1_798_000_000 { "20261223T042640Z" } else { "20261223T042820Z" }
+        );
+        let mut to = run(Importer::new(&mut s, &mut table, here(), Doubt::Ask)).unwrap();
+        let (mut a, mut b) = (vec![0; 9000], vec![0; 9000]);
+        let mut r = crate::vcard::Reader::new(&mut a, &mut b);
+        assert_eq!(r.push(card.as_bytes()), card.len());
+        r.end();
+        let c = r.item().unwrap();
+        assert_eq!(c.modified, Some(modified));
+        let first = run(to.contact(&mut s, &c, 0, &mut scratch, &mut env)).unwrap();
+        let note = crate::notes::ReadNote {
+            text,
+            category: "",
+            private: false,
+            public: false,
+            uid: "two@example",
+            modified: Some(modified),
+        };
+        let second = run(to.note(&mut s, &note, 0, &mut scratch, &mut env)).unwrap();
+        let of = |o| match o {
+            Outcome::Added(id) | Outcome::Updated(id) | Outcome::Same(id) | Outcome::Kept(id) => id,
+            o => panic!("{o:?}"),
+        };
+        let mut b = vec![0; MAX_CONTENT];
+        let name = Contact::decode(run(s.read(of(first), &mut b)).unwrap().1).unwrap().given.to_string();
+        let kept = Note::decode(run(s.read(of(second), &mut b)).unwrap().1).unwrap().text.to_string();
+        (first, second, name, kept)
+    };
+    let (Outcome::Added(c), Outcome::Added(n), name, text) = read("Ada", "Milk", 1_798_000_000) else { panic!() };
+    assert_eq!((&*name, &*text), ("Ada", "Milk"));
+    let all = |a, b, name: &str, text: &str| (a, b, name.to_string(), text.to_string());
+    assert_eq!(read("Ada", "Milk", 1_798_000_000), all(Outcome::Same(c), Outcome::Same(n), "Ada", "Milk"));
+    assert_eq!(read("Ada L.", "Tea", 1_798_000_100), all(Outcome::Updated(c), Outcome::Updated(n), "Ada L.", "Tea"));
+    // A file that is older takes nothing back.
+    assert_eq!(read("Ada", "Milk", 1_798_000_000), all(Outcome::Kept(c), Outcome::Kept(n), "Ada L.", "Tea"));
+}
