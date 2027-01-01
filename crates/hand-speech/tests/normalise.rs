@@ -35,6 +35,20 @@ fn check(cases: &[(&str, &str)]) {
     assert!(bad.is_empty(), "{} of {} wrong:\n{}", bad.len(), cases.len(), bad.join("\n"));
 }
 
+/// Regression: the heading "CHAPTER I." before a sentence was read as a letter,
+/// like the "I." of a name.
+#[test]
+fn regress_a_chapter_was_an_initial() {
+    check(&[
+        ("CHAPTER I. The", "chapter one . the"),
+        ("Chapter V. Down", "chapter five . down"),
+        ("Book X. He", "book ten . he"),
+        ("I. Newton", "I newton"),
+        ("Part C. The", "part C the"),
+        ("CHAPTER II. The", "chapter two . the"),
+    ]);
+}
+
 #[test]
 fn cardinals_and_signs() {
     check(&[

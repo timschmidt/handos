@@ -1262,6 +1262,10 @@ impl<S: Sink> Cx<'_, S> {
     fn initialism(&mut self, core: &[u8], trail: &[u8], la: [Option<&[u8]>; 2]) -> Option<Res> {
         let period = trail.first() == Some(&b'.');
         let single = core.len() == 1 && is_upper(core[0]) && period;
+        if single && self.st.prev == Prev::Title && matches!(core[0], b'I' | b'V' | b'X') {
+            // "CHAPTER I.": a number.
+            return None;
+        }
         let dotted = core.len() >= 3
             && core.contains(&b'.')
             && core.split(|&b| b == b'.').all(|p| !p.is_empty() && p.len() <= 2 && p.iter().all(|b| is_letter(*b)))
