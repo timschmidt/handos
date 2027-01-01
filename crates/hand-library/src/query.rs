@@ -61,6 +61,7 @@ impl SampleStep {
 pub struct Library {
     file: FileName,
     slot: u8,
+    version: u16,
     options: u16,
     generation: u32,
     serial: u32,
@@ -266,6 +267,7 @@ impl Library {
         Library {
             file,
             slot,
+            version: h.version,
             options: h.options,
             generation: h.generation,
             serial: h.serial,
@@ -299,6 +301,9 @@ impl Library {
         Ok(best)
     }
 
+    pub(crate) fn version(&self) -> u16 {
+        self.version
+    }
     pub(crate) fn slot(&self) -> u8 {
         self.slot
     }

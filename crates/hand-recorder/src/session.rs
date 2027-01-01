@@ -281,8 +281,11 @@ impl<B: AsRef<[i16]> + AsMut<[i16]>, S: AsRef<[u8]> + AsMut<[u8]>> Session<B, S>
     pub fn lost(&mut self, frames: u64) {
         if frames > 0 {
             self.lost_frames += frames;
+            // Were blocks being dropped before it, then what follows belongs
+            // to the same gap.
+            let same = self.dropping;
             self.dropped(0, false);
-            self.dropping = false;
+            self.dropping = same;
         }
     }
 
@@ -345,6 +348,11 @@ impl<B: AsRef<[i16]> + AsMut<[i16]>, S: AsRef<[u8]> + AsMut<[u8]>> Session<B, S>
         self.stop.get_or_insert(why);
         if why != StopReason::CardError {
             self.flush_block(now_ms, sink);
+            if self.position == 0 {
+                // A file without sound says "up to the end": marks there
+                // would be played.
+                self.ncues = 0;
+            }
             let cues = self.cues;
             let cues = cues.get(..self.ncues).unwrap_or(&[]);
             let n = self.enc.trailer_len(cues);

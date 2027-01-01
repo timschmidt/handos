@@ -389,3 +389,35 @@ fn write_errors_stop_the_recording() {
     }
     assert_eq!(rig.s.due_stop(), Some(StopReason::CardError));
 }
+
+/// 7 or 8 gaps in 10 s where the card had stood still two or three times:
+/// while the ring was full the capture lost a half now and then, and each
+/// made two gaps of one.
+#[test]
+fn one_pause_of_the_card_is_one_gap() {
+    let mut r = Rig::new(params(8_000, 1, Format::Wav, 0), ChainConfig::default(), 8 * 1024);
+    let mut adc = FakeAdc::new(8_000, 1, Signal::Noise(1000), 1);
+    // The card takes nothing for 2 s: the ring holds 0.5 s.
+    for i in 0..100 {
+        let mut b = [0i16; 160];
+        adc.fill(&mut b);
+        if i % 20 == 19 {
+            r.s.lost(160);
+        }
+        r.feed(&mut b);
+    }
+    let st = r.s.status();
+    assert!(st.dropped_frames > 8_000 && st.lost_frames == 5 * 160, "{st:?}");
+    assert_eq!(st.dropouts, 2, "the one lost before the ring was full, and the pause");
+}
+
+/// A header that says "no bytes of sound" means "up to the file's end", for
+/// files that were cut. So behind no sound there must be no marks.
+#[test]
+fn marks_without_sound_are_not_played() {
+    let mut rig = Rig::new(params(16_000, 1, Format::Wav, 0), ChainConfig::default(), 32 * 1024);
+    rig.s.mark();
+    rig.close(StopReason::User);
+    let (_, sound) = decode_any(Format::Wav, &rig.file);
+    assert!(sound.is_empty(), "{sound:?}");
+}

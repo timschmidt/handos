@@ -33,6 +33,12 @@ Fixes and tests of Orpheus after that revision, from its branch `post-0.1`. None
 | `hand-player` | `63084b54`, `de4391c1` | A song of the queue knows its name, so that a new file in the place of a deleted one is not played for it; here the name needs no memory of its own, and the queue's file is named `YQU2`. Songs that open and then fail count as failures in a row. |
 | `hand-music` | the idea of `aecfe52f` | The queue is written under another name first. What is done about a cut between the queue and the place in it is our own. |
 | `hand-index`, `hand-library` | `b705acc9`, `7110f809` | A damaged or unreadable old library, one file that cannot be read, and wrong data in the files of the sort no longer end every scan. A song that was recorded and deleted four times is found again. Not taken: the limit for folders in a circle, as they are walked once here. |
+| `hand-audio` | `8d2649e0`, `ec2ebbc5`, `73f8f1fe`, `d9279c29` | MP3: tags that count no frames, tags of files with checksums, APE tags inside, joined files, and the bits of joint stereo in other modes. The unused part of mbop3's frame search is gone. |
+| | `6d2aa55c`, a part of `7c7cbdbb` | Ogg Vorbis: a missing page is a gap, not noise. |
+| | `48ff4d1e`, the tests of `2ee1198b` | FLAC: seek tables that are wrong, jumps into damaged frames. Large frames are read whole here, as the ring has room; Orpheus reads them in pieces. |
+| | `a558d94f` | WAV: a jump behind the end of a file that does not say its length. |
+| `hand-tags` | `3f83b250`, `b3025828`, `73f8f1fe`, a part of `0e99b8bb` | UTF-8 in WAV and AIFF, the order of `TDOR` and `TDRC`, the lower of two tags, lengths of MP3 files, long lines of lyrics. |
+| `hand-recorder` | `d62059fc` | One pause of the card is one gap. |
 
 ## Work of others inside these crates
 
@@ -72,6 +78,7 @@ Found here and present in the copied revision. All are fixed in the HandOS crate
 
 - The size of a chunk in a WAV or AIFF file is added to its place in 32 bits: a size near 2^32 stops the firmware, or, without overflow checks, leads back into the file.
 - `orpheus-meta` reads beyond its window (and stops) when a file is shorter than its length says, near the end.
+- Only on the branch `post-0.1`: a FLAC file with two seek tables that have more than 32 kept points together writes behind the list of points and stops the firmware.
 
 **`orpheus-otp`**
 

@@ -69,6 +69,32 @@ fn a_damaged_library_is_renewed() {
     }
 }
 
+/// A library of a version that read tags worse is shown as it is. The next
+/// build reads all tags again, and keeps the days the songs came.
+#[test]
+fn an_older_library_is_read_again() {
+    let card = small(60);
+    let mut store = MemStore::new();
+    let first = build(&mut store, &mut card.clone(), cfg());
+    let want = dump(&first, &mut store);
+    let f = store.files.values_mut().find(|f| f.starts_with(b"YLIB")).unwrap();
+    f[4] = 2;
+    let c = hand_index::crc32_update(0, &f[..508]);
+    f[508..512].copy_from_slice(&c.to_le_bytes());
+    let old = Library::open(&mut store).unwrap().expect("it can be used");
+    assert!(dump(&old, &mut store) == want);
+    let recent = all_rows(&old, &mut store, List::Recent);
+    let later = Config { now: cfg().now + 1_000_000, ..cfg() };
+    let update =
+        |store: &mut MemStore| build_with(store, &mut card.clone(), later, 12 * 1024, 64, 5, &mut Rng(9)).unwrap();
+    let (new, _, scan) = update(&mut store);
+    assert!(scan.reused == 0 && scan.read > 50, "{scan:?}");
+    assert!(dump(&new, &mut store) == want);
+    assert_eq!(all_rows(&new, &mut store, List::Recent), recent);
+    // And then no more.
+    assert_eq!(update(&mut store).2.read, 0);
+}
+
 /// One music file with an unreadable sector, and there was no library at all.
 #[test]
 fn one_unreadable_file_costs_no_library() {

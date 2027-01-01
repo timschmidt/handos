@@ -46,8 +46,8 @@ use hand_tags::{Opts, Tags};
 
 use crate::collate;
 use crate::format::{
-    CatFixed, DIR_ROW, GRP_ROW, Group, HEADER, Header, Kind, LETTER_RUN, Sec, SecInfo, TRK_ROW, be32, cat, cat_fields,
-    cat_fits, grp, rd16, rd32, rd64, trk, wr16, wr32,
+    CatFixed, DIR_ROW, GRP_ROW, Group, HEADER, Header, Kind, LETTER_RUN, Sec, SecInfo, TRK_ROW, VERSION, be32, cat,
+    cat_fields, cat_fits, grp, rd16, rd32, rd64, trk, wr16, wr32,
 };
 use crate::io::{In, Out};
 use crate::query::Library;
@@ -352,6 +352,8 @@ fn str_cmp(a: &[u8], b: &[u8]) -> Ordering {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Old {
     file: FileName,
+    /// Tags were read worse then: only the days the songs came are taken over.
+    reread: bool,
     cat: u32,
     cat_len: u32,
     dirs: u32,
@@ -401,6 +403,7 @@ struct Cur {
     tracks: u32,
     old: Option<OldDir>,
     old_in: In,
+    reread: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -710,6 +713,7 @@ impl Suspended {
             tracks: 0,
             old: None,
             old_in: empty_in(),
+            reread: false,
         };
         let st = Suspended {
             cfg,
@@ -929,10 +933,18 @@ impl Run<'_> {
             st.old = prev.filter(|_| !st.fresh).map(|l| {
                 let (cat, cat_len) = l.section(Sec::Cat);
                 let (dirs, dl) = l.section(Sec::Dirs);
-                Old { file: l.file(), cat, cat_len, dirs, dirs_rows: dl / DIR_ROW as u32 }
+                Old {
+                    file: l.file(),
+                    reread: l.version() != VERSION,
+                    cat,
+                    cat_len,
+                    dirs,
+                    dirs_rows: dl / DIR_ROW as u32,
+                }
             });
             st.slot = slot;
             st.hdr = Header {
+                version: VERSION,
                 options: u16::from(st.cfg.ignore_articles),
                 generation,
                 serial: st.cfg.serial,
@@ -1087,7 +1099,8 @@ impl Run<'_> {
                                 let old = st.old.map_or(NO_FILE, |o| o.file);
                                 let base = st.old.map_or(0, |o| o.cat) + od.off;
                                 cur.old_in = In::new(old, base, base + od.len);
-                                if od.sig == cur.sig {
+                                cur.reread = st.old.is_some_and(|o| o.reread);
+                                if od.sig == cur.sig && !cur.reread {
                                     cur.st = CurSt::Copy;
                                     st.stats.tracks += od.tracks;
                                     st.stats.reused += od.tracks;
@@ -1587,7 +1600,7 @@ where
                 continue;
             }
             if a == b && f.name_hash == hash && f.loc.dir == e.loc.dir {
-                if f.size == e.size as u32 && f.mtime == e.mtime {
+                if f.size == e.size as u32 && f.mtime == e.mtime && !cur.reread {
                     // The contiguity bit of exFAT may have changed.
                     wr32(s_old, lo + 6, e.loc.index);
                     cat_out.put(store, s_cat, oi.take(s_old, l))?;

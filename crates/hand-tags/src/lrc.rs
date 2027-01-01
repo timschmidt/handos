@@ -120,9 +120,18 @@ impl LrcReader {
             };
             let mut buf = [0u8; MAX_LINE];
             v.copy_to(0, &mut buf[..len]);
+            let mut len = len;
+            let cut = nl.is_none() && len == MAX_LINE;
+            if cut
+                && let Err(e) = core::str::from_utf8(&buf[..len])
+                && e.error_len().is_none()
+            {
+                // Cut inside a character.
+                len = e.valid_up_to();
+            }
             let skipping = self.skipping;
             // A cut line's remainder is skipped up to its line break.
-            self.skipping = nl.is_none() && len == MAX_LINE;
+            self.skipping = cut;
             src.consume(consume);
             if skipping {
                 continue;
@@ -142,7 +151,7 @@ mod tests {
     #[test]
     fn lines_and_offset() {
         let file = "\u{feff}[ti:Song]\r\n[00:01.50]One\r\n[00:02.00][01:00.123]Two two\n[offset:+500]\n[00:03]Three\nnot a line\n[00:04.5]Ünïcode";
-        let mut src = SliceSource::ring(file.as_bytes(), 16 * 1024);
+        let mut src = SliceSource::ring(file.as_bytes(), 40);
         let mut r = LrcReader::new(CodePage::Latin1);
         let mut got = std::vec::Vec::new();
         loop {
@@ -150,7 +159,10 @@ mod tests {
                 LrcStep::Line(l) => {
                     got.push((l.times[..usize::from(l.n)].to_vec(), std::string::String::from(l.text.as_str())))
                 }
-                LrcStep::NeedData(_) => src.refill(),
+                LrcStep::NeedData(n) => {
+                    assert!(n > src.available() && !src.at_end());
+                    src.trickle(9);
+                }
                 LrcStep::Done => break,
             }
         }
@@ -166,5 +178,65 @@ mod tests {
         let mut r = LrcReader::new(CodePage::Windows1251);
         let l = r.parse_line(b"[00:00.00]\xCF\xF0\xE8").unwrap();
         assert_eq!(l.text.as_str(), "При");
+    }
+
+    /// A line longer than 512 bytes was cut inside a
+    /// character and then taken for the 8-bit code page: "ÐŸÑ€Ð¸" for "При".
+    #[test]
+    fn a_long_line_lost_its_encoding() {
+        for shift in 0..4 {
+            let text = std::format!("{}{}", "a".repeat(shift), "Привет мир ".repeat(60));
+            let file = std::format!("[00:01.00]{text}\n[00:02.00]next");
+            let mut src = SliceSource::new(file.as_bytes());
+            let mut r = LrcReader::new(CodePage::Windows1252);
+            let LrcStep::Line(l) = r.next(&mut src) else { panic!() };
+            assert!(l.text.as_str().len() > 120 && text.starts_with(l.text.as_str()), "{:?}", l.text);
+            // The rest of the long line is no line of its own.
+            let LrcStep::Line(l) = r.next(&mut src) else { panic!() };
+            assert_eq!((l.times[0], l.text.as_str()), (2000, "next"));
+            assert_eq!(r.next(&mut src), LrcStep::Done);
+        }
+    }
+
+    #[test]
+    fn times() {
+        for (t, ms) in [
+            (&b"01:02"[..], Some(62_000)),
+            (b"1:2.3", Some(62_300)),
+            (b"1:2:34", Some(62_340)),
+            (b"1:2.345", Some(62_345)),
+            (b"999:59", Some(59_999_000)),
+            (b"1:2.3456", None),
+            (b"1:2.", None),
+            (b":2", None),
+            (b"1:", None),
+            (b"1", None),
+            (b"-1:20", None),
+            (b"1:2x", None),
+            (b"0000001:00", None),
+            // More than 32 bits of milliseconds.
+            (b"71582:47", Some(4_294_967_000)),
+            (b"71582:48", None),
+            (b"999999:00", None),
+        ] {
+            assert_eq!(time(t), ms, "{:?}", core::str::from_utf8(t));
+        }
+    }
+
+    #[test]
+    fn odd_lines() {
+        let mut r = LrcReader::new(CodePage::Latin1);
+        for l in [&b""[..], b"\r", b"[ar:Someone]", b"[00:01.00", b"text [00:01.00]", b"[]"] {
+            assert_eq!(r.parse_line(l), None);
+        }
+        // A bracket in the text is text.
+        assert_eq!(r.parse_line(b"[00:01.00][x] y [z").unwrap().text.as_str(), "y [z");
+        // More times than fit: the first eight.
+        let l = r.parse_line("[00:01]".repeat(9).as_bytes()).unwrap();
+        assert_eq!((l.n, l.times), (8, [1000; 8]));
+        // An offset beyond the start, and one that is no number.
+        assert_eq!(r.parse_line(b"[offset:5000][00:01]a").unwrap().times[0], 0);
+        assert_eq!(r.parse_line(b"[offset:none][00:01]a").unwrap().times[0], 1000);
+        assert_eq!(r.parse_line(b"[OFFSET:-99999999999][00:01]a").unwrap().times[0], 3_601_000);
     }
 }
