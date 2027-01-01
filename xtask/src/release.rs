@@ -185,7 +185,7 @@ fn notes(section: &str) -> anyhow::Result<String> {
 fn page(tag: &str, commit: &str, section: &str) -> String {
     let section = section.replace("](docs/", &format!("](https://github.com/timschmidt/handos/blob/{tag}/docs/"));
     format!(
-        "{section}\n\n## Install\n\nA device with HandOS finds it by itself, in Settings, Update. Or copy the `.hup` \
+        "{section}\n\n## Install\n\nA device with HandOS finds it by itself, in Settings, Updates. Or copy the `.hup` \
          file into the folder `Updates` of its card. For a first installation: <{PAGE}install/index.html>.\n\n\
          ## Check\n\n`sha256sum -c SHA256SUMS` tells whether a download is whole. Who made it, two signatures tell, \
          which every device checks. Built from commit `{commit}`.\n"
