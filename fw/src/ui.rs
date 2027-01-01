@@ -214,6 +214,13 @@ pub fn is_playing() -> bool {
 }
 static PLAYING: AtomicBool = AtomicBool::new(false);
 
+/// When the panel had taken the first picture, and the first after the page
+/// Starting, in milliseconds since the chip's timer began. 0: not yet.
+static SEEN: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
+pub fn seen() -> [u32; 2] {
+    [0, 1].map(|i| SEEN[i].load(Ordering::Relaxed))
+}
+
 /// How fast one finger glides, in px/s. `None` if none does.
 pub fn pace() -> Option<u32> {
     let pace = PACE.load(Ordering::Relaxed);
@@ -340,6 +347,11 @@ pub async fn run() {
             dog::interface(cfg!(not(feature = "lab")));
             panel::TAKEN.wait().await;
             DRAWN.store(true, Ordering::Relaxed);
+            for at in &SEEN[..1 + usize::from(now.0 != Id::Boot)] {
+                if at.load(Ordering::Relaxed) == 0 {
+                    at.store(ms() as u32, Ordering::Relaxed);
+                }
+            }
         }
         // Somebody else may use the memory for it, and hears of it below: an
         // area of a map, or a picture that is being made.

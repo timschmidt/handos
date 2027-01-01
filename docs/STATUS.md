@@ -4,6 +4,10 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **How fast apps open on the unit,** one tap on each of 14 apps, from the finger to the start of the refresh; the first dots have changed 25 ms after that.
+  - The pressed icon after 41 or 42 ms, the app itself after 62 to 65 ms, the calculator after 94 ms. Notes came without a picture in between, after 49 ms. Drawing takes 15 to 23 ms of it.
+  - So from rest the first dots change about 67 ms after the tap, where the plan asks for 50. The panel's supply is off at rest and is switched on at once with the finger; the picture is ready long before. While the supply is on, a key was answered after 13 ms at best.
+  - Not measured: full stores, and the time from a sleep.
 - **The LoRa radio has sent for the first time,** with the owner's word for it: three packets of 13 bytes, nothing but a pattern, on 919.3 MHz at -9 dBm, the weakest that the chip can, through the antenna in the case.
   - Each was on the air for 54.5 ms, and the chip reported its end 16 to 19 ms after that, listening first included. No device error, no reset. Afterwards, with the usual firmware again, the least and middle noise on eight frequencies between 916 and 922 MHz was the same as before, -104 to -102 dBm, and the highest differed by up to 3 dB.
   - Not known: whether anybody could hear it, and how far it reaches. That needs a second LoRa device. How well the built-in antenna is matched cannot be seen from the chip.

@@ -107,6 +107,8 @@ pub async fn run() {
             "memory" => memory::report(),
             "boot" => {
                 last::story();
+                let [first, usable] = ui::seen();
+                println!("hand_boot first_picture_ms={first} usable_ms={usable}");
                 println!("hand_boot on_trial={} parts={:#08b}", trial::is_on(), parts::on());
                 println!("hand_ok");
             }
