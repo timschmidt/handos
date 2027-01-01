@@ -927,7 +927,7 @@ def node(c, name, line):
 
 def way(c, y, line):
     c.text(8, y, "Way", "smallb")
-    return c.para(74, y, line, 158, lead=14) + 4
+    return c.para(60, y, line, 172, lead=14) + 4
 
 
 @screen("32e-node", "The way to somebody, and how well each step of it was heard, there and back.", COM)
@@ -937,9 +937,9 @@ def node_way(c):
     c.dots(8, y, 224)
     y += 10
     c.text(8, y, "Trace", "smallb")
-    c.text(74, y, "There and back:", "small")
+    c.text(60, y, "There and back:", "small")
     for i, (a, v) in enumerate((("Ridge Repeater", "7.50 dB"), ("Pier Room", "−3.50 dB"), ("Ridge Repeater", "−2.75 dB"), ("Back here", "6.50 dB"))):
-        c.text(74, y + 14 + i * 13, a, "small")
+        c.text(60, y + 14 + i * 13, a, "small")
         c.text(232, y + 14 + i * 13, v, "small", align="r")
     ui.bar(c, "Message", right=("Trace",))
 
@@ -948,7 +948,7 @@ def node_way(c):
 def room(c):
     node(c, "Pier Room", "Room server · 14 min ago")
     c.text(8, 56, "Login", "smallb")
-    c.text(74, 56, "No answer. Password?")
+    c.text(60, 56, "No answer. Password?")
     ui.field(c, 8, 72, 156, "", True, 26, ph="Password")
     ui.button(c, 172, 72, 60, "Log in")
     c.dots(8, 112, 224)
@@ -960,9 +960,9 @@ def room(c):
 def repeater(c):
     node(c, "Ridge Repeater", "Repeater · 1 min ago")
     c.text(8, 56, "Login", "smallb")
-    c.text(74, 56, "Logged in as admin")
-    c.text(74, 74, "4.08 V · on for 12 days", "small")
-    c.text(74, 87, "heard 41822 · sent 18907", "small")
+    c.text(60, 56, "Logged in as admin")
+    c.text(60, 74, "4.08 V · on for 12 days", "small")
+    c.text(60, 87, "heard 41822 · sent 18907", "small")
     c.dots(8, 104, 224)
     way(c, 114, "direct")
     ui.bar(c, "Status", right=("Trace",))

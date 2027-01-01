@@ -45,7 +45,9 @@ Reticulum is a network of its own on top of others. HandOS speaks its message fo
 - What did not arrive says why. **No answer for a day**: it is not tried again by itself. **Not accepted there**: the other side does not take it, most often for its length. **They ask for too much work**: the other side wants more reckoning against unwanted messages than this device does. **Not delivered**: it could not be read or sent here. `sym` `R`, **Send again**, tries for another day; if it had arrived after all, the other side still has it once.
 - A message without a confirmation is sent again after 30 seconds, 2 minutes, 10 minutes, an hour and then every 3 hours. The other side sees it once.
 - One message holds 4,096 bytes, about two pages of a book. An "é" counts two, most symbols three or four. When it gets short, the number at the lower right says how many are left; the field takes no more than that. Two long texts can wait half written; whoever begins a third writes a short one, of 240 bytes, until one of them is sent.
-- What others send may be as long. Anything longer is refused and its sender hears it. If it was somebody you know, a line in the conversation tells you how large it was. Pictures and files are not taken.
+- What others send may be as long. Anything longer is refused and its sender hears it. If it was somebody you know, a line in the conversation tells you how large it was. Files are not taken.
+- A **Picture** in a message says so with its size. Tap it, or press `sym` `O`, **Open**. Before that HandOS reads nothing of it. Only a small one can come, as picture and text together have to fit into those 4,096 bytes: many programs send larger ones, and those are refused as a whole. It can be a JPEG, PNG, GIF, BMP or QOI. Of a WebP the page says **This picture cannot be shown**.
+- To send one, open it in [Pictures](media.md#pictures) and press `sym` `S`, **Send…**.
 - Strangers together can send you some long messages in an hour and no more, and what they write never takes more than a small part of the store.
 - **sender not checked** stands with a message when the sender's key is not known yet: anybody could have written it.
 - **Messages of strangers** can be switched off. Then nothing of people you never wrote to is taken, and they are not told that it came.
@@ -57,6 +59,8 @@ What others learn: the server sees the address of your network, when you are con
 Short messages from device to device by LoRa radio, without a phone network. Other devices pass them on. HandOS only listens: a conversation of the mesh says so where you would write, and whoever writes to you gets no answer. To see who is near, switch on **LoRa mesh** in **Settings**, **Radios** and open its row.
 
 ![Who was heard](../../design/screens/32-nodes.png)
+
+A firmware for a radio that may send does more. It is written, and has been tried only in the simulator, so the present one has none of it: it makes channels and joins them by a code, logs in to rooms and repeaters, shows the way to a node, and keeps what you write until the radio is on.
 
 Two things are worth knowing about a mesh:
 

@@ -282,8 +282,8 @@ impl MeshNode {
     /// The password, or what is behind the door. Gives the height that it ends at.
     fn door(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>, y: i32, login: Login) -> i32 {
         let s = cx.s;
-        ui.c.label(8, y, 62, s.login, &SMALL_BOLD, Ink::Black);
-        ui.c.label(74, y, 158, s.logins[login as usize], &UI, Ink::Black);
+        ui.c.label(8, y, 50, s.login, &SMALL_BOLD, Ink::Black);
+        ui.c.label(60, y, 172, s.logins[login as usize], &UI, Ink::Black);
         if matches!(login, Login::In | Login::Admin) {
             return y + 16;
         }
@@ -330,35 +330,35 @@ impl Screen for MeshNode {
                 let (v, up) = (t.millivolts / 10, s.age(t.up));
                 let a: Str<64> = text!("{}.{:02} V · {} {up}", v / 100, v % 100, s.up_for);
                 let b: Str<64> = text!("{} {} · {} {}", s.heard_packets, t.received, s.sent_packets, t.sent);
-                ui.c.label(74, y - 4, 158, &a, &SMALL, Ink::Black);
-                ui.c.label(74, y + 9, 158, &b, &SMALL, Ink::Black);
+                ui.c.label(60, y - 4, 172, &a, &SMALL, Ink::Black);
+                ui.c.label(60, y + 9, 172, &b, &SMALL, Ink::Black);
                 y += 26;
             }
             ui.c.dots(8, y, 224, Ink::Black);
             y += 10;
         }
-        ui.c.label(8, y, 62, s.way_word, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, y, 50, s.way_word, &SMALL_BOLD, Ink::Black);
         let line: Str<160> = match (way.search, way.hops) {
             (Quest::Runs, _) => s.way_runs.into(),
             (_, None) => s.way_unknown.into(),
             (_, Some(0)) => hops_text(s, 0).as_str().into(),
             (_, Some(h)) => text!("{}: {}", hops_text(s, h), way.via),
         };
-        y = ui.c.prose((74, y), 158, 14, &line, &UI, Ink::Black, y + 42) + 4;
+        y = ui.c.prose((60, y), 172, 14, &line, &UI, Ink::Black, y + 42) + 4;
         if way.search == Quest::NoAnswer && way.hops.is_none() {
-            ui.c.label(74, y, 158, s.mesh_silent, &SMALL, Ink::Black);
+            ui.c.label(60, y, 172, s.mesh_silent, &SMALL, Ink::Black);
             y += 14;
         }
         if way.trace != Quest::None {
             ui.c.dots(8, y, 224, Ink::Black);
             y += 10;
-            ui.c.label(8, y, 62, s.trace, &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, y, 50, s.trace, &SMALL_BOLD, Ink::Black);
             let word = match way.trace {
                 Quest::Runs => s.trace_sent,
                 Quest::NoAnswer => s.mesh_silent,
                 _ => s.trace_done,
             };
-            ui.c.label(74, y, 158, word, &SMALL, Ink::Black);
+            ui.c.label(60, y, 172, word, &SMALL, Ink::Black);
             y += 14;
             for (name, snr) in (0..STEPS).map_while(|i| cx.sys.trace_step(self.id, i)) {
                 if y > BAR_TOP - 14 {
@@ -369,7 +369,7 @@ impl Screen for MeshNode {
                 let db: Str<16> = text!("{sign}{whole}.{rest:02} dB");
                 let end = ui.c.label_right(232, y, 70, &db, &SMALL, Ink::Black);
                 let name = if name.is_empty() { s.trace_home } else { name.as_str() };
-                ui.c.label(74, y, end - 80, name, &SMALL, Ink::Black);
+                ui.c.label(60, y, end - 66, name, &SMALL, Ink::Black);
                 y += 13;
             }
         }

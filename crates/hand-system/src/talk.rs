@@ -1545,7 +1545,8 @@ impl MeshNet for Talk<'_> {
 
 /// What somebody types to join a channel: its key, as 32 or 64 digits; or its name, if that is its key.
 #[cfg(feature = "mesh-sends")]
-fn channel_key(text: &str, name: &str) -> Option<hand_meshcore::Channel> {
+#[must_use]
+pub fn channel_key(text: &str, name: &str) -> Option<hand_meshcore::Channel> {
     use hand_meshcore::Channel;
     let named = |other| if name.is_empty() { other } else { name };
     if text.eq_ignore_ascii_case("public") {

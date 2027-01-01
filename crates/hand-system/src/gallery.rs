@@ -415,7 +415,7 @@ impl<'m> Gallery<'m> {
         if let Some(Wish::Row(i, _) | Wish::Mail(i, _)) = wish
             && let Some(Row { shot, .. }) = self.row(i)
         {
-            let size = Some(self.large.size).filter(|_| self.large.ok && self.large.of == *shot);
+            let size = (self.large.ok && self.large.of == *shot).then_some(self.large.size);
             let what = match (wish, size) {
                 (Some(Wish::Mail(_, turn)), Some(size)) => What::Near(Part::for_mail(turn, size)),
                 (Some(Wish::Row(_, look)), Some(size)) if look.is_near() => What::Near(Part::around(look, size)),

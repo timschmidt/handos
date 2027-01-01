@@ -95,7 +95,6 @@ mod tests {
                 }
             }
         }
-        drop(to);
         grey
     }
 

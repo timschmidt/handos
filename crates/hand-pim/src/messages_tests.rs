@@ -49,6 +49,7 @@ fn random_message<'a>(x: &mut Random, text: &'a str) -> Message<'a> {
         hops: (x.below(2) == 0).then(|| x.next() as u8),
         delivery: DELIVERIES[x.below(10)],
         data: &[7; 40][..x.below(41)],
+        picture: &[8; 300][..x.below(2) * x.below(301)],
     }
 }
 
@@ -102,6 +103,7 @@ fn stored_form_1() {
         hops: Some(2),
         delivery: Some(Delivery::Relayed("R")),
         data: &[1, 2],
+        picture: &[],
     };
     let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
     assert_eq!(hex(m.encode(&mut [0; 100]).unwrap()), include_str!("../tests/data/message-v1.txt").trim());

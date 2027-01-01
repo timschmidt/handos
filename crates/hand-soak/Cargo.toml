@@ -23,7 +23,7 @@ hand-index = { path = "../hand-index" }
 hand-install = { path = "../hand-install", features = ["sim"] }
 hand-library = { path = "../hand-library" }
 hand-map = { path = "../hand-map" }
-hand-meshcore = { path = "../hand-meshcore" }
+hand-meshcore = { path = "../hand-meshcore", features = ["server"] }
 hand-music = { path = "../hand-music" }
 hand-net = { path = "../hand-net" }
 hand-otp = { path = "../hand-otp" }
@@ -36,7 +36,7 @@ hand-settings = { path = "../hand-settings" }
 hand-speech = { path = "../hand-speech" }
 hand-ssh = { path = "../hand-ssh" }
 hand-sync = { path = "../hand-sync", features = ["testing"] }
-hand-system = { path = "../hand-system", default-features = false }
+hand-system = { path = "../hand-system", default-features = false, features = ["mesh-sends"] }
 hand-tags = { path = "../hand-tags" }
 hand-term = { path = "../hand-term" }
 hand-ui = { path = "../hand-ui" }

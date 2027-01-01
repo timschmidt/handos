@@ -164,7 +164,7 @@ const SEND: u16 = 5;
 
 /// Argument of [`SendPicture`] for the picture in this place, turned so often.
 pub const fn to_send(i: usize, turn: u8) -> u32 {
-    (i as u32) << 2 | turn as u32 % 4
+    ((i as u32) << 2) | (turn as u32 % 4)
 }
 
 /// To whom a picture can go: the network of the radio is too slow for one. First those of the inbox, then the others
