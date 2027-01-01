@@ -99,6 +99,14 @@ const FORMER_MAX: usize = 3;
 /// Calls of functions inside each other, from which on it is a mistake.
 const DEEP: usize = 2000;
 
+/// A call whose reply is wanted.
+struct Slot {
+    number: u32,
+    reply: Option<Vec<u8>>,
+    /// Who waits for it.
+    waits: Option<Waker>,
+}
+
 /// What native functions share with the engine.
 pub(crate) struct Shared<'a> {
     pub port: &'a dyn Port,
@@ -110,7 +118,7 @@ pub(crate) struct Shared<'a> {
     out: RefCell<Vec<u8>>,
     inbox: RefCell<Vec<u8>>,
     number: Cell<u32>,
-    replies: RefCell<Vec<(u32, Option<Vec<u8>>, Option<Waker>)>>,
+    replies: RefCell<Vec<Slot>>,
     /// Events, and the page on which they happened, by its number.
     events: RefCell<VecDeque<(Vec<u8>, u32)>>,
     /// Pages sent, and the last one that is on the screen.
@@ -303,7 +311,7 @@ impl<'a> Shared<'a> {
         })
         .map_err(|_| crate::api::fail("That is too long to be sent"))?;
         if reply {
-            self.replies.borrow_mut().push((number, None, None));
+            self.replies.borrow_mut().push(Slot { number, reply: None, waits: None });
         }
         Ok(number)
     }
@@ -333,8 +341,8 @@ impl<'a> Shared<'a> {
 
     pub fn take_reply(&self, number: u32) -> Option<Vec<u8>> {
         let mut all = self.replies.borrow_mut();
-        let i = all.iter().position(|r| r.0 == number && r.1.is_some())?;
-        all.swap_remove(i).1
+        let i = all.iter().position(|r| r.number == number && r.reply.is_some())?;
+        all.swap_remove(i).reply
     }
 
     /// The same for something that waits. `join` looks again only at those of
@@ -343,8 +351,8 @@ impl<'a> Shared<'a> {
         if let Some(reply) = self.take_reply(number) {
             return Poll::Ready(reply);
         }
-        if let Some(slot) = self.replies.borrow_mut().iter_mut().find(|s| s.0 == number) {
-            slot.2 = Some(cx.waker().clone());
+        if let Some(slot) = self.replies.borrow_mut().iter_mut().find(|s| s.number == number) {
+            slot.waits = Some(cx.waker().clone());
         }
         Poll::Pending
     }
@@ -379,9 +387,9 @@ impl<'a> Shared<'a> {
                 to_rune::REPLY => {
                     let number = r.u32().unwrap_or(0);
                     let mut waits = None;
-                    if let Some(slot) = self.replies.borrow_mut().iter_mut().find(|s| s.0 == number) {
-                        slot.1 = Some(r.rest().into());
-                        waits = slot.2.take();
+                    if let Some(slot) = self.replies.borrow_mut().iter_mut().find(|s| s.number == number) {
+                        slot.reply = Some(r.rest().into());
+                        waits = slot.waits.take();
                     }
                     if let Some(w) = waits {
                         w.wake();
