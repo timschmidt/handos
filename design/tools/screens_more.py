@@ -358,18 +358,18 @@ def set_access(c):
                        ("Speech volume", "Also while silent", .5), ("Speech rate", None, .4), ("Hold time", None, "0.5 s")])
 
 
-@screen("92-updates", "Updates. Signed, over Wi-Fi or USB. The old version stays until the new one has started once.", SET)
-def set_updates(c):
+@screen("92-updates", "Updates. Signed, from the website or from a file on the card. Nothing looks by itself before the owner wants it. The version before this one stays in the device, and can be had back.", SET)
+def set_updates(c, focus=True):
     ui.title(c, "Updates", back=True)
     c.icon(I.png(I.HAND, 32), 8, 32)
     c.text(50, 34, "HandOS 0.1.0", "head")
-    c.text(50, 54, "Up to date · asked Wed 21:14", "small")
+    c.text(50, 54, "Nobody has looked yet", "small")
     c.rect(0, 76, W, 1)
-    ui.row(c, 77, "Look by itself", "Once a day, on Wi-Fi", toggle=True)
+    ui.row(c, 77, "Look by itself", "Once a day, on Wi-Fi", toggle=False)
     ui.row(c, 77 + ROW, "Early versions", "Newer, less tested", toggle=False)
     ui.row(c, 77 + 2 * ROW, "Go back to 0.0.9", "Keeps your data", chev=True)
-    c.para(8, 86 + 3 * ROW, "Put the file of the update into the folder Updates of the card. Its name ends in .hup.", 224, "ui", 16)
-    ui.bar(c, ("Look now", {"default": True}))
+    c.para(8, 86 + 3 * ROW, "Look now asks the card and the website of HandOS, which sees your internet address and nothing else of you.", 224, "ui", 16)
+    ui.bar(c, ("Look now", {"default": focus}))
 
 
 def update(c, state, version=None):
@@ -425,7 +425,8 @@ def update_older(c):
 @screen("92f-update-apps-wait", "The first part of an update runs, and the second is missing: the card was taken out, or the power went. Everything but the owner's own apps works.", SET)
 def update_apps_wait(c):
     update(c, "The part for apps is missing", "0.1.0")
-    c.para(8, 108, "HandOS itself is new and works, and nothing of yours is lost. Your own apps may not run until their part is there: put the file of this version on the card and look again.", 224, "ui", 16)
+    y = c.para(8, 108, "HandOS itself is new and works, and nothing of yours is lost. Your own apps may not run until their part is there: put the file of this version on the card and look again.", 224, "ui", 16)
+    ui.row(c, y + 8, "Go back to 0.0.9", "Keeps your data", chev=True)
     ui.bar(c, ("Look now", {"default": True}))
 
 
@@ -435,6 +436,31 @@ def update_no_key(c):
     y = c.para(8, 86, "This build knows no key for updates. It could not tell a real one from a forged one, so it installs none.", 224, "ui", 16) + 8
     c.para(8, y, "A new version comes from a computer, by USB.", 224, "ui", 16)
     ui.bar(c)
+
+
+@screen("92h-update-online", "A new version on the website, with what is new in it. This much is signed too. The file comes only when the owner says so.", SET)
+def update_online(c):
+    update(c, "There is a newer version", "0.2.0")
+    c.text(8, 105, "Newer than this one · 4.7 MB", "small")
+    y = 122
+    for words in ("Maps come twice as fast.", "An alarm also rings after a restart.", "Notes: a word is found in all of them at once."):
+        y = c.para(8, y, words, 224, "ui", 16)
+    ui.bar(c, ("Load", {"default": True}), right=("Look now",))
+
+
+@screen("92i-update-loading", "It comes onto the card, and goes on where it was after a break or a restart of the network. Then it is a file on the card like any other, and the owner is asked.", SET)
+def update_loading(c):
+    update(c, "Loading onto the card…", "0.2.0")
+    ui.progress(c, 8, 110, 180, .42, 11)
+    c.text(232, 109, "42 %", "ui", align="r")
+    c.para(8, 132, "You can leave this page. If Wi-Fi goes, it goes on later. Nothing is installed before you are asked.", 224, "ui", 16)
+    ui.bar(c, ("Cancel", {}))
+
+
+@screen("92j-update-go-back", "The version from before the last update lies in the other half of the memory. It is on trial like a new one.", SET)
+def update_go_back(c):
+    set_updates(c, focus=False)
+    ui.dialog(c, "Go back to this version?", "HandOS 0.0.9. What was mended since then will be broken again.", [("Cancel", {"default": True}), ("Go back", {})], icon="alert")
 
 
 def about_head(c):

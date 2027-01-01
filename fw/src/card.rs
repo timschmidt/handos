@@ -39,10 +39,10 @@ use hand_system::{
     care::{self, NotFormatted},
     fetch, gallery, map,
     put::{self, Cards},
-    updates,
+    tiles, updates,
 };
 use hand_ui::Str;
-use hand_update::{Ask, Done};
+use hand_update::{Ask, Done, Old};
 
 type Spi = esp_hal::spi::Error;
 
@@ -875,6 +875,8 @@ enum Outcome {
     Installed(Result<Done, updates::Broken>),
     /// What became of it is in the [`backup::Line`].
     Backup,
+    /// The version from before the last update.
+    Old(Option<Old>),
     /// There was no card for the map.
     NoMap,
     Maps(&'static map::Catalog),
@@ -1106,6 +1108,14 @@ async fn desk() {
                 };
                 tell(Outcome::Found(found)).await;
             }
+            Either4::Second(Errand::Update(updates::Errand::Old)) => {
+                tell(Outcome::Old(update::old(room).await)).await;
+            }
+            Either4::Second(Errand::Update(updates::Errand::GoBack(old))) => {
+                let done = update::go_back(&old, room).await;
+                println!("hand_update back {done:?}");
+                tell(Outcome::Installed(done)).await;
+            }
             // Nobody else has the card until this is over.
             Either4::Second(Errand::Update(updates::Errand::Install(path, ask, build))) => {
                 let done = match &mut *FILES.lock().await {
@@ -1172,18 +1182,47 @@ async fn desk() {
                 let (mut files, mut easel) = loop {
                     let files = Held::new().await;
                     match (job, memory::easel()) {
-                        (map::Job::Names { .. }, _) => break (files, None),
-                        (map::Job::Picture(_), Some(e)) => break (files, Some(e)),
-                        (map::Job::Picture(_), None) => drop(files),
+                        (map::Job::Forget, _) => break (files, None),
+                        // Names alone can be found without it.
+                        (map::Job::Names { .. }, easel) => break (files, easel),
+                        (_, Some(e)) => break (files, Some(e)),
+                        (_, None) => drop(files),
                     }
                     Timer::after_millis(20).await;
                 };
                 let done = match (files.card().is_some(), job, &mut easel) {
-                    (true, map::Job::Picture(p), Some(easel)) => {
-                        Some(painter.paint(easel, &mut maps.on(&mut files), p).await)
+                    // Without a card there is nothing to find, and nothing to forget.
+                    (_, map::Job::Forget, _) => {
+                        if let Some(card) = files.card() {
+                            _ = tiles::forget(card).await;
+                        }
+                        Some(map::Done::Forgotten)
                     }
-                    (true, map::Job::Names { what, near }, _) => {
-                        Some(painter.look_up(&mut maps.on(&mut files), what, near).await)
+                    (_, map::Job::Kept(p), Some(easel)) => Some(match files.card() {
+                        Some(card) => painter.kept(easel, card, p).await,
+                        None => map::Done::Kept(p, None),
+                    }),
+                    (_, map::Job::Arrived(a), Some(easel)) => {
+                        // It takes the processor for a while, and needs no card.
+                        drop(files);
+                        let start = Instant::now();
+                        let is_good = match net::LINE.try_get() {
+                            Some(line) => painter.develop(easel, line).await,
+                            None => false,
+                        };
+                        println!("hand_tile good={is_good} ms={}", start.elapsed().as_millis());
+                        files = Held::new().await;
+                        let _due = Due::soon();
+                        Some(match is_good {
+                            true => painter.keep(easel, files.card(), a).await,
+                            false => map::Done::Developed(a.place, None),
+                        })
+                    }
+                    (true, map::Job::Picture(p, look), Some(easel)) => {
+                        Some(painter.paint(easel, &mut maps.on(&mut files), p, look).await)
+                    }
+                    (true, map::Job::Names { what, near }, easel) => {
+                        Some(painter.look_up(easel.as_deref_mut(), &mut maps.on(&mut files), what, near).await)
                     }
                     _ => None,
                 };
@@ -1274,6 +1313,10 @@ impl Desk {
                         news = Some(told);
                     }
                 }
+                Outcome::Old(old) => {
+                    sys.updates.set_old(old);
+                    news = Some(Notice::Changed);
+                }
                 Outcome::Maps(m) => {
                     sys.map.set_catalog(*m);
                     news = Some(Notice::Changed);
@@ -1291,6 +1334,7 @@ impl Desk {
             self.busy = true;
             ERRAND.signal(if sys.care.formats() { Errand::Format } else { Errand::Eject });
         }
+        news = news.or_else(|| sys.updates.take_notice());
         if let Some(step) = PROGRESS.try_take()
             && sys.updates.goes_on(step)
         {

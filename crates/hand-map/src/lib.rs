@@ -9,6 +9,7 @@
 //! - [`draw`]: a tile to a 256 × 256 one-bit picture, with an 8 KiB scratch.
 //! - [`label`]: which names and symbols go on a picture, and where.
 //! - [`names`]: search keys and the binary search over the name index.
+//! - [`raster`]: a coloured picture of a map in black and white.
 //! - [`geo`]: pixels, distance, bearing, scale, UTM and MGRS, in the whole
 //!   numbers of [`fixed`].
 //! - [`track`] and [`gpx`]: thinning a track, and GPX files as streams.
@@ -30,4 +31,5 @@ pub mod make;
 pub mod mvt;
 pub mod names;
 pub mod pmtiles;
+pub mod raster;
 pub mod track;

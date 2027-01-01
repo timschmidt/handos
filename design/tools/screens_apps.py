@@ -722,16 +722,20 @@ def scale(c, x=8, y=BOT - 24, s="200 m", w=52):
     c.rect(x + w - 1, y - 1, 1, 4)
 
 
+def pin(c, x, y, name):
+    c.icon(act("pin"), x - 8, y - 16)
+    w = F["smallb"].width(name) + 6
+    c.frame(x - w // 2, y + 1, w, 13, 1, r=3, fill=Wh)
+    c.text(x, y + 4, name, "smallb", align="c")
+
+
 @screen("40-map", "Map. Drag pans at 30 fps from ready-made 1-bit tiles; plus and minus on the O and I keys zoom. Attribution is always visible.", NAV)
 def map_(c):
     town(c)
     ui.title(c, "Maps", ui.WITH_GPS)
     me(c, 128, 168, 40)
     for x, y, n in ((186, 104, "Sam"), (60, 142, "Priya")):
-        c.icon(act("pin"), x - 8, y - 16)
-        w = F["smallb"].width(n) + 6
-        c.frame(x - w // 2, y + 1, w, 13, 1, r=3, fill=Wh)
-        c.text(x, y + 4, n, "smallb", align="c")
+        pin(c, x, y, n)
     for i, s in enumerate(("add", "remove")):
         ui.button(c, 206, TOP + 8 + i * 32, 28, None, s, h=28)
     scale(c)
@@ -1436,6 +1440,22 @@ def track_show(c):
     c.text(8, TOP + 5, "2026-12-24 10.41", "smallb")
     track_numbers(c, "Average", "3.9")
     ui.bar(c, "icon:trash")
+
+
+@screen("44e-map-file", "A GPX file that was opened in Files, with the places that are marked in it. Up to 16 get their names. It is deleted in Files, so nothing here does that.", NAV)
+def map_file(c):
+    ui.title(c, "Track", back=True)
+    way = [(66, 147), (82, 119), (118, 111), (154, 101), (160, 83), (161, 43), (173, 57)]
+    c.line(way, 5, Wh)
+    c.line(way, 3)
+    for x, y, name in ((82, 119, "Ridge hut"), (161, 43, "Spring"), (173, 147, "Ford")):
+        pin(c, x, y, name)
+    c.rect(0, TOP, F["smallb"].width("ridge walk") + 14, 17, Wh)
+    c.text(8, TOP + 5, "ridge walk", "smallb")
+    w = F["smallb"].width("3 places") + 8
+    c.rect(W - w, TOP, w, 17, Wh)
+    c.text(W - 4, TOP + 5, "3 places", "smallb", align="r")
+    track_numbers(c, "Average", "3.9")
 
 
 def desk(c):

@@ -20,6 +20,10 @@ If there is no card, or no map on it, Maps says so and still shows your position
 
 Drag to move the map. It stops a little beyond the edge of the maps on the card. The buttons at the upper right come closer and go further away, and so do the keys `O` and `I`. The magnifier finds a place by its name; the name itself comes first, then longer ones that begin like it.
 
+It also finds what is near you without a name. Type “water”, “toilet”, “food”, “hotel”, “hospital”, “shop”, “station” or “peak”, or the first three letters of it: the nearest five within some 3 km come first. That needs a map file on the card. Filling stations are not in the maps, so they cannot be found.
+
+A position in the grid of MGRS, such as `30U XB 40933 52203`, can be typed there too, with spaces or without.
+
 | Keys | What they do |
 |---|---|
 | arrows | Move the map |
@@ -31,10 +35,15 @@ Drag to move the map. It stops a little beyond the edge of the maps on the card.
 | `sym` `G` | **GPS** |
 | `sym` `A` | **Saved areas** |
 | `sym` `S` | **Save area** |
+| `sym` `I` | **Map from Internet…**, and **No map from Internet** |
+
+On the page **Saved areas**, press `sym` `W` for **Map for walks**, and again for **Map for streets**. The map for walks draws paths and tracks strongly and roads thinly. It names peaks earlier, shows drinking water, toilets and places to sleep from further away, and leaves out the shops. It is for maps on the card, not for the pictures from the Internet. **Night** on the quick panel makes each map white on black, as everything else.
 
 ## Where you are
 
 GPS needs a view of the sky. After a long time without use it may take some minutes; **GPS** shows the satellites as they come in. If it is off, that page has **Switch on**.
+
+Your position stands at the bottom, and **Copy** takes it from there. Press `sym` `D` for **Coordinates…** to have it in **Degrees**, as **UTM** or as **MGRS**. Those are the grids that many paper maps have printed on them.
 
 ![GPS](../../design/screens/42-gps.png)
 
@@ -62,9 +71,23 @@ The page **Places** shows how far away each is and in which direction. `⏎` sho
 
 Both are GPX files on the card, which other programs can read as well.
 
+A GPX file from somebody else can lie anywhere on the card. Open it in [Files](tools.md#files): its way is drawn on the map with its numbers, and the places that are marked in it, 16 of them with their names.
+
 ## Loading a map by Wi-Fi
 
 **Save area** can fetch a part of a map from a server of your own: on a computer in the same network, `cargo xtask maps serve` offers a folder. Its address goes into the page **Map server**. On the device a small map came that way. Copying the file to the card is quicker for a large one.
+
+## A map from the Internet
+
+Without a map file you can still look at one, over Wi-Fi: press **Online…** on the empty page, or `sym` `I` for **Map from Internet…**. Pictures of the map then come from openstreetmap.org, for every place that no file on the card covers. Your own maps always go first.
+
+This is off until you say yes, because openstreetmap.org then sees your internet address and which places you look at. It needs a card.
+
+The server is run by volunteers, so HandOS asks for little: only for what is on the screen, and only once the map lies still. Each picture stays on the card for a week at least, and you see it there without a network too. They take 18 MB at most, then the oldest go. Nothing is fetched ahead, so this is no map for a walk without a network.
+
+**No map from Internet** switches it off and deletes the pictures, as they tell where you have looked.
+
+These pictures were made for a colour screen. Roads, water, woods and large names can be seen, small names are hard to read. The names in them cannot be searched.
 
 ## Do not rely on it alone
 

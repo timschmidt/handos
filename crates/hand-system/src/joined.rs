@@ -26,7 +26,7 @@ use crate::rune::Desk;
 use crate::ssh;
 use crate::sync::Shared;
 use crate::talk::{Mail, Talk, parse_address, parse_key};
-use crate::updates::Updates;
+use crate::updates::{self, Trust, Updates};
 use crate::vpn::Vpn;
 use crate::wall::Wall;
 use crate::waste;
@@ -39,6 +39,7 @@ use hand_apps::services::*;
 use hand_apps::strings::{Strings, size};
 use hand_apps::zones;
 use hand_fs::{BlockDevice, Volume};
+use hand_map::draw::Look as MapLook;
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::name::Stamp;
 use hand_ui::{Canvas, Key, Str, TextBuf, text};
@@ -224,7 +225,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             next_list: NextList::new(),
             music,
             care: Care::default(),
-            updates: Updates::new(false),
+            updates: Updates::new(Trust::NONE),
             backups: backup::Backups::new(None, false),
             exchange: crate::exchange::Exchange::default(),
             rune,
@@ -399,16 +400,20 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         }
     }
 
-    /// The owner has agreed to this build. The device restarts for it, and has
+    /// The owner has agreed to this build, or to the one from before the last
+    /// update. The device restarts for it, and has
     /// no time for the card meanwhile, so what they would lose comes first.
-    fn install_update(&mut self, build: u32) {
+    fn install_update(&mut self, build: Option<u32>) {
         // It goes to the same place as what a restore needs, or has left.
         let held = self.card_held().or(self.backups.holds_slot().then_some(Held::Backup));
         match held {
             Some(why) => self.care.refuse(self.words.eject_held[why as usize]),
             None => {
                 self.music.pause();
-                self.updates.install(build);
+                match build {
+                    Some(build) => self.updates.install(build),
+                    None => self.updates.go_back(),
+                }
             }
         }
     }
@@ -527,6 +532,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             _ => None,
         };
         self.next_list.front = self.turns.front;
+        self.map.set_look(if self.rest.pref(Pref::TrailMap) != 0 { MapLook::Trail } else { MapLook::Street });
+        self.map.online.watch(matches!(screen, Id::Maps | Id::Track | Id::MapSave | Id::TrackShow));
         // An app from a file is there as long as somebody decides on it. What
         // comes over the page by itself does not end that.
         let decides = matches!(screen, Id::Received | Id::Code | Id::GoTo | Id::Output)
@@ -914,6 +921,16 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.wall.open(flash);
     }
 
+    /// What networks know this device by.
+    pub fn set_wifi_address(&mut self, address: [u8; 6]) {
+        self.nets.address = Some(address);
+    }
+
+    /// The test of a network asks for this page. For tests of the test.
+    pub fn set_test_page(&mut self, url: &'static str) {
+        self.nets.page = url;
+    }
+
     /// Carries orders to the radio of Wi-Fi and its answers back. Call it after
     /// each event, and at [`Joined::nets_due`]. `watched`: the list of networks
     /// is on the screen. True if the screen may show something else now.
@@ -966,7 +983,19 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     pub fn exchange_net<M: RawMutex>(&mut self, line: &fetch::Line<M>, online: bool) -> bool {
         self.rune.browse(line, online, self.words);
         self.map.downloads.set_blocked(self.vpn.blocks());
-        self.map.downloads.exchange(line, online, self.ms)
+        let why = if self.vpn.blocks() { self.words.vpn_waits } else { self.words.no_network };
+        let net = updates::Net {
+            offline: (!online).then_some(why),
+            by_itself: self.rest.pref(Pref::LookForUpdates) == LOOKS,
+            early: self.rest.pref(Pref::EarlyVersions) != 0,
+        };
+        let new = self.updates.exchange(line, net, self.ms, self.words);
+        let offline = (!online).then_some(why);
+        let utc = if self.rest.knows_time() { self.organiser.utc() } else { 0 };
+        let wants = self.rest.pref(Pref::OnlineMap) != 0;
+        let new = new | self.nets.ask_outside(line, online);
+        let new = new | self.map.exchange(line, (wants, offline), (self.ms, utc));
+        self.map.downloads.exchange(line, online, self.ms) | new
     }
 
     /// Call it while somebody waits for the memory that cutting out an area
@@ -1408,7 +1437,6 @@ forward!(rest: Device {
     &started() -> u8;
     &drift() -> Option<[u8; 4]>;
     set_drift(kept: [u8; 4]);
-    &built(f: Feature) -> bool;
     &flag(f: Flag) -> bool;
     &level(l: Level) -> i32;
     act(a: Action);
@@ -1416,6 +1444,12 @@ forward!(rest: Device {
     &on_usb() -> bool;
     = fn minutes_up(&self) -> u32 {
         u32::try_from(self.ms / 60_000).unwrap_or(u32::MAX)
+    }
+    fn built(&self, f: Feature) -> bool {
+        match f {
+            Feature::Pref(Pref::LookForUpdates | Pref::EarlyVersions) => self.updates.looks_online(),
+            f => self.rest.built(f),
+        }
     }
     fn setting(&self, page: usize) -> Str<32> {
         const SECURITY: usize = 5;
@@ -1556,6 +1590,12 @@ forward!(rest: Radios {
     fn forget(&mut self, i: usize) {
         if self.nets.is_open() { self.nets.forget(i) } else { self.rest.forget(i) }
     }
+    fn test_network(&mut self) {
+        self.nets.test();
+    }
+    fn wifi_address(&self) -> Str<17> {
+        self.nets.address()
+    }
     fn keyboards(&self) -> usize {
         self.keyboards.count()
     }
@@ -1612,6 +1652,12 @@ forward!(rest: Settings {
     fn update_state(&self) -> UpdateState {
         self.updates.state()
     }
+    fn update_notes(&self) -> &str {
+        self.updates.notes()
+    }
+    fn old_version(&self) -> Option<OldVersion> {
+        self.updates.old_version()
+    }
     fn card_use(&self) -> CardUse {
         let is_open = || self.music.track().is_some_and(|t| !t.paused) || self.reader.is_reading();
         self.care.state().unwrap_or_else(|| match self.card_held() {
@@ -1628,7 +1674,10 @@ forward!(rest: Settings {
             Request::EjectCard => self.leave_card(Goal::Eject),
             Request::FormatCard => self.leave_card(Goal::Format),
             Request::LookForUpdate => self.updates.look(),
-            Request::InstallUpdate(build) => self.install_update(build),
+            Request::InstallUpdate(build) => self.install_update(Some(build)),
+            Request::GoBack => self.install_update(None),
+            Request::LoadUpdate => self.updates.load(),
+            Request::StopUpdate => self.updates.stop(),
             r => self.rest.request(r),
         }
     }
@@ -2157,6 +2206,7 @@ forward!(map: Maps {
     &map_place() -> (World, u8);
     set_map_place(at: World, zoom: u8);
     &map_credit() -> Str<64>;
+    &map_trouble() -> &'static str;
     &fix() -> Option<Fix>;
     &satellite(i: usize) -> Option<Satellite>;
     restart_gps();
@@ -2186,12 +2236,18 @@ forward!(map: Maps {
     open_track(i: usize);
     &track_shown() -> Option<TrackShown>;
     &shown_point(i: usize) -> Option<World>;
+    &shown_place(i: usize) -> Option<Pin>;
     = fn trip_key(&mut self, k: TripKey) {
         if k == TripKey::Start && self.map.trip().is_none() {
             // Its file is named after the time.
             self.map.walks.begun = self.rest.knows_time().then(|| self.rest.now().moment());
         }
         self.map.trip_key(k);
+    }
+    fn open_track_file(&mut self, i: usize) -> bool {
+        let Some(row) = self.folder.file(i).filter(|r| !r.folder) else { return false };
+        let Some((folder, index)) = self.folder.place(i) else { return false };
+        self.map.walks.show_file(folder, index, &row.name)
     }
     fn trash_track(&mut self, i: usize) -> Option<u32> {
         let (folder, index, name) = self.map.walks.place(i)?;

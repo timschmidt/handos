@@ -74,6 +74,8 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         Picture => Pictures,
         Library | Shelf | Queue => Music,
         Page | Contents => Books,
+        // Files opens one too.
+        TrackShow => Maps,
         Terminal | HostEdit | HostFiles => Hosts,
         Secret | SecretEdit => Vault,
         Game | GameRules | GameScores | GameHelp => Games,

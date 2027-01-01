@@ -12,17 +12,19 @@
 //! While a picture is missing, one of the neighbouring zoom levels stands in
 //! for it, so that zooming answers at once.
 
-use crate::fetch::{Downloads, FOLDER, Name as FileName};
+use crate::fetch::{Downloads, FOLDER, Line, Name as FileName};
+use crate::tiles::{self, Online};
 use crate::trip::Recorder;
 use crate::walks::{Sheets, Walks};
 use core::cell::{Cell, RefCell};
+use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_apps::services::*;
 use hand_apps::strings::EN;
 use hand_fs::{BlockDevice, DirEntry, Error, File, Volume};
-use hand_map::draw::{Bitmap, Part, draw};
-use hand_map::format::{HEADER_LEN, Header, Kind as MapKind, MAX_TILE, MAX_ZOOM};
-use hand_map::geo::{bearing, distance_mm};
-use hand_map::label::{self, Face, labels};
+use hand_map::draw::{Bitmap, Look, Part, draw_as};
+use hand_map::format::{EXTENT, HEADER_LEN, Header, Kind as MapKind, MAX_TILE, MAX_ZOOM, features};
+use hand_map::geo::{Mgrs, bearing, distance_mm};
+use hand_map::label::{self, Face, labels_as};
 use hand_map::names::{MAX_RECORD, Record as Name, fold};
 use hand_ui::font::{Font, SMALL, SMALL_BOLD, UI_BOLD};
 use hand_ui::{Str, text};
@@ -41,6 +43,14 @@ const PINS: usize = 32;
 const FOUND: usize = 8;
 /// [`Map::show`]'s number; none of a name found is like it.
 const SHOWN: u32 = u32::MAX - 1;
+/// The place of the grid reference that is looked for.
+const GRID: u32 = u32::MAX - 2;
+/// What was found by its kind has numbers from here.
+const NEAR: u32 = 0xe000_0000;
+/// So many of a kind are shown. Names with the word in them have the rest.
+const OF_A_KIND: usize = 5;
+/// So many tiles around us are searched for them, each way: some 3 km.
+const RINGS: i32 = 3;
 /// The owner's places have numbers from here. Those of the maps end below.
 const OWN: u32 = 0xf000_0000;
 /// Names with the right beginning that are looked at.
@@ -233,15 +243,30 @@ pub struct Place {
     pub large: bool,
 }
 
+impl Place {
+    /// As the pictures from the network have it, whose names have one size.
+    pub(crate) fn plain(self) -> Self {
+        Self { large: false, ..self }
+    }
+}
+
 /// Work for the [`Painter`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Job {
-    Picture(Place),
+    Picture(Place, Look),
     /// Places whose names have a word that starts like this, `near` first.
     Names {
         what: Str<48>,
         near: World,
     },
+    /// What the network brought, or [`Done::Nothing`]. Look first for what the
+    /// card has of it.
+    Kept(Place),
+    /// What has just come from there: [`Painter::develop`], then
+    /// [`Painter::keep`].
+    Arrived(tiles::Arrived),
+    /// The pictures from the network go.
+    Forget,
 }
 
 /// A named place on a map.
@@ -257,8 +282,13 @@ pub struct Named {
 #[allow(clippy::large_enum_variant, reason = "without an allocator there is no box")]
 pub enum Done<'p> {
     /// White if the map could not be read.
-    Picture(Place, &'p Bitmap),
+    Picture(Place, Look, &'p Bitmap),
     Names(Str<48>, [Option<Named>; FOUND]),
+    /// From the card, and until when it is new; `None` if it is not there.
+    Kept(Place, Option<(u32, &'p Bitmap)>),
+    /// `None` if it cannot be used.
+    Developed(Place, Option<&'p Bitmap>),
+    Forgotten,
 }
 
 /// What a picture is made in, 64 KB. For PSRAM, and only while the [`Painter`]
@@ -316,35 +346,142 @@ impl Painter {
     }
 
     /// For [`Job::Picture`].
-    pub async fn paint<'p>(&self, on: &'p mut Easel, files: &mut impl Source, p: Place) -> Done<'p> {
-        if self.try_paint(on, files, p).await.is_none() {
+    pub async fn paint<'p>(&self, on: &'p mut Easel, files: &mut impl Source, p: Place, look: Look) -> Done<'p> {
+        if self.try_paint(on, files, p, look).await.is_none() {
             on.picture.0.fill(0);
         }
-        Done::Picture(p, &on.picture)
+        Done::Picture(p, look, &on.picture)
     }
 
-    /// For [`Job::Names`]. It needs no easel.
-    pub async fn look_up(&self, files: &mut impl Source, what: Str<48>, near: World) -> Done<'static> {
+    /// For [`Job::Kept`].
+    pub async fn kept<'p, D: BlockDevice>(&self, on: &'p mut Easel, card: &mut Volume<'_, D>, p: Place) -> Done<'p> {
+        let until = tiles::find(card, p, &mut on.tile, &mut on.picture).await.ok().flatten();
+        Done::Kept(p, until.map(|t| (t, &on.picture)))
+    }
+
+    /// For [`Job::Arrived`]. False if it is no picture. It needs no card.
+    pub async fn develop<M: RawMutex>(&self, on: &mut Easel, line: &Line<M>) -> bool {
+        let Easel { tile, picture, .. } = on;
+        line.with_tile(async |png| tiles::develop(png, tile, picture).await).await
+    }
+
+    /// And after that. Without a card, or with a full one, the picture is
+    /// shown all the same.
+    pub async fn keep<'p, D: BlockDevice>(
+        &self,
+        on: &'p mut Easel,
+        card: Option<&mut Volume<'_, D>>,
+        a: tiles::Arrived,
+    ) -> Done<'p> {
+        if let Some(card) = card {
+            _ = tiles::keep(card, a.place, a.until, &mut on.tile, &on.picture).await;
+        }
+        Done::Developed(a.place, Some(&on.picture))
+    }
+
+    /// For [`Job::Names`]. Without an easel nothing is found by its kind.
+    pub async fn look_up(
+        &self,
+        on: Option<&mut Easel>,
+        files: &mut impl Source,
+        what: Str<48>,
+        near: World,
+    ) -> Done<'static> {
         let mut found = [None; FOUND];
+        let mut of_a_kind = [None; OF_A_KIND];
+        if let (Some((kind, word)), Some(on)) = (kind_of(&what), on) {
+            self.around(on, files, kind, word, near, &mut of_a_kind).await;
+        }
         for i in 0..MAPS {
             // A card that fails has nothing to find.
             _ = self.names(files, i, &what, near, &mut found).await;
         }
+        let n = of_a_kind.iter().flatten().count();
+        found.rotate_right(n);
+        found[..n].copy_from_slice(&of_a_kind[..n]);
         Done::Names(what, found.map(|f: Option<(u64, Named)>| f.map(|f| f.1)))
     }
 
-    async fn try_paint(&self, on: &mut Easel, files: &mut impl Source, p: Place) -> Option<()> {
-        let (map, entry, part) = self.maps.tile(p)?;
+    /// The nearest of a kind, from the map's pictures: many have no name, and
+    /// so are in no list. Ring by ring, until there are enough.
+    async fn around(
+        &self,
+        on: &mut Easel,
+        files: &mut impl Source,
+        kind: MapKind,
+        word: &str,
+        near: World,
+        best: &mut [Option<(u64, Named)>; OF_A_KIND],
+    ) {
+        let place = |z: u8, x: u32, y: u32| Place { zoom: z, x, y, large: false };
+        // Places are on the deepest level alone. Where no map is, none is near.
+        let deepest = (1..=MAX_ZOOM).rev().find_map(|z| {
+            let (x, y) = (near.x >> (32 - z), near.y >> (32 - z));
+            self.maps.tile(place(z, x, y)).filter(|t| t.2.deeper == 0).map(|_| (z, x, y))
+        });
+        let Some((zoom, x, y)) = deepest else { return };
+        let n = 1i32 << zoom;
+        for ring in 0..=RINGS {
+            for (dx, dy) in (-ring..=ring).flat_map(|dy| (-ring..=ring).map(move |dx| (dx, dy))) {
+                let row = y as i32 + dy;
+                if dx.abs().max(dy.abs()) != ring || !(0..n).contains(&row) {
+                    continue;
+                }
+                let p = place(zoom, (x as i32 + dx).rem_euclid(n) as u32, row as u32);
+                // An enlarged tile would come several times.
+                let Some((map, entry, Part { deeper: 0, .. })) = self.maps.tile(p) else { continue };
+                let Some(tile) = self.read_tile(&mut on.tile, files, map, entry).await else { continue };
+                for f in features(tile).filter(|f| f.kind == kind) {
+                    // What lies over the edge is in the next tile too.
+                    let Some((fx, fy)) = f.at().filter(|a| (0..EXTENT).contains(&a.0) && (0..EXTENT).contains(&a.1))
+                    else {
+                        continue;
+                    };
+                    // Of 4096 steps in a tile.
+                    let world =
+                        |tile: u32, at: i32| (tile << (32 - zoom)) + (((at as u64) << (32 - zoom)) >> 12) as u32;
+                    let at = World { x: world(p.x, fx), y: world(p.y, fy) };
+                    let dx = u64::from((at.x.wrapping_sub(near.x) as i32).unsigned_abs());
+                    let dy = u64::from(at.y.abs_diff(near.y));
+                    let far = dx * dx + dy * dy;
+                    let name = if f.name.is_empty() { word } else { f.name }.into();
+                    if let Some(i) = best.iter().position(|b| b.is_none_or(|b| far < b.0)) {
+                        best[i..].rotate_right(1);
+                        best[i] = Some((far, Named { id: 0, name, at: at.lat_lon(), named_from: None }));
+                    }
+                }
+            }
+            if best.iter().all(Option::is_some) {
+                break;
+            }
+        }
+        for (i, b) in (0..).zip(best.iter_mut().flatten()) {
+            b.1.id = NEAR + i;
+        }
+    }
+
+    async fn read_tile<'b>(
+        &self,
+        buf: &'b mut [u8; MAX_TILE],
+        files: &mut impl Source,
+        map: usize,
+        entry: u32,
+    ) -> Option<&'b [u8]> {
         let mut ends = [0; 8];
         files.read(map, entry, &mut ends).await.ok().filter(|n| *n == 8)?;
         let (at, len) = self.maps.0[map]?.header.tile(&ends).ok()?;
-        let buf = on.tile.get_mut(..len)?;
+        let buf = buf.get_mut(..len)?;
         let got = files.read(map, at, buf).await.ok()?;
         // Damaged tiles end early and never more than that.
-        let tile = on.tile.get(..got)?;
-        draw(tile, p.zoom, part, &mut on.picture, &mut on.mask);
+        buf.get(..got)
+    }
+
+    async fn try_paint(&self, on: &mut Easel, files: &mut impl Source, p: Place, look: Look) -> Option<()> {
+        let (map, entry, part) = self.maps.tile(p)?;
+        let tile = self.read_tile(&mut on.tile, files, map, entry).await?;
+        draw_as(look, tile, p.zoom, part, &mut on.picture, &mut on.mask);
         let font = MapFont(p.large);
-        labels(tile, p.zoom, part, &font).paint_on(&font, &mut on.picture);
+        labels_as(look, tile, p.zoom, part, &font).paint_on(&font, &mut on.picture);
         Some(())
     }
 
@@ -410,6 +547,26 @@ impl Painter {
         }
         Some(())
     }
+}
+
+/// What kind of place somebody looks for, and what one without a name is called.
+fn kind_of(what: &str) -> Option<(MapKind, &'static str)> {
+    use MapKind::*;
+    const KINDS: [MapKind; 8] = [Fountain, Toilet, Health, Lodging, Food, Shop, Station, Peak];
+    let what = what.trim();
+    let begins = |w: &str| w.get(..what.len()).is_some_and(|w| w.eq_ignore_ascii_case(what));
+    let words = &EN;
+    let i = words.near_kinds.iter().position(|k| k[0].split(' ').any(begins)).filter(|_| what.len() >= 3)?;
+    Some((KINDS[i], words.near_kinds[i][1]))
+}
+
+/// The grid reference that this is, for a square of 1 km at most.
+fn grid_place(what: &str) -> Option<Pin> {
+    let digits = what.bytes().rev().filter(|b| *b != b' ').take_while(u8::is_ascii_digit).count();
+    let at = Mgrs::parse(what).filter(|_| digits >= 4)?;
+    let mut name = Str::new();
+    what.trim().chars().for_each(|c| name.push(c.to_ascii_uppercase()));
+    Some(Pin { at: World::new(at), name })
 }
 
 /// What decides before the distance: the name itself, then names that begin
@@ -517,6 +674,20 @@ impl Cache<'_> {
         self.slots.iter().position(|s| s.is_some_and(|s| s.place == p))
     }
 
+    /// A picture is ready. True if it is on the screen.
+    fn put(&mut self, p: Place, picture: &Bitmap) -> bool {
+        let i = self.find(p).unwrap_or_else(|| self.oldest());
+        let Some(pictures) = &mut self.pictures else { return false };
+        pictures.ready[i] = picture.0;
+        self.slots[i] = Some(Slot { place: p, used: self.now });
+        let n = 1i32 << p.zoom.min(MAX_ZOOM);
+        self.wanted.is_some_and(|w| {
+            w.zoom == p.zoom
+                && (w.y.0..=w.y.1).contains(&(p.y as i32))
+                && (w.x.0..=w.x.1).any(|x| x.rem_euclid(n) as u32 == p.x)
+        })
+    }
+
     /// Fills `spare` from the zoom level above or below. False if that is
     /// not there either.
     fn stand_in(&mut self, p: Place) -> bool {
@@ -611,6 +782,9 @@ pub struct Map<'m> {
     pub(crate) walks: Walks<'m>,
     wishes: Wishes,
     pub(crate) downloads: Downloads,
+    pub(crate) online: Online,
+    look: Look,
+    ms: u64,
 }
 
 impl<'m> Map<'m> {
@@ -630,7 +804,45 @@ impl<'m> Map<'m> {
             walks: Walks::new(&mut shelf.sheets),
             wishes: Wishes::default(),
             downloads: Downloads::new(),
+            online: Online::new(),
+            look: Look::Street,
+            ms: 0,
         }
+    }
+
+    /// Pictures come from there instead of [`tiles::SOURCE`]. For tests.
+    pub fn set_online_source(&mut self, source: &'static str) {
+        self.online.source = source;
+    }
+
+    /// When [`Map::exchange`] has something to do next.
+    #[must_use]
+    pub fn due(&self) -> Option<u64> {
+        self.online.due()
+    }
+
+    /// Carries orders for pictures to the task on the network, and what it
+    /// says back. `how`: the owner wants them, and why they cannot come. True
+    /// if the screen may show something else now.
+    pub(crate) fn exchange<M: RawMutex>(
+        &mut self,
+        line: &Line<M>,
+        how: (bool, Option<&'static str>),
+        (ms, utc): (u64, u32),
+    ) -> bool {
+        self.ms = ms;
+        let Self { online, maps, cache, .. } = self;
+        let was_on = online.is_on();
+        let c = cache.get_mut();
+        let seen = c.wanted.map(|w| (w.zoom, w.x, w.y));
+        let new = online.exchange(line, how, seen, |p| maps.tile(p).is_none(), (ms, utc), &EN);
+        if was_on && !online.is_on() {
+            // Here too nothing is left of them.
+            for s in &mut c.slots {
+                _ = s.take_if(|s| maps.tile(s.place).is_none());
+            }
+        }
+        new
     }
 
     /// The map is blank until it gets them, and draws again what is seen.
@@ -663,6 +875,9 @@ impl<'m> Map<'m> {
             // The files that the painter has open may be gone.
             return None;
         }
+        if self.online.forgets() {
+            return Some(Job::Forget);
+        }
         let s = self.search.get_mut();
         if !s.done {
             let near = self.fix.map(|f| World::new(f.at)).or(self.place.map(|p| p.0)).unwrap_or_default();
@@ -681,26 +896,42 @@ impl<'m> Map<'m> {
         let all = (w.y.0 - 1..=w.y.1 + 1).flat_map(|y| (w.x.0 - 1..=w.x.1 + 1).map(move |x| (x, y)));
         let missing = all.filter(|(_, y)| (0..n).contains(y)).filter_map(|(x, y)| {
             let p = Place { zoom: w.zoom, x: x.rem_euclid(n) as u32, y: y as u32, large: w.large };
-            (c.find(p).is_none() && self.maps.tile(p).is_some()).then_some((far(x, y), p))
+            c.find(p).is_none().then_some((far(x, y), p))
         });
-        missing.min_by_key(|m| m.0).map(|m| Job::Picture(m.1))
+        let first = missing.clone().filter(|m| self.maps.tile(m.1).is_some()).min_by_key(|m| m.0);
+        if let Some((_, p)) = first {
+            return Some(Job::Picture(p, self.look));
+        }
+        if !self.online.is_on() {
+            return None;
+        }
+        if let Some(a) = self.online.arrived() {
+            return Some(Job::Arrived(a));
+        }
+        let unknown = missing.filter(|m| self.maps.tile(m.1).is_none() && !self.online.lacks(m.1));
+        unknown.min_by_key(|m| m.0).map(|m| Job::Kept(m.1))
     }
 
     /// Takes a result. True if the screen may show something else now.
     pub fn deliver(&mut self, done: &Done<'_>) -> bool {
         match done {
-            Done::Picture(p, picture) => {
+            // Or it is for somebody else by now.
+            Done::Picture(p, look, picture) => *look == self.look && self.cache.get_mut().put(*p, picture),
+            Done::Kept(p, found) => {
+                self.online.found(*p, found.map(|f| f.0));
+                found.is_some_and(|f| self.cache.get_mut().put(*p, f.1))
+            }
+            Done::Developed(p, picture) => {
+                self.online.developed(*p, picture.is_some(), &EN, self.ms);
+                // What is wrong with it is there to be seen too.
                 let c = self.cache.get_mut();
-                let i = c.find(*p).unwrap_or_else(|| c.oldest());
-                let Some(pictures) = &mut c.pictures else { return false };
-                pictures.ready[i] = picture.0;
-                c.slots[i] = Some(Slot { place: *p, used: c.now });
-                let n = 1i32 << p.zoom.min(MAX_ZOOM);
-                c.wanted.is_some_and(|w| {
-                    w.zoom == p.zoom
-                        && (w.y.0..=w.y.1).contains(&(p.y as i32))
-                        && (w.x.0..=w.x.1).any(|x| x.rem_euclid(n) as u32 == p.x)
-                })
+                // Its names are in the picture, in one size.
+                let p = Place { large: c.wanted.is_some_and(|w| w.large), ..*p };
+                picture.is_none_or(|b| c.put(p, b))
+            }
+            Done::Forgotten => {
+                self.online.has_forgotten();
+                false
             }
             Done::Names(what, found) => {
                 let s = self.search.get_mut();
@@ -711,6 +942,13 @@ impl<'m> Map<'m> {
                 }
                 same
             }
+        }
+    }
+
+    /// Whom the maps on the card are drawn for.
+    pub fn set_look(&mut self, look: Look) {
+        if core::mem::replace(&mut self.look, look) != look {
+            self.cache.get_mut().slots = [None; PICTURES];
         }
     }
 
@@ -750,6 +988,7 @@ impl<'m> Map<'m> {
     /// There is a card now, perhaps another one; or there is none.
     pub(crate) fn set_card(&mut self, there: bool) {
         self.downloads.set_card(there);
+        self.online.set_card(there);
         self.walks.set_card(there);
         self.wishes.look = true;
     }
@@ -802,11 +1041,24 @@ impl Finder for Map<'_> {
                 None => or,
             }
         };
+        if let Some(p) = grid_place(what) {
+            hit(Hit {
+                kind: Kind::Place,
+                id: GRID,
+                title: p.name.as_str().into(),
+                detail: far(p.at.lat_lon(), Str::new()),
+            });
+        }
         for (i, p) in self.walks.places().iter().enumerate().filter(|p| has_word(&p.1.name, what)) {
             let detail = far(p.at.lat_lon(), EN.my_places.into());
             hit(Hit { kind: Kind::Place, id: OWN + i as u32, title: p.name.as_str().into(), detail });
         }
         for f in s.found.iter().flatten() {
+            if f.id >= NEAR {
+                let detail = far(f.at, EN.maps.into());
+                hit(Hit { kind: Kind::Place, id: f.id, title: f.name.as_str().into(), detail });
+                continue;
+            }
             let map = self.maps.0[f.id as usize >> 28 & (MAPS - 1)].map_or(Str::new(), |m| m.name.as_str().into());
             let detail = far(f.at, map);
             hit(Hit { kind: Kind::Place, id: f.id, title: f.name.as_str().into(), detail });
@@ -836,8 +1088,9 @@ impl Maps for Map<'_> {
                     }
                     continue;
                 }
-                let stands_in = self.maps.tile(p).is_some();
-                if stands_in && !c.stand_in(p) {
+                let is_covered = self.maps.tile(p).is_some();
+                let stands_in = (is_covered || self.online.is_on()) && c.stand_in(p);
+                if is_covered && !stands_in {
                     continue;
                 }
                 let Some(all) = &mut c.pictures else { continue };
@@ -860,7 +1113,11 @@ impl Maps for Map<'_> {
             let h = &m.header;
             (h.min.lat..=h.max.lat).contains(&here.lat) && (h.min.lon..=h.max.lon).contains(&here.lon)
         };
-        let m = self.known().find(|m| covers(m.1)).or_else(|| self.known().next());
+        let m = self.known().find(|m| covers(m.1));
+        if m.is_none() && self.online.is_on() {
+            return tiles::CREDIT.into();
+        }
+        let m = m.or_else(|| self.known().next());
         m.map_or(Str::new(), |m| m.1.credit)
     }
     fn fix(&self) -> Option<Fix> {
@@ -880,6 +1137,9 @@ impl Maps for Map<'_> {
         if id == SHOWN {
             return self.shown.get();
         }
+        if id == GRID {
+            return grid_place(&self.search.borrow().what);
+        }
         if let Some(i) = id.checked_sub(OWN) {
             return self.walks.places().get(i as usize).copied();
         }
@@ -890,7 +1150,13 @@ impl Maps for Map<'_> {
     fn named_from(&self, id: u32) -> Option<u8> {
         self.search.borrow().found.iter().flatten().find(|f| f.id == id)?.named_from
     }
+    fn map_trouble(&self) -> &'static str {
+        self.online.trouble()
+    }
     fn map_edges(&self) -> Option<(World, World)> {
+        if self.online.is_on() {
+            return None;
+        }
         let boxes = self.known().map(|m| (World::new(m.1.header.min), World::new(m.1.header.max)));
         boxes
             .reduce(|(a, b), (c, d)| {
@@ -1001,6 +1267,13 @@ impl Maps for Map<'_> {
     fn open_track(&mut self, i: usize) {
         self.walks.show(i);
     }
+    /// The files belong to somebody else.
+    fn open_track_file(&mut self, _: usize) -> bool {
+        false
+    }
+    fn shown_place(&self, i: usize) -> Option<Pin> {
+        self.walks.mark(i)
+    }
     fn track_shown(&self) -> Option<TrackShown> {
         self.walks.shown()
     }
@@ -1028,7 +1301,7 @@ mod tests {
         with_a_map(&mut map);
         let v = MapView { zoom: 6, x: 256, y: 256, w: 256, h: 256, large: false };
         let place = Place { zoom: 6, x: 1, y: 1, large: false };
-        let done = Done::Picture(place, &Bitmap([7; MAP_WORDS]));
+        let done = Done::Picture(place, Look::Street, &Bitmap([7; MAP_WORDS]));
         let blacks = |map: &Map<'_>| {
             let mut n = 0;
             map.draw_map(&v, &mut |_, _, p| n += usize::from(p[0] == 7));
@@ -1037,7 +1310,7 @@ mod tests {
         assert_eq!((blacks(&map), map.next_job(), map.deliver(&done)), (0, None, false));
         map.set_pictures(&mut pictures);
         for _ in 0..2 {
-            assert_eq!((blacks(&map), map.next_job()), (0, Some(Job::Picture(place))));
+            assert_eq!((blacks(&map), map.next_job()), (0, Some(Job::Picture(place, Look::Street))));
             assert!(map.deliver(&done));
             assert_eq!(blacks(&map), 1);
             let pictures = map.take_pictures().unwrap();
@@ -1065,10 +1338,10 @@ mod tests {
                 let mut pieces = 0;
                 map.draw_map(&v, &mut |_, _, _| pieces += 1);
                 let job = map.next_job();
-                assert!(job.is_none_or(|j| matches!(j, Job::Picture(p) if p.zoom <= MAX_ZOOM)));
+                assert!(job.is_none_or(|j| matches!(j, Job::Picture(p, _) if p.zoom <= MAX_ZOOM)));
                 let place = Place { zoom, x: x as u32 >> 8, y: y as u32 >> 8, large: false };
                 assert_eq!(map.maps.tile(place).is_some(), (6..=6 + Part::MAX_DEEPER).contains(&zoom), "{zoom}");
-                map.deliver(&Done::Picture(place, &Bitmap([!0; MAP_WORDS])));
+                map.deliver(&Done::Picture(place, Look::Street, &Bitmap([!0; MAP_WORDS])));
                 map.draw_map(&v, &mut |_, _, _| pieces += 1);
             }
         }

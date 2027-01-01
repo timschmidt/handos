@@ -28,6 +28,8 @@ use crate::{Apart, Error};
 /// All that a request says about its sender.
 pub const USER_AGENT: &str = concat!("HandOS/", env!("CARGO_PKG_VERSION"));
 
+const ABOUT: &str = " (+https://timschmidt.github.io/handos/)";
+
 /// Longest head of an answer. Large sites send up to 6 KB of rules for
 /// browsers with every page.
 const HEAD: usize = 8 * 1024;
@@ -461,7 +463,9 @@ impl<'a, T: TcpConnect + 'a, D: Dns> Client<'a, T, D> {
             if !url.usual_port() {
                 write!(ask, ":{}", url.port)?;
             }
-            write!(ask, "\r\nUser-Agent: {USER_AGENT}\r\nAccept-Encoding: identity\r\n")?;
+            // Who gives pictures of maps away wants to know whom to ask about the program.
+            let about = if matches!(get.purpose, Purpose::Look(_)) { ABOUT } else { "" };
+            write!(ask, "\r\nUser-Agent: {USER_AGENT}{about}\r\nAccept-Encoding: identity\r\n")?;
             if let Some((first, len)) = get.range {
                 write!(ask, "Range: bytes={first}-")?;
                 if let Some(len) = len {

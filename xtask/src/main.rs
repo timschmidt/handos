@@ -7,6 +7,7 @@ mod install_page;
 mod licences;
 mod maps;
 mod reference;
+mod release;
 mod samples;
 mod sign;
 mod site;
@@ -53,7 +54,15 @@ cargo xtask samples [--check]         pack the apps in apps/ for the firmware
 cargo xtask install-page [--release FILE.hup]
                                       build the program of the page Install into target/site,
                                       with a release that is signed by the key in HANDOS_KEY
+cargo xtask install-page --published DIR
+                                      the same with the releases that site/release.json names,
+                                      downloaded to DIR/TAG
 cargo xtask install-page --test       try that page in Chromium against a simulated chip
+cargo xtask release --key FILE --build N [--early] [--next-key PUBLIC]
+                                      make the files of a release from a clean commit, signed,
+                                      with its checksums and notes; publish nothing
+cargo xtask release --draft           the same of any commit, with a key that is thrown away
+cargo xtask release --tags            the releases that the website offers
 cargo xtask site [--check [--whole]]  build the website into target/site; look for dead links
                                       and other mistakes, and for the programs of Try and Install
 cargo xtask web [--without-rune]      HandOS for the browser, into target/site/try/pkg
@@ -91,6 +100,7 @@ fn main() -> anyhow::Result<()> {
         Some((&"licences", rest)) => licences::run(rest),
         Some((&"reference", rest)) => reference::run(rest),
         Some((&"samples", rest)) => samples::run(rest),
+        Some((&"release", rest)) => release::run(rest),
         Some((&"sign", rest)) => sign::run(rest),
         Some((&"web", rest)) => web::run_command(rest),
         Some((&"zones", rest)) => zones::run(rest),

@@ -232,10 +232,10 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **Host.** Protomaps discourages direct use of its download server, so files are copied to your own host or card.
 - **On the device.** Select an area, choose detail, see the size, save. The device fetches only the needed tiles, converts them to a compact form and writes a `.hmap` file. Downloads resume after a break.
 - **On the PC.** `cargo xtask maps` builds the same `.hmap` from an extract for large regions, or serves an extract on the local network.
-- **Raster sources.** Any XYZ tile address can be added for viewing. Saving offline stays disabled until you confirm that the provider allows it. `tile.openstreetmap.org` is viewing only: normal cache, identifying user agent, no bulk fetch, and this rule is fixed in code.
+- **Raster sources.** `tile.openstreetmap.org`, for viewing only and off at first: what is on the screen once it lies still, kept for a week at least in one file of 18 MB at most, with a user agent that names the project, and nothing fetched ahead. This is fixed in code. Built; other addresses can come later.
 - **Attribution.** "© OpenStreetMap contributors" is always on the map, and in every exported picture.
-- **Drawing.** Vector tiles are drawn once to 1-bit pictures of 8 KB each and kept in PSRAM. Dragging only copies ready pictures. Styles: street, trail, night, large labels.
-- **Functions.** Position and accuracy, follow, heading from movement, distance, scale, search by name and category, coordinates (degrees, UTM, MGRS), waypoints, GPX in and out, track recording with statistics, mesh contacts that share a position.
+- **Drawing.** Vector tiles are drawn once to 1-bit pictures of 8 KB each and kept in PSRAM. Dragging only copies ready pictures. Styles: street, trail, and both in white on black with Night; large names come with large text.
+- **Functions.** Position and accuracy, follow, heading from movement, distance, scale, search by name and by eight categories near here (fuel is not in the format), coordinates (degrees, UTM, MGRS), waypoints, GPX in and out, track recording with statistics, mesh contacts that share a position.
 - **GPS.** Hot start through the backup cell. At each start the receiver gets the time, and the last place as long as HandOS runs; it reckons the orbits that it has heard some three days ahead by itself. Orbits from the network (AssistNow) need an account with u-blox, so they stay out; the gate for such a file, `assist::for_today`, is there and has no caller; power-save modes for tracking; satellite page.
 - **Done when:** a 30 km area downloads, survives a break in Wi-Fi and works in aeroplane mode; dragging holds 30 fps over loaded tiles; missing tiles draw in at most 150 ms each; an 8 h track records on one charge; search over a country file answers within 1 s.
 
@@ -256,7 +256,7 @@ Asked for by the owner on 2026-12-31, after openssh.org/pq.html. Whoever records
 - **PQ.2 Say so.** *Built, and seen on the unit.* Where a server offers no such exchange, the terminal asks before a password or key is used, as OpenSSH warns since 10.1; the owner can exempt a host. The host's page names the exchange that was used.
 - **PQ.3 Older servers.** *Built, and seen on the unit.* OpenSSH 9.0 to 9.8 has only `sntrup761x25519-sha512`, the second choice. The library, `sntrup761`, is of one author and not audited, so it counts only together with X25519. Finding its key is reckoned to hold the thread for more than a second.
 - **PQ.4 TLS.** `X25519MLKEM768` for maps, updates, feeds and apps, as the first choice, with the older ones for servers without it. Beware of the larger first message, which some old servers do not take. Done for all that uses `hand-net` (RFC 10024), seen on the unit; nothing is tried again without it, `crates/hand-net/README.md` says why. Open: telling the owner for apps too.
-- **PQ.5 Updates, before the first release.** Built; a file with both signatures cannot be tried on the unit before there are keys. Each update has two signatures, Ed25519 and SLH-DSA-SHA2-128s, both needed; `crates/hand-update/src/signature.rs` says why this one and not ML-DSA. One file holds both secret keys, and a release can bring a new pair. Open: the owner makes the keys.
+- **PQ.5 Updates, before the first release.** Built; a file with both signatures cannot be tried on the unit before there are keys. Each update has two signatures, Ed25519 and SLH-DSA-SHA2-128s, both needed; `crates/hand-update/src/signature.rs` says why this one and not ML-DSA. One file holds both secret keys, and a release can bring a new pair. A small file beside it on the website, under the same two signatures, tells of a new version and what is new in it. Open: the owner makes the keys.
 - **PQ.6 Sync.** Built, and seen on the unit. The pairing and each session have ML-KEM-768 beside X25519, so that neither a recording nor a key stolen later opens them. What a recording from before would have given away is at the head of `crates/hand-sync/src/lib.rs`.
 - **PQ.7 SSH host and user keys.** `ssh-mldsa44-ed25519`, which OpenSSH has on since 10.6. Left out for now, and no gap today: nobody can forge a login in the past.
   - `ml-dsa` 0.1.3 was measured on the PC, ML-DSA-44 with `opt-level = "s"`. Checking takes 90 KB of stack, signing 86, making a key 168. With its feature `alloc`: 42 KB of stack and 30 of heap, 70 and 5, 106 and 66. The thread of SSH has 64 KB, of which a change of keys takes 48 by the machine code; the heap is internal RAM, which is short.
@@ -340,7 +340,7 @@ Asked for by the owner on 2026-12-31, after openssh.org/pq.html. Whoever records
 
 ## Connectivity and sync
 
-- **Wi-Fi:** WPA2; WPA3 as soon as the radio's driver has it (esp-radio 1.0.0-rc.0 does not). Until then a network that offers both is joined with WPA2, and the list says so of one that wants WPA3 only. Saved networks, hotspot sign-in page shown as an address to open elsewhere, own access point for setup and file transfer.
+- **Wi-Fi:** WPA2; WPA3 as soon as the radio's driver has it (esp-radio 1.0.0-rc.0 does not). Until then a network that offers both is joined with WPA2, and the list says so of one that wants WPA3 only. Saved networks; a test, when the owner asks for it, that tells a network with a sign-in page, and what helps without a browser; own access point for setup and file transfer.
 - **BLE:** keyboards are built, behind the feature `bluetooth`, and tried on the unit with a PC that played one, not with a real one; phone companion and sync are not begun. **Cellular:** data on request with a monthly counter, SMS. Automatic choice prefers USB, then Wi-Fi, then cellular.
 - **WireGuard VPN** (5.8): built, and seen on the unit on 2026-12-31. A tunnel over Wi-Fi, later over mobile data, for all that HandOS itself does on the network: terminal, maps, time, Reticulum, apps.
   - One tunnel at a time, set up in Settings alone: from an ordinary `.conf` file on the card, which the page finds itself, or typed in the two parts and with the words of OpenWrt, whose routers are the likeliest servers. Without a private key the device makes its own. Both are sealed as the passwords of Wi-Fi are. The file is offered for deletion, and written over first.
@@ -380,7 +380,7 @@ Asked for by the owner on 2026-12-31, after the model of timschmidt.github.io/or
   - Built, tried against a simulated chip, and all steps on the unit on 2026-12-31. The copy is read once and compared with checksums of the chip, instead of read twice, as a reading takes seven minutes.
   - It says how to begin the loader by hand (BOOT and reset), what to do after a broken cable, and that the battery should be charged.
   - *Done when* first installation, update, broken cable, going back to the maker's firmware and a refused wrong file have been seen on a unit, and all of it runs against a simulated loader in the tests.
-- **W.4 Publishing.** GitHub Actions builds the site on each push to `main`; Pages takes it only after the owner has switched that on. The files of a release lie on the site itself, as a page may not fetch them from GitHub's release list. The page Install offers nothing before the first release, and says that.
+- **W.4 Publishing.** GitHub Actions builds the site on each push to `main`; Pages takes it only after the owner has switched that on. The files of a release lie on the site itself, as a page may not fetch them from GitHub's release list. Which releases it offers is written in `site/release.json`, with the SHA-256 of every file. The page Install offers nothing before the first release, and says that.
 - **Order:** W.1 and W.2 at once; W.3 against the simulated loader at once, on the unit when the owner allows overwriting it; the installer goes live with the first release, after PQ.5.
 
 ## How it is tested
@@ -427,7 +427,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - *Exit:* you use it as your organiser for a week and list what annoys you.
 
 ### M5 Network, terminal, vault, release 0.2
-- **5.1 (M)** Wi-Fi and network time. **5.2 (M)** TLS with verification. **5.3 (M)** Vault. **5.4 (L)** Terminal. **5.5 (L)** SSH and SFTP. **5.6 (S)** USB serial and local shell. **5.7 (S)** Network updates. **5.8 (L)** WireGuard VPN. **5.9 (L)** Protection against quantum computers, PQ.1 to PQ.8; PQ.1 and PQ.2 first, PQ.5 before any release.
+- **5.1 (M)** Wi-Fi and network time. **5.2 (M)** TLS with verification. **5.3 (M)** Vault. **5.4 (L)** Terminal. **5.5 (L)** SSH and SFTP. **5.6 (S)** USB serial and local shell. **5.7 (S)** Network updates (built, with the way back to the version before; nothing is published yet). **5.8 (L)** WireGuard VPN. **5.9 (L)** Protection against quantum computers, PQ.1 to PQ.8; PQ.1 and PQ.2 first, PQ.5 before any release.
 - *Exit:* the Terminal acceptance list.
 
 ### M6 GPS and maps, release 0.3

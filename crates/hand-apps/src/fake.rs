@@ -49,6 +49,8 @@ pub struct Fake {
     pub wifi: bool,
     /// Networks around, and whether the first list is in.
     pub around: (usize, bool),
+    /// The network that is joined has a page to sign in at.
+    pub portal: bool,
     pub bluetooth: bool,
     /// Those of Bluetooth.
     pub outer: Outer,
@@ -283,6 +285,7 @@ impl Fake {
             bare: false,
             wifi: true,
             around: (NETWORKS.len(), true),
+            portal: false,
             bluetooth: false,
             outer: Outer::START,
             mesh: true,
@@ -502,12 +505,17 @@ impl Radios for Fake {
         let (name, state, bars, locked) = *NETWORKS.get(i)?;
         let connected = i == self.joined.0;
         let saved = connected || state == "Saved" && !self.forgotten[i];
+        let wants_sign_in = connected && self.portal;
         let state = match state {
+            _ if wants_sign_in => "Wants a sign-in",
             _ if connected => "Connected",
             "Saved" if !saved => "WPA2",
             state => state,
         };
-        Some(Network { name: name.into(), state: state.into(), bars, locked, connected, saved })
+        Some(Network { name: name.into(), state: state.into(), bars, locked, connected, saved, wants_sign_in })
+    }
+    fn wifi_address(&self) -> Str<17> {
+        "00:11:22:33:44:55".into()
     }
     fn join(&mut self, i: usize, password: &str) {
         self.joined = (i, password.into());

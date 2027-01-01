@@ -4,10 +4,10 @@
 //! the same time, and all of it together has at most so many processes at work as `--jobs` says, with a low priority: the
 //! PC is there for others too. A step ends as passed, as failed, or
 //! as not checked, when the PC lacks a compiler or a program for it: that is never called passed.
-mod outside;
+pub mod outside;
 mod parts;
 mod private;
-mod sizes;
+pub mod sizes;
 mod terms;
 mod tests;
 

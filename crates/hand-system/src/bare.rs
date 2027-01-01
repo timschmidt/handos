@@ -285,6 +285,7 @@ impl Device for Bare {
             ) => self.audio,
             Feature::Pref(Pref::LightTime | Pref::KeyLight) => self.lights,
             Feature::Pref(Pref::RaiseToWake) => self.lights && self.motion.works,
+            Feature::Pref(Pref::OnlineMap) => self.radios[Radio::Wifi as usize].is_some(),
             Feature::Pref(Pref::Region) => self.can_mesh(),
             Feature::Pref(Pref::KeyLayout) => self.radios[Radio::Bluetooth as usize].is_some(),
             // Those are the matter of `care`.
@@ -294,6 +295,7 @@ impl Device for Bare {
             ) => true,
             // The page says itself if this build has no key.
             Feature::Request(Request::LookForUpdate | Request::InstallUpdate(_)) => true,
+            // Only with a key, and with a place on the network: see `Updates::looks_online`.
             Feature::Planned | Feature::Request(_) | Feature::Usb => false,
             Feature::Act(a) => {
                 matches!(a, Action::Clean | Action::Restart | Action::Install | Action::SwitchOff)
@@ -489,7 +491,7 @@ impl Settings for Bare {
             Info::ClockSet => self.clock_says(),
             Info::ClockFrom => self.words.from_clock[self.clock.by as usize].into(),
             Info::Model => self.model.into(),
-            Info::UpdateState | Info::OldVersion | Info::Lock => Str::new(),
+            Info::Lock => Str::new(),
         }
     }
     fn set_clock(&mut self, t: DateTime) {

@@ -2,7 +2,7 @@
 
 use hand_apps::Id;
 use hand_apps::services::{
-    Collection, Device, Files, Level, MusicFault, Notes, Part, Player, PlayerKey, Recorder, Shelf,
+    Collection, Device, Files, Level, MusicFault, Notes, Part, Player, PlayerKey, Record, Recorder, Records, Shelf,
 };
 use hand_sim::card::Card;
 use hand_sim::machine::{Disk, Real, Sim, start};

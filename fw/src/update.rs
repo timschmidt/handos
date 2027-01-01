@@ -1,4 +1,4 @@
-//! Signed updates from a file on the card (`hand-update`), and whether the Rune
+//! Signed updates from a file on the card (`hand-update`), the way back, and whether the Rune
 //! image in place may start.
 //!
 //! [`install`] runs on the network's thread, which also keeps the card's file
@@ -8,9 +8,9 @@
 use crate::{THIS, flash, live, rune};
 use core::sync::atomic::{AtomicBool, Ordering};
 use hand_fs::{BlockDevice, DirEntry, Volume};
-use hand_system::updates::{self, Broken, Failed, Found, Room, Step, Wish};
+use hand_system::updates::{self, Broken, Failed, Found, Room, Step, Trust, Wish};
 use hand_ui::Str;
-use hand_update::{BOARD_T_DECK_PRO, Device, Done, Error, KEY_LEN, Layout, PublicKey, Slot};
+use hand_update::{BOARD_T_DECK_PRO, Device, Done, Error, KEY_LEN, Layout, Old, PublicKey, Slot};
 
 /// The key that releases are signed with: `HANDOS_KEY=... cargo build`, as
 /// `cargo xtask sign public-key` prints it. Several with a comma between them are
@@ -97,6 +97,18 @@ pub fn device() -> Option<Device<'static>> {
     })
 }
 
+/// Where new versions are announced, with a slash at the end: beside the page
+/// Install of the website. Whoever builds HandOS with a key of their own says
+/// where theirs are: `HANDOS_UPDATES=https://example.org/releases/`. Nothing
+/// goes there unless the owner looks for an update, or has it look by itself.
+const FROM: &str = match option_env!("HANDOS_UPDATES") {
+    Some(url) => url,
+    None => "https://timschmidt.github.io/handos/install/release/",
+};
+
+/// For [`hand_system::updates::Updates`].
+pub const TRUST: Trust = Trust { keys: KEYS, board: BOARD_T_DECK_PRO, stamp: THIS, from: FROM };
+
 /// Percent. Less may not last for two minutes of erasing.
 const BATTERY: u8 = 20;
 
@@ -124,6 +136,25 @@ pub async fn waiting(room: &mut Room) -> Option<Str<48>> {
         return None;
     }
     updates::waiting(&mut flash::Whole, &device()?, room).await
+}
+
+/// The version from before the last update.
+pub async fn old(room: &mut Room) -> Option<Old> {
+    if !has_key() {
+        return None;
+    }
+    let start = embassy_time::Instant::now();
+    let old = updates::old(&mut flash::Whole, &device()?, room).await;
+    println!("hand_update old={} ms={}", old.is_some(), start.elapsed().as_millis());
+    old
+}
+
+/// It starts next: see [`updates::go_back`].
+pub async fn go_back(old: &Old, room: &mut Room) -> Result<Done, Broken> {
+    match device().filter(|_| has_key()) {
+        Some(d) => updates::go_back(&mut flash::Whole, &d, old, room).await,
+        None => Err((Error::Setup.into(), false)),
+    }
 }
 
 static AT_WORK: AtomicBool = AtomicBool::new(false);

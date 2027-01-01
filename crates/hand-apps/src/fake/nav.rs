@@ -16,11 +16,13 @@ pub struct Nav {
     place: (World, u8),
     /// Of all maps together; `None`: they never end.
     pub edges: Option<(World, World)>,
-    areas: [Option<MapArea>; 4],
+    pub(crate) areas: [Option<MapArea>; 4],
     places: [Option<Pin>; 6],
     gone: Option<Pin>,
     tracks: [Option<TrackFile>; 3],
     shown: Option<TrackShown>,
+    /// It is a file with places in it.
+    from_file: bool,
     pub saving: Saving,
     /// What the area would be that is framed.
     pub plan: AreaPlan,
@@ -82,6 +84,7 @@ impl Nav {
                 walk("Ridge walk", 6, 1_240_000),
             ],
             shown: None,
+            from_file: false,
             saving: Saving::Done,
             plan: AreaPlan { name: "Ferrow and the lake".into(), bytes: 8_400_000, ..AreaPlan::default() },
         }
@@ -223,12 +226,27 @@ impl Maps for Fake {
         self.nav.saving
     }
     fn open_track(&mut self, i: usize) {
+        self.nav.from_file = false;
         self.nav.shown = self.track_file(i).map(|t| {
             let (x, y) = World::new(self.nav.fix.at).pixel(14);
             let at = |dx, dy| World::from_pixel(x + dx, y + dy, 14);
             let trip = Trip { paused: false, seconds: 3130, metres: 3420, climb: 148 };
-            TrackShown { name: t.name, ready: Some(true), trip, from: at(-95, -10), to: at(12, 94) }
+            TrackShown { name: t.name, ready: Some(true), trip, places: 0, from: at(-95, -10), to: at(12, 94) }
         });
+    }
+    fn open_track_file(&mut self, _: usize) -> bool {
+        self.open_track(0);
+        if let Some(t) = &mut self.nav.shown {
+            (t.name, t.places) = ("ridge walk".into(), 3);
+        }
+        self.nav.from_file = true;
+        true
+    }
+    fn shown_place(&self, i: usize) -> Option<Pin> {
+        let places = [(-79, 66, "Ridge hut"), (0, -10, "Spring"), (12, 94, "Ford")];
+        let (dx, dy, name) = *places.get(i).filter(|_| self.nav.from_file)?;
+        let (x, y) = World::new(self.nav.fix.at).pixel(14);
+        Some(Pin { at: World::from_pixel(x + dx, y + dy, 14), name: name.into() })
     }
     fn track_shown(&self) -> Option<TrackShown> {
         self.nav.shown

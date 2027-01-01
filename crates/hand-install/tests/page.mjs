@@ -242,7 +242,7 @@ const tests = {
     assert.match(await t.run(`document.querySelector("#inst-own").closest("details").open = true, ""`) + await t.file("own", data("no-guard.bin")), /charger/);
     assert.equal(await t.shown("ways"), false);
     assert.match(await t.file("own", data("own.bin")), /for this device/);
-    assert.deepEqual(await t.ticks("ticks"), [16, 4, 2, 1]);
+    assert.deepEqual(await t.ticks("ticks"), [16, 4, 1]);
     await t.close();
   },
 
@@ -263,10 +263,15 @@ const tests = {
     assert.match(copy, /t-deck-pro-copy-\d{4}-\d\d-\d\d\.bin$/);
     assert.equal(statSync(copy).size, 16 * 1024 * 1024 + 4096);
     assert(readFileSync(copy).subarray(0, 1 << 24).equals(readFileSync(data("maker.bin"))));
-    assert.match(await t.file("check", copy), /same as the copy/);
+    await t.tick("ticks");
+    assert.equal(await t.can("install"), false, "nobody has seen the stored file");
     assert.match(await t.file("check", data("maker.bin")), /not the copy/);
+    assert.equal(await t.can("install"), false, "another file than the copy");
+    assert(await t.shown("first-store"));
+    assert.match(await t.file("check", copy), /same as the copy/);
+    assert.equal(await t.shown("first-store"), false);
 
-    assert.deepEqual(await t.ticks("ticks"), [2, 1]);
+    assert.deepEqual(await t.ticks("ticks"), [1]);
     await t.run(`document.querySelectorAll("#inst-ticks input").forEach(i => { if (i.checked) i.click(); })`);
     assert.equal(await t.can("install"), false, "without a word");
     await t.tick("ticks");

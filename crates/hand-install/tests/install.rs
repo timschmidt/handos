@@ -109,8 +109,11 @@ impl Bench {
         self.run(Way::Lines, Task::Look).unwrap().look.unwrap().found
     }
 
+    /// And the file is chosen again.
     fn save(&mut self) {
         self.run(Way::Same, Task::Save { salt: SALT }).unwrap();
+        let file = self.page.copy().unwrap().to_vec();
+        self.page.check_saved(&file).unwrap();
     }
 }
 
@@ -120,7 +123,7 @@ fn choice(yes: &[Yes]) -> Choice {
 }
 
 fn first() -> Task {
-    Task::First(choice(&[Yes::SAVED, Yes::REPLACE]))
+    Task::First(choice(&[Yes::REPLACE]))
 }
 
 fn update() -> Task {
@@ -385,15 +388,21 @@ fn what_needs_a_word_waits_for_it() {
     b.look();
     assert_eq!(b.run(Way::Same, update()), Err(Stop::Table));
     assert_eq!(b.run(Way::Same, first()), Err(Stop::NoBackup));
-    b.save();
-    for (yes, why) in
-        [(vec![], Stop::NotSaved), (vec![Yes::SAVED], Stop::Replace), (vec![Yes::REPLACE], Stop::NotSaved)]
-    {
-        assert_eq!(b.run(Way::Same, Task::First(choice(&yes))), Err(why));
-        assert_eq!(why.needs().0 & yes.iter().fold(0, |a, y| a | y.0), 0);
-    }
+    // The browser may have stored the file, or not: only the file itself tells.
+    b.run(Way::Same, Task::Save { salt: SALT }).unwrap();
+    assert_eq!(b.run(Way::Same, first()), Err(Stop::NotSaved));
+    let file = b.page.copy().unwrap().to_vec();
+    assert_eq!(b.page.check_saved(&file[..file.len() - 1]), Err(Stop::BackupDamaged));
+    assert_eq!(b.run(Way::Same, first()), Err(Stop::NotSaved));
+    b.page.check_saved(&file).unwrap();
+    assert_eq!(b.run(Way::Same, Task::First(choice(&[]))), Err(Stop::Replace));
+    assert_eq!(Stop::Replace.needs(), Yes::REPLACE);
+    // Another copy is another file.
+    b.run(Way::Same, Task::Save { salt: SALT }).unwrap();
+    assert_eq!(b.run(Way::Same, first()), Err(Stop::NotSaved));
+    b.page.check_saved(&file).unwrap();
     for model in [Model::Unknown, Model::V11Cellular, Model::V10Audio, Model::V10Cellular] {
-        let c = Choice { model, ..choice(&[Yes::SAVED, Yes::REPLACE]) };
+        let c = Choice { model, ..choice(&[Yes::REPLACE]) };
         assert_eq!(b.run(Way::Same, Task::First(c)), Err(Stop::Model));
     }
     // The device has run in between, and has stored something.
@@ -714,7 +723,9 @@ fn a_bad_cable() {
             b.run(Way::Same, Task::Save { salt: SALT })?;
             let before = b.sim.changes;
             assert_eq!(before, 0);
-            assert!(b.page.copy().unwrap()[..FLASH as usize] == from_the_maker());
+            let file = b.page.copy().unwrap().to_vec();
+            assert!(file[..FLASH as usize] == from_the_maker());
+            b.page.check_saved(&file)?;
             b.run(Way::Same, first())
         };
         match all(&mut b) {
@@ -822,6 +833,8 @@ fn reckoned_times() {
         let from = b.sim.now;
         b.run(Way::Same, task).unwrap();
         minutes.push((b.sim.now - from) / 60_000.0);
+        let file = b.page.copy().unwrap().to_vec();
+        b.page.check_saved(&file).unwrap();
     }
     println!("a full flash of 16 MB saved: {:.1} min; first installation: {:.1} min", minutes[0], minutes[1]);
     assert!(minutes[0] < 20.0 && minutes[1] < 5.0, "{minutes:?}");

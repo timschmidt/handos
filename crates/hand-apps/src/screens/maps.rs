@@ -12,7 +12,7 @@ use crate::services::{
     AreaWish, Feature, Fix, LatLon, MapArea, MapView, Part, Pin, Pref, Radio, Satellite, Trip, TripKey, World,
 };
 use crate::strings::size;
-use hand_map::geo::{distance_mm, scale_bar};
+use hand_map::geo::{Mgrs, Utm, distance_mm, scale_bar};
 use hand_ui::font::{NUM26, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::{
     BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Input, Key, ListEvent, ListState, Menu, Point, Rect, Row,
@@ -123,7 +123,7 @@ impl Window {
     }
 
     /// Where a place is on the screen.
-    fn point(&self, area: Rect, p: World) -> (i32, i32) {
+    pub(super) fn point(&self, area: Rect, p: World) -> (i32, i32) {
         let ((x, y), v) = (p.pixel(self.zoom), self.view(area));
         // The short way around the world.
         let round = 256i32 << self.zoom;
@@ -249,7 +249,7 @@ fn draw_me(c: &mut Canvas<'_>, x: i32, y: i32, course: Option<u16>) {
     c.disc(Rect::new(x - 6, y - 6, 13, 13), Ink::Black);
 }
 
-fn draw_pin(c: &mut Canvas<'_>, x: i32, y: i32, name: &str) {
+pub(super) fn draw_pin(c: &mut Canvas<'_>, x: i32, y: i32, name: &str) {
     c.image(x - 8, y - 16, &icons::PIN, Ink::Black);
     let face = c.face(&SMALL_BOLD);
     let (name, _) = face.fit(name, 100);
@@ -277,8 +277,17 @@ fn speed(cx: &Cx<'_>, tenths: u16) -> (Str<8>, usize) {
     (text!("{}.{}", v / 10, v % 10), miles.into())
 }
 
-/// "51.00412, -0.99127"
-pub(super) fn position(at: LatLon) -> Str<32> {
+/// "51.00412, -0.99127", or how the owner wants it: "30U 712345 5651234",
+/// "30U XB 12345 51234". Near the poles there is no such grid.
+pub(super) fn position(cx: &Cx<'_>, at: LatLon) -> Str<32> {
+    match (cx.sys.pref(Pref::Coordinates), Utm::new(at), Mgrs::new(at, 5)) {
+        (1, Some(u), Some(m)) => {
+            // The band tells more than north or south.
+            return text!("{} {:06} {:07}", m.as_str().get(..3).unwrap_or(""), u.easting / 100, u.northing / 100);
+        }
+        (2, _, Some(m)) => return text!("{m}"),
+        _ => {}
+    }
     let one = |v: i32| -> Str<16> {
         // A metre is enough.
         let v = (i64::from(v) + if v < 0 { -50 } else { 50 }) / 100;
@@ -313,6 +322,10 @@ pub struct Maps {
 }
 
 const PLACES: u16 = 100;
+/// The rows with the kinds of coordinates.
+const GRIDS: u16 = 200;
+/// The question before the map comes from the network.
+const ONLINE: u32 = 0;
 
 impl Maps {
     fn locate(&mut self, cx: &mut Cx<'_>) {
@@ -332,7 +345,27 @@ impl Maps {
     }
 
     fn has_maps(cx: &Cx<'_>) -> bool {
-        cx.sys.has(Part::Card) && cx.sys.area(0).is_some()
+        cx.sys.has(Part::Card) && (cx.sys.area(0).is_some() || Self::is_online(cx))
+    }
+
+    fn is_online(cx: &Cx<'_>) -> bool {
+        Self::can_online(cx) && cx.sys.pref(Pref::OnlineMap) != 0
+    }
+
+    fn can_online(cx: &Cx<'_>) -> bool {
+        cx.sys.built(Feature::Pref(Pref::OnlineMap))
+    }
+
+    /// Switches it off at once, and on after a question: somebody else learns
+    /// then where the owner looks.
+    fn switch_online(cx: &mut Cx<'_>) {
+        let s = cx.s;
+        if Self::is_online(cx) {
+            cx.sys.set_pref(Pref::OnlineMap, 0);
+            return cx.toast(s.online_map_off);
+        }
+        let (head, body) = (s.online_map_head, s.online_map_ask.into());
+        cx.ask(Question { id: ONLINE, head, body, icon: None, yes: s.online_map_yes });
     }
 
     /// What there is instead of a map: all maps are on the card, but the
@@ -347,11 +380,14 @@ impl Maps {
             nav = Nav::Go(Id::Gps, 0);
         }
         if let Some(f) = cx.sys.fix() {
-            ui.c.label_centre(120, 262, 232, &position(f.at), &TERM6, Ink::Black);
+            ui.c.label_centre(120, 262, 232, &position(cx, f.at), &TERM6, Ink::Black);
         }
         let mut bar = ui.bar();
         if card && bar.left(Button::only(&icons::LAYERS, cx.s.saved_areas)) {
             nav = Nav::Go(Id::MapAreas, 0);
+        }
+        if card && Self::can_online(cx) && bar.left(s.online) {
+            Self::switch_online(cx);
         }
         if bar.right(s.storage) { Nav::Go(Id::SettingsPage, 6) } else { nav }
     }
@@ -422,6 +458,12 @@ impl Screen for Maps {
                 }
             });
             draw_scale(&mut ui.c, &self.w);
+            let trouble = cx.sys.map_trouble();
+            if !trouble.is_empty() {
+                let w = SMALL.width(trouble) + 8;
+                ui.c.fill(Rect::new(0, CONTENT.y, w, 15), Ink::White);
+                ui.c.text(4, CONTENT.y + 3, trouble, &SMALL, Ink::Black);
+            }
             // Licence and address are on the page of saved areas.
             draw_credit(&mut ui.c, CONTENT, &cx.sys.map_credit());
         }
@@ -461,6 +503,9 @@ impl Screen for Maps {
         if !Self::has_maps(cx) {
             if cx.sys.has(Part::Card) {
                 m.item(s.saved_areas, 'A', 2);
+                if Self::can_online(cx) {
+                    m.item(s.online_map[usize::from(Self::is_online(cx))], 'I', 7);
+                }
             }
             m.item(s.my_places, 'L', 5).item(s.gps, 'G', 4);
             return;
@@ -468,6 +513,9 @@ impl Screen for Maps {
         m.item(s.position, 'P', 0).item(s.track, 'T', 1).group();
         m.item(s.save_place, 'N', 6).item(s.my_places, 'L', 5).group();
         m.item(s.saved_areas, 'A', 2).item(s.save_area, 'S', 3).item(s.gps, 'G', 4);
+        if Self::can_online(cx) {
+            m.item(s.online_map[usize::from(Self::is_online(cx))], 'I', 7);
+        }
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -479,6 +527,8 @@ impl Screen for Maps {
             Message::Command(4) => return Nav::Go(Id::Gps, 0),
             Message::Command(5) => return Nav::Go(Id::MapPlaces, 0),
             Message::Command(6) => return What::Place(NEW_PLACE).ask(),
+            Message::Command(7) => Self::switch_online(cx),
+            Message::Confirmed(ONLINE) => cx.sys.set_pref(Pref::OnlineMap, 1),
             _ => {}
         }
         Nav::Stay
@@ -901,7 +951,19 @@ impl Screen for MapAreas {
         Nav::Stay
     }
 
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if cx.sys.area(0).is_some() {
+            m.item(cx.s.map_looks[usize::from(cx.sys.pref(Pref::TrailMap) != 0)], 'W', 0);
+        }
+    }
+
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
+        if m == Message::Command(0) {
+            let to = i32::from(cx.sys.pref(Pref::TrailMap) == 0);
+            cx.sys.set_pref(Pref::TrailMap, to);
+            // There it is to be seen.
+            return Nav::Back;
+        }
         if let Message::Confirmed(i) = m {
             cx.sys.delete_area(i as usize);
         }
@@ -993,7 +1055,7 @@ impl Screen for Gps {
             c.label(8, 184, 224, s.signal_unit, &SMALL_BOLD, Ink::Black);
             c.fill(Rect::new(8, 240, 224, 1), Ink::Black);
             if let Some(f) = fix {
-                c.text(8, 264, &position(f.at), &TERM6, Ink::Black);
+                c.text(8, 264, &position(cx, f.at), &TERM6, Ink::Black);
                 c.label_right(232, 266, 224, &text!("{} {} s", s.from_sky, f.took) as &Str<32>, &SMALL, Ink::Black);
             }
         }
@@ -1011,7 +1073,7 @@ impl Screen for Gps {
         if (copy || send) && fix.is_none() {
             _ = find_us(cx);
         } else if let (Some(f), true) = (fix, copy) {
-            ui.copy(&position(f.at));
+            ui.copy(&position(cx, f.at));
         } else if send {
             let mut names = [Str::<32>::new(); 6];
             let n = names.iter_mut().zip(writable(cx)).map(|(to, c)| *to = c.name).count();
@@ -1024,9 +1086,18 @@ impl Screen for Gps {
         Nav::Stay
     }
 
+    fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        m.item(cx.s.coordinates, 'D', 0);
+    }
+
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         let s = cx.s;
         match m {
+            Message::Command(_) => {
+                let now = usize::try_from(cx.sys.pref(Pref::Coordinates)).ok();
+                choose(cx, GRIDS, s.coordinate_kinds, now);
+            }
+            Message::Chosen(i) if i >= GRIDS => cx.sys.set_pref(Pref::Coordinates, i32::from(i - GRIDS)),
             Message::Chosen(i) => {
                 let Some(c) = writable(cx).nth(usize::from(i.saturating_sub(PLACES))) else { return Nav::Stay };
                 self.chat = c.id;

@@ -47,15 +47,15 @@ use hand_system::keeper::{self, Keeper, Safe};
 use hand_system::kept;
 use hand_system::keyboards::{self, Stroke};
 use hand_system::listing::{SLOTS, Slot};
-use hand_system::map::{Easel, Files, Job, Map, OnCard, Painter, Pictures, ReadFailed, Shelf, Source};
+use hand_system::map::{Done, Easel, Files, Job, Map, OnCard, Painter, Pictures, ReadFailed, Shelf, Source};
 use hand_system::organiser::{Full, Organiser};
 use hand_system::put::{self, Cards, Held};
 use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote, Session, Wish};
 use hand_system::rune::{self, Arrival};
 use hand_system::talk::{self, Bag, Letters, Mail, Talk};
-use hand_system::updates::{self, Updates};
-use hand_system::{Joined, Work, ssh, wall};
+use hand_system::updates::{self, Trust, Updates};
+use hand_system::{Joined, Work, ssh, tiles, wall};
 use hand_ui::Str;
 use hand_update::Device;
 use hand_vault::Block;
@@ -307,6 +307,8 @@ pub struct Chip {
     pub flash: Flash,
     /// There is no key but those that a test brings.
     pub device: Device<'static>,
+    /// Where it may ask for new versions, if anywhere.
+    pub from: &'static str,
     /// Rune does not end.
     pub rune_stays: bool,
 }
@@ -315,7 +317,8 @@ impl Helpers {
     /// The device can install updates into this from here on, as after a
     /// start.
     pub fn use_chip(&mut self, sys: &mut Real<impl Outside>, chip: Chip) {
-        sys.updates = Updates::new(!chip.device.keys.is_empty());
+        let Device { keys, board, stamp, .. } = chip.device;
+        sys.updates = Updates::new(Trust { keys, board, stamp, from: chip.from });
         sys.updates.begin();
         self.chip = Some(chip);
     }
@@ -326,7 +329,7 @@ impl Helpers {
     }
 
     fn update(&mut self, sys: &mut Real<impl Outside>, errand: updates::Errand) -> Option<Notice> {
-        let Chip { flash, device, rune_stays } = self.chip.as_mut()?;
+        let Chip { flash, device, rune_stays, .. } = self.chip.as_mut()?;
         let none = updates::Failed::Card;
         let mut room = Box::new(updates::Room::NEW);
         match errand {
@@ -347,6 +350,10 @@ impl Helpers {
                     sys.updates.goes_on(step);
                 }
                 sys.updates.ended(done, sys.words);
+            }
+            updates::Errand::Old => sys.updates.set_old(block_on(updates::old(flash, device, &mut room))),
+            updates::Errand::GoBack(old) => {
+                sys.updates.ended(block_on(updates::go_back(flash, device, &old, &mut room)), sys.words);
             }
         }
         None
@@ -827,7 +834,8 @@ impl<R: Outside> Machine for Real<R> {
     }
     fn set_time(&mut self, h: &mut Helpers, utc: i64, zone: Zone, ms: u64) -> Option<Notice> {
         Joined::set_time(self, utc, zone, ms);
-        let mut news = h.told.take().or(h.record(self, ms).then_some(Notice::Changed));
+        let mut news =
+            h.told.take().or_else(|| self.updates.take_notice()).or(h.record(self, ms).then_some(Notice::Changed));
         if h.jukebox.run(&self.music, h.card.as_mut(), ms) {
             news = Some(Notice::Changed);
         }
@@ -941,10 +949,29 @@ impl<R: Outside> Machine for Real<R> {
             return Work::Changed;
         }
         if let Some(job) = self.map.next_job() {
-            let files = &mut h.maps.with(h.card.as_mut());
             let done = match job {
-                Job::Picture(p) => block_on(h.painter.paint(&mut h.easel, files, p)),
-                Job::Names { what, near } => block_on(h.painter.look_up(files, what, near)),
+                Job::Picture(p, look) => {
+                    block_on(h.painter.paint(&mut h.easel, &mut h.maps.with(h.card.as_mut()), p, look))
+                }
+                Job::Names { what, near } => {
+                    block_on(h.painter.look_up(Some(&mut h.easel), &mut h.maps.with(h.card.as_mut()), what, near))
+                }
+                // Without a card there is nothing to find, and nothing to forget.
+                Job::Kept(p) => match h.card.as_mut() {
+                    Some(c) => block_on(h.painter.kept(&mut h.easel, c, p)),
+                    None => Done::Kept(p, None),
+                },
+                Job::Arrived(a) => {
+                    if h.net.as_ref().is_some_and(|n| n.develop(&h.painter, &mut h.easel)) {
+                        block_on(h.painter.keep(&mut h.easel, h.card.as_mut(), a))
+                    } else {
+                        Done::Developed(a.place, None)
+                    }
+                }
+                Job::Forget => {
+                    _ = h.card.as_mut().map(|c| block_on(tiles::forget(c)));
+                    Done::Forgotten
+                }
             };
             return if self.map.deliver(&done) { Work::Changed } else { Work::More };
         }

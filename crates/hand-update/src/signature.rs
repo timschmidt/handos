@@ -31,41 +31,50 @@ pub type PublicKey = [u8; KEY_LEN];
 
 /// In front of what Ed25519 signs, and the context of SLH-DSA. So neither
 /// signature can be taken for one that was made for something else.
-const PURPOSE: &[u8; 16] = b"HandOS update 3\0";
+pub(crate) type Purpose = [u8; 16];
+/// Of the start of an update file.
+pub(crate) const UPDATE: &Purpose = b"HandOS update 3\0";
+/// Of a [`Poster`](crate::Poster).
+pub(crate) const POSTER: &Purpose = b"HandOS poster 1\0";
 
-fn labelled(signed: &[u8; SIGNED_LEN]) -> [u8; PURPOSE.len() + SIGNED_LEN] {
-    let mut m = [0; PURPOSE.len() + SIGNED_LEN];
-    m[..PURPOSE.len()].copy_from_slice(PURPOSE);
-    m[PURPOSE.len()..].copy_from_slice(signed);
+fn labelled(purpose: &Purpose, signed: &[u8; SIGNED_LEN]) -> [u8; size_of::<Purpose>() + SIGNED_LEN] {
+    let mut m = [0; size_of::<Purpose>() + SIGNED_LEN];
+    m[..purpose.len()].copy_from_slice(purpose);
+    m[purpose.len()..].copy_from_slice(signed);
     m
 }
 
 /// Whether both signatures are those of `key`. The quick one goes first, so a
 /// file from somebody else costs little.
-pub(crate) fn is_signed(signed: &[u8; SIGNED_LEN], signatures: &[u8; SIGNATURES_LEN], key: &PublicKey) -> bool {
+pub(crate) fn is_signed(
+    purpose: &Purpose,
+    signed: &[u8; SIGNED_LEN],
+    signatures: &[u8; SIGNATURES_LEN],
+    key: &PublicKey,
+) -> bool {
     let (Some((ed, slh)), Some((ed_key, slh_key))) =
         (signatures.split_first_chunk::<ED25519>(), key.split_first_chunk::<32>())
     else {
         return false;
     };
-    by_ed25519(signed, ed, ed_key) && by_slh_dsa(signed, slh, slh_key)
+    by_ed25519(purpose, signed, ed, ed_key) && by_slh_dsa(purpose, signed, slh, slh_key)
 }
 
 #[inline(never)]
-fn by_ed25519(signed: &[u8; SIGNED_LEN], signature: &[u8; ED25519], key: &[u8; 32]) -> bool {
+fn by_ed25519(purpose: &Purpose, signed: &[u8; SIGNED_LEN], signature: &[u8; ED25519], key: &[u8; 32]) -> bool {
     // The strict check also refuses keys of small order, with which one
     // signature would fit many messages.
     VerifyingKey::from_bytes(key)
-        .is_ok_and(|k| k.verify_strict(&labelled(signed), &Signature::from_bytes(signature)).is_ok())
+        .is_ok_and(|k| k.verify_strict(&labelled(purpose, signed), &Signature::from_bytes(signature)).is_ok())
 }
 
 /// Its frame has 21 KB: the crate copies the signature. By itself, so that
 /// nothing else is called on top of that.
 #[inline(never)]
-fn by_slh_dsa(signed: &[u8; SIGNED_LEN], signature: &[u8], key: &[u8]) -> bool {
+fn by_slh_dsa(purpose: &Purpose, signed: &[u8; SIGNED_LEN], signature: &[u8], key: &[u8]) -> bool {
     let key = slh_dsa::VerifyingKey::<Sha2_128s>::try_from(key);
     let signature = slh_dsa::Signature::<Sha2_128s>::try_from(signature);
-    matches!((key, signature), (Ok(k), Ok(s)) if k.try_verify_with_context(signed, PURPOSE, &s).is_ok())
+    matches!((key, signature), (Ok(k), Ok(s)) if k.try_verify_with_context(signed, purpose, &s).is_ok())
 }
 
 /// Both secret keys.
@@ -103,12 +112,22 @@ impl Secret {
     /// they say. Always the same for the same bytes.
     #[must_use]
     pub fn seal(&self, signed: &[u8; SIGNED_LEN]) -> [u8; crate::HEADER_LEN] {
-        let ed = ed25519_dalek::Signer::sign(&self.ed25519, &labelled(signed)).to_bytes();
+        self.seal_for(UPDATE, signed)
+    }
+
+    /// The same for the start of a [`Poster`](crate::Poster).
+    #[must_use]
+    pub fn seal_poster(&self, signed: &[u8; SIGNED_LEN]) -> [u8; crate::HEADER_LEN] {
+        self.seal_for(POSTER, signed)
+    }
+
+    fn seal_for(&self, purpose: &Purpose, signed: &[u8; SIGNED_LEN]) -> [u8; crate::HEADER_LEN] {
+        let ed = ed25519_dalek::Signer::sign(&self.ed25519, &labelled(purpose, signed)).to_bytes();
         let mut head = [0; crate::HEADER_LEN];
         head[..SIGNED_LEN].copy_from_slice(signed);
         head[SIGNED_LEN..SIGNED_LEN + ED25519].copy_from_slice(&ed);
         // It fails only for a context of more than 255 bytes.
-        if let Ok(s) = self.slh_dsa.try_sign_with_context(signed, PURPOSE, None) {
+        if let Ok(s) = self.slh_dsa.try_sign_with_context(signed, purpose, None) {
             head[SIGNED_LEN + ED25519..].copy_from_slice(&s.to_bytes());
         }
         head

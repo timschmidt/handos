@@ -1,5 +1,6 @@
 //! Signed update files for tests, with keys that belong to nobody.
-use hand_update::{HEADER_LEN, Header, PublicKey, SIGNED_LEN, Secret};
+use hand_update::{HEADER_LEN, Header, Poster, PublicKey, SIGNED_LEN, Secret};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
@@ -20,10 +21,20 @@ impl Maker {
 
     /// The start of an update file.
     pub fn seal(&self, header: &Header) -> [u8; HEADER_LEN] {
-        let signed = header.to_signed_bytes();
+        self.once(header.to_signed_bytes(), |s| self.secret.seal(s))
+    }
+
+    /// The small file that a server has beside this update file.
+    pub fn poster(&self, board: u32, build: u32, version: &str, file: &[u8], notes: &str) -> Vec<u8> {
+        let hash = Sha256::digest(file).into();
+        let p = Poster::of(board, build, version, file.len() as u64, hash, notes).unwrap();
+        [&self.once(p.to_signed_bytes(), |s| self.secret.seal_poster(s))[..], notes.as_bytes()].concat()
+    }
+
+    fn once(&self, signed: [u8; SIGNED_LEN], seal: impl Fn(&[u8; SIGNED_LEN]) -> [u8; HEADER_LEN]) -> [u8; HEADER_LEN] {
         let known = self.done.lock().unwrap().get(&signed).copied();
         known.unwrap_or_else(|| {
-            let head = self.secret.seal(&signed);
+            let head = seal(&signed);
             self.done.lock().unwrap().insert(signed, head);
             head
         })

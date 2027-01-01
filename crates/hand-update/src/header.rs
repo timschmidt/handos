@@ -1,6 +1,6 @@
 //! The signed header of an update file.
 
-use crate::signature::{PublicKey, SIGNATURES_LEN, is_signed};
+use crate::signature::{PublicKey, SIGNATURES_LEN, UPDATE, is_signed};
 use crate::{Error, alike};
 
 /// Bytes in front of the parts: what is signed, and both signatures.
@@ -12,7 +12,7 @@ pub const SIGNED_LEN: usize = 208;
 pub const PART_MIN: u32 = 64;
 
 const MAGIC: [u8; 4] = *b"HUP3";
-const VERSION_MAX: usize = 48;
+pub(crate) const VERSION_MAX: usize = 48;
 /// Where the list of parts begins, and the bytes of an entry.
 const PARTS: usize = 64;
 const ENTRY: usize = 48;
@@ -54,10 +54,23 @@ pub struct Header {
     is_signed: bool,
 }
 
-fn word(b: &[u8], at: usize) -> u32 {
+pub(crate) fn word(b: &[u8], at: usize) -> u32 {
     let mut w = [0; 4];
     w.copy_from_slice(&b[at..at + 4]);
     u32::from_le_bytes(w)
+}
+
+/// A version as it is stored: with zeros up to the end.
+pub(crate) fn pad(version: &str) -> Option<[u8; VERSION_MAX]> {
+    let v = version.as_bytes();
+    let mut padded = [0; VERSION_MAX];
+    padded.get_mut(..v.len()).filter(|_| !v.contains(&0))?.copy_from_slice(v);
+    Some(padded)
+}
+
+pub(crate) fn text(padded: &[u8]) -> &str {
+    let n = padded.iter().position(|&b| b == 0).unwrap_or(padded.len());
+    core::str::from_utf8(&padded[..n]).unwrap_or("")
 }
 
 impl Header {
@@ -66,15 +79,10 @@ impl Header {
     /// longer than 48 bytes or holds a zero.
     #[must_use]
     pub fn of(board: u32, build: u32, version: &str, firmware: Option<Part>, rune: Option<Part>) -> Option<Header> {
-        let v = version.as_bytes();
-        if v.len() > VERSION_MAX || v.contains(&0) || (firmware.is_none() && rune.is_none()) {
-            return None;
-        }
-        let mut padded = [0; VERSION_MAX];
-        padded[..v.len()].copy_from_slice(v);
+        let version = pad(version).filter(|_| firmware.is_some() || rune.is_some())?;
         let len = |p: Option<Part>| p.map_or(0, |p| p.len);
         let image_len = len(firmware).checked_add(len(rune))?;
-        Some(Header { board, image_len, build, firmware, rune, version: padded, is_signed: false })
+        Some(Header { board, image_len, build, firmware, rune, version, is_signed: false })
     }
 
     /// A firmware alone, one that speaks with no Rune image.
@@ -92,8 +100,7 @@ impl Header {
     /// The version for people.
     #[must_use]
     pub fn version(&self) -> &str {
-        let n = self.version.iter().position(|&b| b == 0).unwrap_or(VERSION_MAX);
-        core::str::from_utf8(&self.version[..n]).unwrap_or("")
+        text(&self.version)
     }
 
     #[must_use]
@@ -151,7 +158,7 @@ impl Header {
         let b = file.first_chunk::<HEADER_LEN>().ok_or(Error::Short)?;
         let (signed, signatures) = b.split_first_chunk::<SIGNED_LEN>().ok_or(Error::Short)?;
         let signatures = signatures.first_chunk().ok_or(Error::Short)?;
-        if !keys.iter().any(|k| is_signed(signed, signatures, k)) {
+        if !keys.iter().any(|k| is_signed(UPDATE, signed, signatures, k)) {
             return Err(Error::Signature);
         }
         let h = Header { is_signed: true, ..Header::parse(signed)? };

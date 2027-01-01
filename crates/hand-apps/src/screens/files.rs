@@ -40,6 +40,13 @@ impl Files {
             return Nav::Stay;
         }
         match app_for(cx, &f.name) {
+            Some(Id::TrackShow) => {
+                if cx.sys.open_track_file(i) {
+                    return Nav::Go(Id::TrackShow, ASKED);
+                }
+                cx.toast(cx.s.app_from_inside);
+                Nav::Stay
+            }
             Some(Id::Maps) => Nav::Go(Id::Maps, 0),
             Some(Id::Books) => {
                 if cx.sys.open_book_file(i) {
@@ -119,7 +126,8 @@ fn app_for(cx: &Cx<'_>, name: &str) -> Option<Id> {
     let kind = name.rsplit_once('.').map_or("", |n| n.1);
     let is = |any: &[&str]| any.iter().any(|k| kind.eq_ignore_ascii_case(k));
     Some(match () {
-        () if is(&["hmap", "gpx"]) => Id::Maps,
+        () if is(&["hmap"]) => Id::Maps,
+        () if is(&["gpx"]) => Id::TrackShow,
         () if is(&["epub", "fb2", "txt", "md"]) => Id::Books,
         () if is(&["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) => Id::Pictures,
         () if is(&["rn"]) => Id::Received,

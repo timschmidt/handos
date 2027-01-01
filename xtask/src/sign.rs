@@ -14,8 +14,8 @@
 //! printed, also not in an error message.
 use anyhow::{Context, bail, ensure};
 use hand_update::{
-    BOARD_T_DECK_PRO, Check, HEADER_LEN, Header, KEY_LEN, Kind, Part, PublicKey, RUNE_KEPT, Secret, Stamp, alike,
-    placed,
+    BOARD_T_DECK_PRO, Check, HEADER_LEN, Header, KEY_LEN, Kind, NOTES_MAX, Part, Poster, PublicKey, RUNE_KEPT, Secret,
+    Stamp, alike, placed,
 };
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
@@ -35,6 +35,7 @@ const SLOT: usize = 0x4f_0000;
 const RUNE: usize = (3 << 20) - RUNE_KEPT as usize;
 const USAGE: &str = "cargo xtask sign new-key FILE | public-key FILE | \
     update OUT.hup [--firmware FW.bin] [--rune RUNE.bin] --key FILE --build N --version TEXT | \
+    poster FILE.hup --key FILE [--notes TEXT-FILE] | \
     show FILE.hup PUBLIC-KEY | \
     rune-place FILE.hup PUBLIC-KEY OUT.bin";
 
@@ -64,8 +65,17 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
             let build = build.context("--build N is missing")?.parse().context("--build: a whole number")?;
             let version = version.context("--version TEXT is missing")?;
             let firmware = firmware.map(|f| read_firmware(Path::new(f), build)).transpose()?;
+            if let Some(own) = firmware.as_ref().and_then(|f| own_version(&f.0)) {
+                // The device says both: one of a file, and the other of what it can go back to.
+                ensure!(own == version, "--version: the firmware says that it is {own}, see fw/Cargo.toml");
+            }
             let rune = rune.map(|f| read_rune(Path::new(f))).transpose()?;
             sign(Path::new(out), &key, build, version, firmware, rune)
+        }
+        ["poster", file, "--key", key] => poster(Path::new(file), &read_key(Path::new(key))?, ""),
+        ["poster", file, "--key", key, "--notes", notes] => {
+            let text = fs::read_to_string(notes).with_context(|| format!("cannot read {notes}"))?;
+            poster(Path::new(file), &read_key(Path::new(key))?, text.trim_end())
         }
         ["show", file, public] => {
             describe(Path::new(file), &open_file(Path::new(file), public)?.0);
@@ -126,7 +136,7 @@ fn new_key(file: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn read_key(file: &Path) -> anyhow::Result<Secret> {
+pub fn read_key(file: &Path) -> anyhow::Result<Secret> {
     let full = file.canonicalize().with_context(|| format!("cannot find {}", file.display()))?;
     outside_git(folder(&full))?;
     let f = File::open(&full).with_context(|| format!("cannot open {}", file.display()))?;
@@ -148,7 +158,7 @@ fn read_key(file: &Path) -> anyhow::Result<Secret> {
     key.context("the key file is damaged: take your copy")
 }
 
-fn unhex<const N: usize>(digits: &[u8]) -> Option<[u8; N]> {
+pub fn unhex<const N: usize>(digits: &[u8]) -> Option<[u8; N]> {
     let digit = |c: u8| char::from(c).to_digit(16).map(|d| d as u8);
     let mut out = [0; N];
     for (b, d) in out.iter_mut().zip(digits.chunks(2)) {
@@ -157,7 +167,7 @@ fn unhex<const N: usize>(digits: &[u8]) -> Option<[u8; N]> {
     (digits.len() == 2 * N).then_some(out)
 }
 
-fn hex(b: &[u8]) -> String {
+pub fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -193,6 +203,13 @@ fn is_whole_image(data: &[u8]) -> bool {
     data.len() == end + 32 && data[end - 1] == sum && Sha256::digest(&data[..end])[..] == data[end..]
 }
 
+/// What ESP-IDF's description of the program says, at the start of the first
+/// segment.
+fn own_version(image: &[u8]) -> Option<String> {
+    let about = image.get(32..).filter(|d| word(d, 0) == Some(0xABCD_5432))?.get(16..48)?;
+    Some(String::from_utf8_lossy(about.split(|b| *b == 0).next()?).into_owned())
+}
+
 /// An update goes to anybody, and folders of the PC that built it say who that
 /// was. tools/check_paths.py shows them.
 fn no_paths(name: &impl std::fmt::Display, data: &[u8]) -> anyhow::Result<()> {
@@ -205,7 +222,7 @@ fn no_paths(name: &impl std::fmt::Display, data: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn read_firmware(file: &Path, build: u32) -> anyhow::Result<Content> {
+pub fn read_firmware(file: &Path, build: u32) -> anyhow::Result<Content> {
     let name = file.display();
     let data = fs::read(file).with_context(|| format!("cannot read {name}"))?;
     ensure!(
@@ -223,7 +240,7 @@ fn read_firmware(file: &Path, build: u32) -> anyhow::Result<Content> {
     Ok((data, stamp.interface))
 }
 
-fn read_rune(file: &Path) -> anyhow::Result<Content> {
+pub fn read_rune(file: &Path) -> anyhow::Result<Content> {
     let name = file.display();
     let data = fs::read(file).with_context(|| format!("cannot read {name}"))?;
     // As tools/rune_image.py makes it: at 4 the version, at 20 the length of
@@ -240,7 +257,7 @@ fn read_rune(file: &Path) -> anyhow::Result<Content> {
     Ok((data, version))
 }
 
-fn sign(
+pub fn sign(
     out: &Path,
     key: &Secret,
     build: u32,
@@ -276,6 +293,33 @@ fn sign(
     describe(out, &header);
     println!("signed twice, by {}", hex(&public));
     Ok(())
+}
+
+/// The small file that tells devices of an update, with what is new in it,
+/// beside the update: `handos-12.hpo`.
+pub fn poster(file: &Path, key: &Secret, notes: &str) -> anyhow::Result<()> {
+    let data = fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
+    let public = key.public();
+    let h = open(&data, &public)?;
+    let p = Poster::of(h.board, h.build, h.version(), h.file_len(), Sha256::digest(&data).into(), notes);
+    let p = p.with_context(|| {
+        format!("--notes: at most {NOTES_MAX} bytes of plain text, and {} are there; no tabs", notes.len())
+    })?;
+    let made = [&key.seal_poster(&p.to_signed_bytes())[..], notes.as_bytes()].concat();
+    check_poster(&made, &data, &public)?;
+    let out = file.with_extension("hpo");
+    write_whole(&out, &made)?;
+    println!("{}: tells of version {}, build {}, {} bytes", out.display(), p.version(), p.build, p.file_len);
+    Ok(())
+}
+
+/// As the device looks at a poster, and at the file that it names.
+pub fn check_poster(poster: &[u8], file: &[u8], public: &PublicKey) -> anyhow::Result<u32> {
+    let (p, _) = Poster::open(poster, &[*public], BOARD_T_DECK_PRO)
+        .map_err(|e| anyhow::anyhow!("the device would refuse this poster: {e:?}"))?;
+    let is_same = p.file_len == file.len() as u64 && Sha256::digest(file)[..] == p.sha256;
+    ensure!(is_same, "the poster is about another file than this one");
+    Ok(p.build)
 }
 
 /// Never leaves half a file under this name.
@@ -362,6 +406,12 @@ mod tests {
         run(args).map_err(|e| format!("{e:#}"))
     }
 
+    fn args_of_poster<'a>(hup: &'a str, key: &'a str, notes: Option<&'a str>) -> Vec<&'a str> {
+        let mut args = vec!["poster", hup, "--key", key];
+        args.extend(notes.iter().flat_map(|n| ["--notes", *n]));
+        args
+    }
+
     const BUILT: Stamp = Stamp { build: 12, interface: 3 << 16 | 2 };
 
     /// An application image with two segments and this stamp.
@@ -444,7 +494,30 @@ mod tests {
             }
             fs::write(&hup, &file[..file.len() - 1]).unwrap();
             assert!(call(&["show", &hup, &hex(&public)]).unwrap_err().contains("Short"));
+            assert!(call(&args_of_poster(&hup, &key, None)).unwrap_err().contains("Short"));
+            fs::write(&hup, &file).unwrap();
         }
+        // What tells of it, beside it.
+        call(&args_of_poster(&hup, &key, None)).unwrap();
+        let (hpo, text) = (path("fw.hpo"), path("notes"));
+        let notes = "Maps come twice as fast.\nAnd more.";
+        let whole = fs::read(&hup).unwrap();
+        for (written, read) in [(None, ""), (Some(format!("{notes}\n")), notes)] {
+            if let Some(w) = &written {
+                fs::write(&text, w).unwrap();
+            }
+            call(&args_of_poster(&hup, &key, written.as_ref().map(|_| &*text))).unwrap();
+            let file = fs::read(&hpo).unwrap();
+            let (p, n) = Poster::open(&file, &[public], BOARD_T_DECK_PRO).unwrap();
+            assert_eq!((p.build, p.version(), p.file_len, n), (12, "0.3 test", whole.len() as u64, read));
+            assert_eq!(check_poster(&file, &whole, &public).unwrap(), 12);
+            assert!(check_poster(&file, &whole[1..], &public).unwrap_err().to_string().contains("another file"));
+        }
+        fs::write(&text, "x".repeat(NOTES_MAX + 1)).unwrap();
+        assert!(call(&args_of_poster(&hup, &key, Some(&text))).unwrap_err().contains("401 are there"));
+        fs::remove_file(&text).unwrap();
+        fs::remove_file(&hpo).unwrap();
+
         // Only the four files: nothing half written is left.
         assert_eq!(fs::read_dir(&d.0).unwrap().count(), 4);
 
@@ -551,6 +624,15 @@ mod tests {
             let e = signed(&["--firmware", b], "12");
             assert!(e.contains(why), "{e}");
         }
+        // At the start of the first segment: 24 bytes of header, and 8 of its own.
+        let mut named = good[..good.len() - 32].to_vec();
+        let was = named[32..80].iter().fold(0, |s, b| s ^ b);
+        named[32..36].copy_from_slice(&0xABCD_5432u32.to_le_bytes());
+        named[48..80].fill(0);
+        named[48..51].copy_from_slice(b"1.1");
+        *named.last_mut().unwrap() ^= was ^ named[32..80].iter().fold(0, |s, b| s ^ b);
+        fs::write(&bin, sealed(named)).unwrap();
+        assert!(signed(&["--firmware", b], "12").contains("says that it is 1.1"));
         fs::write(&bin, &good).unwrap();
         let mut damaged = rune(3 << 16, 5000);
         damaged[4000] ^= 1;

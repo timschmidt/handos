@@ -407,6 +407,9 @@ pub struct Network {
     pub locked: bool,
     pub connected: bool,
     pub saved: bool,
+    /// Somebody else answers in the place of every page: see
+    /// [`Radios::test_network`].
+    pub wants_sign_in: bool,
 }
 
 pub trait Radios {
@@ -421,6 +424,14 @@ pub trait Radios {
     fn join(&mut self, i: usize, password: &str);
     /// Leaves this network and deletes its password.
     fn forget(&mut self, _i: usize) {}
+    /// Whether the network that is joined leads to the Internet, or to a page
+    /// to sign in at. Its [`Network::state`] tells. That asks a page of the
+    /// project, so only the owner begins it.
+    fn test_network(&mut self) {}
+    /// What networks know this device by. Empty if nobody can tell.
+    fn wifi_address(&self) -> Str<17> {
+        Str::new()
+    }
 
     // Keyboards over Bluetooth. Whoever has no such radio leaves them out.
 

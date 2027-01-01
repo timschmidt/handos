@@ -301,6 +301,13 @@
   "grey": false
  },
  {
+  "id": "17p-wifi-sign-in",
+  "group": "System",
+  "note": "A network that leads to a web page first, as in hotels. The owner tapped it to test it. What helps without a browser, and the address that somebody may have to let in.",
+  "black": 0.176,
+  "grey": false
+ },
+ {
   "id": "18-alarm",
   "group": "System",
   "note": "An alarm. It wakes the device from standby, vibrates and, on the audio model, sounds. Any key snoozes; Stop needs a tap or S.",
@@ -312,6 +319,20 @@
   "group": "System",
   "note": "Empty and missing states. One picture, one sentence of cause, one action, and only what works: all maps are on the card, but the position needs none. Its numbers are there once GPS has a fix.",
   "black": 0.069,
+  "grey": false
+ },
+ {
+  "id": "19b-no-maps",
+  "group": "System",
+  "note": "A card without a map. Online\u2026 asks first, and then shows pictures of openstreetmap.org.",
+  "black": 0.072,
+  "grey": false
+ },
+ {
+  "id": "19c-map-online",
+  "group": "System",
+  "note": "Before a map comes from the network: who then learns what. Enter alone says no.",
+  "black": 0.172,
   "grey": false
  },
  {
@@ -760,6 +781,13 @@
   "group": "Maps",
   "note": "A finished track with its numbers. Pauses count neither as way nor as time.",
   "black": 0.077,
+  "grey": false
+ },
+ {
+  "id": "44e-map-file",
+  "group": "Maps",
+  "note": "A GPX file that was opened in Files, with the places that are marked in it. Up to 16 get their names. It is deleted in Files, so nothing here does that.",
+  "black": 0.083,
   "grey": false
  },
  {
@@ -1535,8 +1563,8 @@
  {
   "id": "92-updates",
   "group": "Settings pages",
-  "note": "Updates. Signed, over Wi-Fi or USB. The old version stays until the new one has started once.",
-  "black": 0.101,
+  "note": "Updates. Signed, from the website or from a file on the card. Nothing looks by itself before the owner wants it. The version before this one stays in the device, and can be had back.",
+  "black": 0.104,
   "grey": false
  },
  {
@@ -1571,7 +1599,7 @@
   "id": "92f-update-apps-wait",
   "group": "Settings pages",
   "note": "The first part of an update runs, and the second is missing: the card was taken out, or the power went. Everything but the owner's own apps works.",
-  "black": 0.098,
+  "black": 0.105,
   "grey": false
  },
  {
@@ -1579,6 +1607,27 @@
   "group": "Settings pages",
   "note": "A build without a key, as everyone makes who builds HandOS. It cannot tell who signed a file, so it offers nothing.",
   "black": 0.079,
+  "grey": false
+ },
+ {
+  "id": "92h-update-online",
+  "group": "Settings pages",
+  "note": "A new version on the website, with what is new in it. This much is signed too. The file comes only when the owner says so.",
+  "black": 0.092,
+  "grey": false
+ },
+ {
+  "id": "92i-update-loading",
+  "group": "Settings pages",
+  "note": "It comes onto the card, and goes on where it was after a break or a restart of the network. Then it is a file on the card like any other, and the owner is asked.",
+  "black": 0.095,
+  "grey": false
+ },
+ {
+  "id": "92j-update-go-back",
+  "group": "Settings pages",
+  "note": "The version from before the last update lies in the other half of the memory. It is on trial like a new one.",
+  "black": 0.167,
   "grey": false
  },
  {

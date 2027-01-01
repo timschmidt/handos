@@ -105,8 +105,25 @@ fn road(kind: Kind, zoom: u8) -> (i32, i32) {
     }
 }
 
+/// Whom a picture is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    #[default]
+    Street,
+    /// Who walks: paths and tracks stand out and roads stand back.
+    Trail,
+}
+
 /// Draw `tile` as it looks at `zoom`. `mask` is scratch.
 pub fn draw(tile: &[u8], zoom: u8, part: Part, out: &mut Bitmap, mask: &mut Bitmap) {
+    draw_as(Look::Street, tile, zoom, part, out, mask);
+}
+
+/// The same for somebody else.
+pub fn draw_as(look: Look, tile: &[u8], zoom: u8, part: Part, out: &mut Bitmap, mask: &mut Bitmap) {
+    let trail = look == Look::Trail;
+    // Roads as from further away.
+    let road = |kind, zoom| road(kind, if trail { zoom - u8::from(zoom > 13) } else { zoom });
     out.0.fill(0);
     let mut lines = features(tile);
     loop {
@@ -134,6 +151,9 @@ pub fn draw(tile: &[u8], zoom: u8, part: Part, out: &mut Bitmap, mask: &mut Bitm
                     stroke(&f, part, out, 3, true, |n| n % 10 == 0);
                 }
             }
+            // Cut free from dots and streams, or they would not be seen.
+            Kind::Path if trail && zoom >= 13 => stroke(&f, part, out, 5, false, |_| true),
+            Kind::Track if trail && zoom >= 13 => stroke(&f, part, out, 5, false, |_| true),
             Kind::Path if zoom >= 14 => stroke(&f, part, out, 1, true, |n| n % 4 < 2),
             Kind::Track if zoom >= 13 => stroke(&f, part, out, 1, true, |n| n % 8 < 5),
             k => stroke(&f, part, out, road(k, zoom).0, true, |_| true),
@@ -141,6 +161,15 @@ pub fn draw(tile: &[u8], zoom: u8, part: Part, out: &mut Bitmap, mask: &mut Bitm
     }
     for f in lines() {
         stroke(&f, part, out, road(f.kind, zoom).1, false, |_| true);
+    }
+    if trail && zoom >= 13 {
+        for f in lines() {
+            match f.kind {
+                Kind::Path => stroke(&f, part, out, 2, true, |n| n % 8 < 5),
+                Kind::Track => stroke(&f, part, out, 3, true, |n| n % 16 < 13),
+                _ => {}
+            }
+        }
     }
 }
 
@@ -414,6 +443,26 @@ pub(crate) mod tests {
                 assert_eq!(b.get(x, y), want, "{x},{y}");
             }
         }
+    }
+
+    /// A path through the dots of a wood, and a street beside it.
+    #[test]
+    fn a_picture_for_walks_has_paths_before_roads() {
+        let mut lines = feature(Kind::Path, &[&[(0, 1000), (4096, 1000)]]);
+        lines.extend(feature(Kind::Street, &[&[(0, 3000), (4096, 3000)]]));
+        let (mut out, mut mask) = (Bitmap::WHITE, Bitmap::WHITE);
+        let mut ink = |look, middle: i32| {
+            draw_as(look, &lines, 15, Part::default(), &mut out, &mut mask);
+            (middle - 4..middle + 5).flat_map(|y| (0..256).map(move |x| (x, y))).filter(|p| out.get(p.0, p.1)).count()
+        };
+        let (path, street) = (1000 / 16, 3000 / 16);
+        assert!(ink(Look::Trail, path) > 2 * ink(Look::Street, path));
+        assert!(ink(Look::Trail, street) < ink(Look::Street, street));
+        // Free of dots on both sides.
+        let mut tile = feature(Kind::Wood, &[&[(0, 0), (4096, 0), (4096, 4096), (0, 4096)]]);
+        tile.extend(&lines);
+        draw_as(Look::Trail, &tile, 15, Part::default(), &mut out, &mut mask);
+        assert!((0..256).all(|x| !out.get(x, path - 2)));
     }
 
     #[test]

@@ -99,10 +99,11 @@ pub fn request(template: &str, view: &View, x: u32, y: u32) -> Result<(Text<MAX>
     Ok((out, Purpose::Look(Look(()))))
 }
 
-/// For how long a tile is taken from the cache: as the server says, and a week
-/// if it says nothing.
+/// For how long a tile is taken from the cache: as the server says, but never
+/// less than a week. Its own days are often hours, and nobody here minds a new
+/// bench that comes some days later.
 pub fn keep_for(max_age: Option<u32>) -> u32 {
-    max_age.unwrap_or(7 * 24 * 3600)
+    max_age.unwrap_or(0).max(7 * 24 * 3600)
 }
 
 #[cfg(test)]
@@ -155,6 +156,8 @@ mod tests {
         for bad in ["https://a/{z}/{x}.png", "https://a/{z}/{x}/{y}/{key}", "https://a/{z}/{x}/{", "x{z}{x}{y}"] {
             assert_eq!(request(bad, &VIEW, 2200, 1401).unwrap_err(), Error::Address, "{bad}");
         }
-        assert_eq!(keep_for(None), 604_800);
+        for (says, want) in [(None, 604_800), (Some(19_502), 604_800), (Some(1_000_000), 1_000_000)] {
+            assert_eq!(keep_for(says), want);
+        }
     }
 }

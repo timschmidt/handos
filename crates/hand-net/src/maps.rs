@@ -218,6 +218,15 @@ pub(crate) async fn has_room(card: &mut impl Card, bytes: u64) -> Result<(), Err
     }
 }
 
+/// A file of which everything is known before.
+pub(crate) struct Whole<'u> {
+    pub url: &'u str,
+    pub bytes: u64,
+    pub sha256: [u8; 32],
+    /// The server's mark has to stay the same.
+    pub marked: bool,
+}
+
 /// Load a file of the list. After an error for which [`Error::passes`] says
 /// yes, call again, even after a restart: it goes on where it was. `buf` is
 /// written to the card at once; 4 KB or more, a power of two, are good.
@@ -228,10 +237,27 @@ pub async fn download<'a, T: TcpConnect + 'a, D: Dns>(
     region: &Region,
     card: &mut impl Card,
     buf: &mut [u8],
-    mut progress: impl FnMut(u64),
+    progress: impl FnMut(u64),
 ) -> Result<(), Error> {
     let url = region.url(list)?;
     let sha256 = region.sha256.ok_or(Error::Unusable)?;
+    let whole = Whole { url: url.as_str(), bytes: region.bytes, sha256, marked: true };
+    let is_map = |head: &[u8; hand_map::format::HEADER_LEN]| {
+        hand_map::format::Header::decode(head).is_ok_and(|h| h.fits(region.bytes))
+    };
+    fetch(client, &whole, card, buf, is_map, progress).await
+}
+
+/// See [`download`]. `is_good` looks at the start of a file that is right.
+pub(crate) async fn fetch<'a, T: TcpConnect + 'a, D: Dns>(
+    client: &mut Client<'a, T, D>,
+    region: &Whole<'_>,
+    card: &mut impl Card,
+    buf: &mut [u8],
+    is_good: impl Fn(&[u8; hand_map::format::HEADER_LEN]) -> bool,
+    mut progress: impl FnMut(u64),
+) -> Result<(), Error> {
+    let sha256 = region.sha256;
     if buf.is_empty() {
         return Err(Error::Storage);
     }
@@ -250,7 +276,7 @@ pub async fn download<'a, T: TcpConnect + 'a, D: Dns>(
     }
     progress(have);
     while have < region.bytes {
-        let get = Get::new(url.as_str(), Keep).tag(note.tag.as_str()).up_to(region.bytes - have);
+        let get = Get::new(region.url, Keep).tag(note.tag.as_str()).up_to(region.bytes - have);
         let get = if have > 0 { get.range(have, None) } else { get };
         let mut reply = match client.get(&get).await {
             Err(e @ (Error::NoRanges | Error::Changed)) => {
@@ -270,7 +296,7 @@ pub async fn download<'a, T: TcpConnect + 'a, D: Dns>(
         if reply.answer.total.is_some_and(|t| t != region.bytes) {
             return Err(Error::Changed);
         }
-        if note.tag != reply.answer.tag {
+        if region.marked && note.tag != reply.answer.tag {
             note.tag = reply.answer.tag;
             note.save(card).await?;
         }
@@ -320,7 +346,7 @@ pub async fn download<'a, T: TcpConnect + 'a, D: Dns>(
     if right && region.bytes >= head.len() as u64 {
         card.read(0, &mut head).await?;
     }
-    if !right || !hand_map::format::Header::decode(&head).is_ok_and(|h| h.fits(region.bytes)) {
+    if !right || !is_good(&head) {
         card.discard().await?;
         // The right bytes, but for another version of this software.
         return Err(if right { Error::Unusable } else { Error::Damaged });

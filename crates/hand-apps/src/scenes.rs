@@ -9,10 +9,10 @@ use crate::fake::{Fake, exchange::FILE as IMPORT};
 use crate::screen::Notice;
 use crate::services::{
     Age, Agenda, AreaPlan, BackupState, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection,
-    Console as _, Cycle, Delivery, Drawer, Errand, ExchangeState, FarFiles, FarNews, Field, Finding, Incoming, Intake,
-    KeyboardStep, KeyboardTrouble, Look, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post, Pref, Receiving, Record,
-    Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested, Times,
-    Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
+    Console as _, Cycle, Delivery, Drawer, Errand, ExchangeState, FarFiles, FarNews, Field, Finding, Fresh, Incoming,
+    Intake, KeyboardStep, KeyboardTrouble, Look, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post, Pref, Receiving,
+    Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested,
+    Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -35,6 +35,10 @@ fn next() -> Offer {
     Offer { version: "0.2.0".into(), build: 12, kb: 4730, age: Age::Newer, shows: Shows::Both, apps_rest: false }
 }
 
+fn fresh() -> Fresh {
+    Fresh { version: next().version, kb: next().kb }
+}
+
 /// A long message, the same as in `design/tools/story.py`.
 const LETTER: &str = "\
 We are back from the ridge, and it was worth every step.\n\n\
@@ -47,7 +51,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 279] = [
+pub static SCENES: [(&str, Scene); 286] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -233,6 +237,12 @@ pub static SCENES: [(&str, Scene); 279] = [
         s.sys.comms.vpn_files = &[];
         s.open(Id::VpnFiles, 0);
     }),
+    ("17p-wifi-sign-in", |s| {
+        s.sys.portal = true;
+        s.open(Id::Wifi, 0);
+        s.tap(80, 104);
+        s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+    }),
     ("18-alarm", |s| {
         s.home();
         // Two days later.
@@ -242,6 +252,15 @@ pub static SCENES: [(&str, Scene); 279] = [
     ("19-no-card", |s| {
         (s.sys.card, s.sys.gps) = (false, true);
         s.open(Id::Maps, 0);
+    }),
+    ("19b-no-maps", |s| {
+        s.sys.nav.areas = [None; 4];
+        s.open(Id::Maps, 0);
+    }),
+    ("19c-map-online", |s| {
+        s.sys.nav.areas = [None; 4];
+        s.open(Id::Maps, 0);
+        s.keys(&[Key::Command('I')]);
     }),
     ("20-calendar-day", |s| {
         s.open(Id::Calendar, 0);
@@ -525,6 +544,12 @@ pub static SCENES: [(&str, Scene); 279] = [
         s.open(Id::MapPlaces, 1);
     }),
     ("44d-map-track", |s| s.open(Id::TrackShow, 0)),
+    ("44e-map-file", |s| {
+        s.open(Id::Files, 0);
+        // "ridge walk.gpx"
+        s.keys(&[Key::Down; 4]);
+        s.keys(&[Key::Enter]);
+    }),
     ("50-terminal", Stage::terminal),
     ("50b-terminal-menu", |s| {
         s.sys.connect(0);
@@ -933,6 +958,12 @@ pub static SCENES: [(&str, Scene); 279] = [
     }),
     ("92f-update-apps-wait", |s| s.update(UpdateState::AppsWait("0.1.0".into()))),
     ("92g-update-no-key", |s| s.update(UpdateState::NoKey)),
+    ("92h-update-online", |s| s.update(UpdateState::Online(fresh()))),
+    ("92i-update-loading", |s| s.update(UpdateState::Loading(fresh(), 420))),
+    ("92j-update-go-back", |s| {
+        s.settings(10);
+        s.tap(100, 77 + 2 * 38 + 10);
+    }),
     ("93-about", |s| s.settings(11)),
     ("93h-parts", |s| s.settings(crate::screens::settings::BOARD)),
     ("93b-licences", |s| {

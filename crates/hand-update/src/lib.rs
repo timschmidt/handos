@@ -79,12 +79,16 @@ pub mod boot;
 pub mod device;
 mod header;
 mod install;
+mod old;
+mod poster;
 mod signature;
 mod stamp;
 
 pub use device::{Ask, Device, Done, Known, Layout, Plan, ROOM, RUNE_KEPT, placed};
 pub use header::{HEADER_LEN, Header, Kind, PART_MIN, Part, SIGNED_LEN};
 pub use install::{Check, Installer, SECTOR, Slot, Verified};
+pub use old::Old;
+pub use poster::{NOTES_MAX, POSTER_MAX, Poster};
 #[cfg(feature = "sign")]
 pub use signature::Secret;
 pub use signature::{KEY_LEN, PublicKey};

@@ -71,15 +71,19 @@ The title bar shows if arrows or signs are switched on. `alt` once ends it.
 
 There is no release yet. A new version is built from the source and written by USB; [the notes for developers](../WORKING.md) say how. Once there is one, [the website can install it](install.md). A new firmware is on trial: if it does not start well three times, the older one is back.
 
-**Settings**, **Updates** can take a new version from the card, but only a build that knows the key of who made it. A build that you made yourself knows none. It says **Cannot install updates**, and offers nothing.
+**Settings**, **Updates** can take a new version from the website or from the card, but only a build that knows the key of who made it. A build that you made yourself knows none. It says **Cannot install updates**, and offers nothing.
 
 With a build that has a key:
 
-1. Put the file of the update, whose name ends in `.hup`, into the folder `Updates` of the card.
-2. **Look now**. The page shows the version, its size, and whether it is newer than yours.
+1. **Look now**, with a card in the device. It asks the website of HandOS over Wi-Fi, and looks into the folder `Updates` of the card. The website sees your internet address and nothing else of you. Without Wi-Fi, put the file of the update, whose name ends in `.hup`, into that folder yourself.
+2. If there is a new version, the page shows its size and what is new. **Load** brings it onto the card. You can do something else meanwhile. If Wi-Fi goes, it goes on later, where it was.
 3. **Install**. Leave the card in and the device on. It takes some two minutes. If the power goes, the version you have stays.
 4. **Restart**. The new version is on trial for a minute then, and the one before comes back if it does not start well.
 5. Your own apps may need a second part from the same file. HandOS reminds you: go to **Updates** again, **Look now** and **Install**. If this one breaks off, all but your own apps works. Install it again.
+
+**Look by itself** is off until you switch it on. Then HandOS asks once a day while it is in Wi-Fi, and tells you if there is something new. It loads and installs nothing by itself. **Early versions** also shows those that fewer people have tried.
+
+**Go back to** is there while the version from before the last update still lies in the device. It comes back with a restart, and what you entered stays. What was mended since then is broken again, and your own apps may have to wait for their part.
 
 Never send a USB reset to the device from a tool that offers it. Use **Restart** in the power menu.
 

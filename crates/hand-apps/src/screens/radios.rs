@@ -1,6 +1,7 @@
 //! `10-radios` and `17-wifi`: every transmitter, and joining a network.
 
 use super::Id;
+use crate::Notice;
 use crate::screen::{Cx, Message, Nav, Question, Screen};
 use crate::services::{Feature, Flag, Network, Pref, Radio, System, VpnWay};
 use hand_ui::tokens::layout::ROW;
@@ -129,7 +130,13 @@ pub struct Wifi {
     list: ListState,
     /// The one that the question is about.
     asked: Str<32>,
+    /// The owner waits for what the test says.
+    tests: bool,
 }
+
+/// The question's number when a network wants a sign-in. The others are rows,
+/// and the last numbers are the shell's.
+const SIGN_IN: u32 = 1000;
 
 /// The network there, if it still has this name: the list changes while one
 /// looks at it, and a password must not go to another network.
@@ -141,6 +148,26 @@ impl Wifi {
     fn saved(&self, cx: &Cx<'_>) -> Option<Network> {
         let on = cx.sys.radio(Radio::Wifi).on == Some(true);
         cx.sys.network(self.list.sel()).filter(|n| on && n.saved)
+    }
+
+    fn joined(cx: &Cx<'_>) -> Option<Network> {
+        (0..cx.sys.networks()).filter_map(|i| cx.sys.network(i)).find(|n| n.connected)
+    }
+
+    /// Once the test has found a sign-in: what helps without a browser.
+    fn hear(&mut self, cx: &mut Cx<'_>) {
+        let wants = Self::joined(cx).is_some_and(|n| n.wants_sign_in);
+        if wants && core::mem::take(&mut self.tests) {
+            let address = cx.sys.wifi_address();
+            let who = if address.is_empty() { cx.s.sign_in_device } else { &address };
+            let (head, body) = (cx.s.sign_in_head, text!("{}{who}.", cx.s.sign_in_ask));
+            cx.ask(Question { id: SIGN_IN, head, body, icon: None, yes: cx.s.test_again });
+        }
+    }
+
+    fn test(&mut self, cx: &mut Cx<'_>) {
+        self.tests = true;
+        cx.sys.test_network();
     }
 }
 
@@ -190,8 +217,11 @@ impl Screen for Wifi {
         });
         if let Some(ListEvent::Open(i)) = opened
             && let Some(n) = cx.sys.network(i)
-            && !n.connected
         {
+            if n.connected {
+                self.test(cx);
+                return Nav::Stay;
+            }
             if n.locked && !n.saved {
                 return Nav::Go(Id::WifiJoin, i as u32);
             }
@@ -201,6 +231,9 @@ impl Screen for Wifi {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
+        if Self::joined(cx).is_some() {
+            m.item(cx.s.test_network, 'N', 1);
+        }
         if self.saved(cx).is_some() {
             m.item(cx.s.forget_network, 'T', 0);
         }
@@ -223,6 +256,8 @@ impl Screen for Wifi {
                     });
                 }
             }
+            Message::Command(1) | Message::Confirmed(SIGN_IN) => self.test(cx),
+            Message::Notice(Notice::Changed) => self.hear(cx),
             Message::Confirmed(i) => match still(cx.sys, i as usize, &self.asked) {
                 Some(_) => cx.sys.forget(i as usize),
                 None => cx.toast(cx.s.network_gone),

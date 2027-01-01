@@ -154,11 +154,18 @@ strings! {
     join: &'static str = "Join",
     password: &'static str = "Password",
     // In the order of `hand_system::nets`; at most 16 letters.
-    wifi_says: [&'static str; 17] = [
-        "Connected", "Joining…", "Saved", "Open", "WPA2", "Needs WPA3", "Not safe: old", "Needs a login",
+    wifi_says: [&'static str; 21] = [
+        "Connected, test?", "Joining…", "Saved", "Open", "WPA2", "Needs WPA3", "Not safe: old", "Needs a login",
         "Wrong password", "Not found", "No address", "Failed", "Forget it first", "Looking…", "No network",
-        "Connected, WPA2", "Uses WPA2",
+        "Connected, WPA2", "Uses WPA2", "Testing…", "Internet works", "Wants a sign-in",
+        "No Internet",
     ],
+    test_network: &'static str = "Test network",
+    sign_in_head: &'static str = "It wants a sign-in",
+    // Behind it stands the address of the device, and a full stop.
+    sign_in_ask: &'static str = "This network leads to a web page first, and HandOS has no browser. Use the hotspot of your phone, or ask whoever runs the network to let in ",
+    sign_in_device: &'static str = "this device",
+    test_again: &'static str = "Test again",
     password_short: &'static str = "8 characters or more",
     wifi_off: &'static str = "Wi-Fi is off",
     wifi_off_why: &'static str = "Switched on, it only listens\nuntil a network is joined.",
@@ -933,9 +940,35 @@ strings! {
         item("Early versions", "Newer, less tested", &[]),
         item("Go back to", "Keeps your data", &[]),
     ],
+    // Above `update_where`, where it can ask the network too.
+    online: &'static str = "Online…",
+    // To switch it on, and off.
+    // What the map becomes: for walks, and back.
+    map_looks: [&'static str; 2] = ["Map for walks", "Map for streets"],
+    coordinates: &'static str = "Coordinates…",
+    // In the order of the setting.
+    coordinate_kinds: [&'static str; 3] = ["Degrees", "UTM", "MGRS"],
+    // What maps have near here without a name. The first are the words that
+    // somebody may type for it, with a space between, the second what it is.
+    near_kinds: [[&'static str; 2]; 8] = [
+        ["drinking water fountain tap", "Drinking water"],
+        ["toilets restroom", "Toilet"],
+        ["hospital pharmacy doctor clinic health", "Health"],
+        ["hotel hostel camping lodging hut", "Lodging"],
+        ["food restaurant cafe pub bar", "Food"],
+        ["shop store", "Shop"],
+        ["station train", "Station"],
+        ["peak summit", "Peak"],
+    ],
+    online_map: [&'static str; 2] = ["Map from Internet…", "No map from Internet"],
+    online_map_head: &'static str = "Map from the Internet?",
+    online_map_ask: &'static str = "Where no map is on the card, openstreetmap.org sends one while you look. It sees your internet address and which places you look at.",
+    online_map_yes: &'static str = "Use it",
+    online_map_off: &'static str = "Switched off. What had come is deleted.",
+    update_asks: &'static str = "Look now asks the card and the website of HandOS, which sees your internet address and nothing else of you.",
     look_now: &'static str = "Look now",
     // Beside the name of the version, in the order of `UpdateState`.
-    update_states: [&'static str; 10] = [
+    update_states: [&'static str; 14] = [
         "Cannot install updates",
         "Nobody has looked yet",
         "Looking…",
@@ -946,7 +979,16 @@ strings! {
         "Restart to use the new version",
         "Up to date",
         "The part for apps is missing",
+        "This is the newest version",
+        "The website cannot be asked",
+        "There is a newer version",
+        "Loading onto the card…",
     ],
+    load_update: &'static str = "Load",
+    update_loads: &'static str = "You can leave this page. If Wi-Fi goes, it goes on later. Nothing is installed before you are asked.",
+    update_is_new: &'static str = "There is a new version of HandOS: see Settings, Updates",
+    go_back: &'static str = "Go back",
+    go_back_ask: &'static str = "Go back to this version?",
     update_no_key: &'static str = "This build knows no key for updates. It could not tell a real one from a forged one, so it installs none.",
     update_by_usb: &'static str = "A new version comes from a computer, by USB.",
     update_where: &'static str = "Put the file of the update into the folder Updates of the card. Its name ends in .hup.",
@@ -1346,6 +1388,8 @@ strings! {
     track_waits: &'static str = "A track waits for a card",
     track_failed: &'static str = "Not written yet. It is tried again.",
     track_deleted: &'static str = "Track deleted",
+    // Before the number, and behind it: "16 of 120 places".
+    track_places: [&'static str; 2] = [" places", " of "],
     track_unreadable: &'static str = "This track cannot be read",
     average: &'static str = "Average",
     finish_head: &'static str = "Finish the track?",

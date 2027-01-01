@@ -46,7 +46,7 @@ fn memory_is_as_stated() {
     let all = [
         ("organiser", size_of::<Full>(), 1400),
         ("map pictures", size_of::<Pictures>(), 200),
-        ("tracks and places", size_of::<Shelf>(), 66),
+        ("tracks and places", size_of::<Shelf>(), 67),
         ("map easel", size_of::<Easel>(), 64),
         ("terminal", size_of::<Paper>(), 112),
         ("messages", size_of::<Letters>(), if hand_system::talk::NUMBERS > 0 { 193 } else { 169 }),
@@ -70,7 +70,7 @@ fn memory_is_as_stated() {
         ("Dictaphone", size_of::<Dictaphone<'_>>(), 2),
         ("Folder", size_of::<Folder<'_>>(), 5),
         ("Reader", size_of::<Reader<'_>>(), 1),
-        ("Map", size_of::<Map<'_>>(), 20),
+        ("Map", size_of::<Map<'_>>(), 22),
         ("Remote", size_of::<Remote<'_>>(), 25),
         ("files of a host", size_of::<hand_system::far::Line>(), 6),
         ("Talk", size_of::<Talk<'_>>(), 40),

@@ -575,6 +575,14 @@ fn an_empty_page_reads_well() {
     assert!(alarms.len() == 3 && alarms.iter().all(|l| l.contains(' ')), "{alarms:?}");
 }
 
+/// As long as notes may be (`hand_update::NOTES_MAX`).
+const NOTES: &str = "\
+Maps load twice as fast, and more of them fit on a card.\n\
+An alarm also rings after the battery was empty for a while.\n\
+Notes: a word is now found in all of them at once, whichever folder they lie in.\n\
+Messages that came while the device was off are shown in the order in which they were sent.\n\
+The clock knows the new summer time of two countries. Mended: the page of the walks no longer stops.";
+
 /// What the page of the updates and the questions before formatting say when no
 /// screen of the packet shows it: the longest reason, and a card of 2 TB.
 #[test]
@@ -586,9 +594,10 @@ fn what_is_asked_and_told_about_a_card_is_whole() {
         let shows = if apps_rest { Shows::System } else { Shows::Both };
         Offer { version: "10.12.14-beta.3".into(), build: 1, kb: 6_400, age, shows, apps_rest }
     };
+    let fresh = Fresh { version: "10.12.14-beta.3".into(), kb: 6_400 };
     let update = |state: UpdateState, keys: &[Key]| {
         let mut s = Stage::new();
-        s.sys.tools.update = state;
+        (s.sys.tools.update, s.sys.tools.notes) = (state, NOTES);
         s.open(Id::SettingsPage, 10);
         s.keys(keys);
         s
@@ -611,6 +620,9 @@ fn what_is_asked_and_told_about_a_card_is_whole() {
         ("failed", update(UpdateState::Failed(long(en.update_failed), true), &[]), en.update_waits),
         ("done", update(UpdateState::Done("10.12.14-beta.3".into()), &[]), en.update_done),
         ("nothing", update(UpdateState::Nothing, &[]), en.update_where),
+        ("unreached", update(UpdateState::Unreached(long(en.update_failed)), &[]), en.update_asks),
+        ("loading", update(UpdateState::Loading(fresh, 999), &[]), en.update_loads),
+        ("online", update(UpdateState::Online(fresh), &[]), NOTES),
         ("older", update(UpdateState::Found(offer(Age::Older, true)), &[]), en.update_older),
         ("install", update(UpdateState::Found(offer(Age::Newer, false)), &[Key::Enter]), en.update_ask),
         ("install older", update(UpdateState::Found(offer(Age::Older, true)), &[Key::Enter]), en.update_ask_older),

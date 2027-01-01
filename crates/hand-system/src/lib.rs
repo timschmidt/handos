@@ -97,6 +97,7 @@ pub mod ssh;
 mod stock;
 pub mod sync;
 pub mod talk;
+pub mod tiles;
 mod trip;
 #[cfg(feature = "stack")]
 pub mod tunnel;
