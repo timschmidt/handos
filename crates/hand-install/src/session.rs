@@ -69,6 +69,8 @@ struct Kept {
     have: Vec<bool>,
     /// The visitor brought it as a file; it was not read just now.
     is_file: bool,
+    /// The file that the visitor stored was chosen and read again, and is the same.
+    is_stored: bool,
 }
 
 impl Kept {
@@ -170,14 +172,19 @@ impl Session {
             return Err(Stop::OtherDevice);
         }
         let have = vec![true; (FLASH / BLOCK) as usize];
-        s.copy = Some(Kept { mac, data: file, have, is_file: true });
+        s.copy = Some(Kept { mac, data: file, have, is_file: true, is_stored: true });
         Ok(())
     }
 
-    /// Whether this file, as it was saved, is the copy that is held here.
+    /// Whether this file, as it was saved, is the copy that is held here. A first installation waits for it: a browser
+    /// says nothing of a file that it could not store.
     pub fn check_saved(&mut self, file: &[u8]) -> Result<(), Stop> {
-        self.idle()?;
-        if self.copy().ok_or(Stop::NoBackup)? == file { Ok(()) } else { Err(Stop::BackupDamaged) }
+        let copy = self.idle()?.copy.as_mut().filter(|c| c.is_whole()).ok_or(Stop::NoBackup)?;
+        if copy.data != file {
+            return Err(Stop::BackupDamaged);
+        }
+        copy.is_stored = true;
+        Ok(())
     }
 
     pub fn begin(&mut self, way: Way, task: Task) -> Result<(), Stop> {
@@ -327,7 +334,9 @@ async fn save(chip: &mut Chip, state: &mut State, salt: [u8; 16]) -> Result<(), 
         data: Vec::with_capacity(backup::FILE),
         have: vec![false; blocks],
         is_file: false,
+        is_stored: false,
     }));
+    copy.is_stored = false;
     copy.data.resize(FLASH as usize, 0xFF);
     let io = chip.rom.io().clone();
     let block = BLOCK as usize;
@@ -350,10 +359,11 @@ async fn save(chip: &mut Chip, state: &mut State, salt: [u8; 16]) -> Result<(), 
 /// installation began.
 async fn judge(chip: &mut Chip, state: &State, look: &Look) -> Result<Option<Copy>, Stop> {
     let Some(copy) = state.copy.as_ref().filter(|c| c.is_whole() && c.mac == chip.mac) else { return Ok(None) };
+    let stored = copy.is_stored;
     let io = chip.rom.io().clone();
     // Begun here, and no HandOS has run since that could have stored something.
     if state.begun == Some(chip.mac) && !matches!(look.found, Found::HandOs { .. } | Found::Trial { .. }) {
-        return Ok(Some(Copy { whole: true, fresh: true }));
+        return Ok(Some(Copy { whole: true, fresh: true, stored }));
     }
     // Begun before this page was opened: there is nothing on the device that starts, nor anything of an owner's.
     let is_empty = match look.found {
@@ -362,14 +372,14 @@ async fn judge(chip: &mut Chip, state: &State, look: &Look) -> Result<Option<Cop
         _ => false,
     };
     if copy.is_file && is_empty {
-        return Ok(Some(Copy { whole: true, fresh: true }));
+        return Ok(Some(Copy { whole: true, fresh: true, stored }));
     }
     io.begin(Stage::Compare, u64::from(FLASH));
     for (i, block) in copy.data[..FLASH as usize].chunks(BLOCK as usize).enumerate() {
         if !chip.holds(i as u32 * BLOCK, block).await? {
-            return Ok(Some(Copy { whole: true, fresh: false }));
+            return Ok(Some(Copy { whole: true, fresh: false, stored }));
         }
         io.more(u64::from(BLOCK));
     }
-    Ok(Some(Copy { whole: true, fresh: true }))
+    Ok(Some(Copy { whole: true, fresh: true, stored }))
 }

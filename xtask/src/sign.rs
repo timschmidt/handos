@@ -136,7 +136,7 @@ fn new_key(file: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn read_key(file: &Path) -> anyhow::Result<Secret> {
+pub fn read_key(file: &Path) -> anyhow::Result<Secret> {
     let full = file.canonicalize().with_context(|| format!("cannot find {}", file.display()))?;
     outside_git(folder(&full))?;
     let f = File::open(&full).with_context(|| format!("cannot open {}", file.display()))?;
@@ -158,7 +158,7 @@ fn read_key(file: &Path) -> anyhow::Result<Secret> {
     key.context("the key file is damaged: take your copy")
 }
 
-fn unhex<const N: usize>(digits: &[u8]) -> Option<[u8; N]> {
+pub fn unhex<const N: usize>(digits: &[u8]) -> Option<[u8; N]> {
     let digit = |c: u8| char::from(c).to_digit(16).map(|d| d as u8);
     let mut out = [0; N];
     for (b, d) in out.iter_mut().zip(digits.chunks(2)) {
@@ -167,7 +167,7 @@ fn unhex<const N: usize>(digits: &[u8]) -> Option<[u8; N]> {
     (digits.len() == 2 * N).then_some(out)
 }
 
-fn hex(b: &[u8]) -> String {
+pub fn hex(b: &[u8]) -> String {
     b.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -222,7 +222,7 @@ fn no_paths(name: &impl std::fmt::Display, data: &[u8]) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn read_firmware(file: &Path, build: u32) -> anyhow::Result<Content> {
+pub fn read_firmware(file: &Path, build: u32) -> anyhow::Result<Content> {
     let name = file.display();
     let data = fs::read(file).with_context(|| format!("cannot read {name}"))?;
     ensure!(
@@ -240,7 +240,7 @@ fn read_firmware(file: &Path, build: u32) -> anyhow::Result<Content> {
     Ok((data, stamp.interface))
 }
 
-fn read_rune(file: &Path) -> anyhow::Result<Content> {
+pub fn read_rune(file: &Path) -> anyhow::Result<Content> {
     let name = file.display();
     let data = fs::read(file).with_context(|| format!("cannot read {name}"))?;
     // As tools/rune_image.py makes it: at 4 the version, at 20 the length of
@@ -257,7 +257,7 @@ fn read_rune(file: &Path) -> anyhow::Result<Content> {
     Ok((data, version))
 }
 
-fn sign(
+pub fn sign(
     out: &Path,
     key: &Secret,
     build: u32,
@@ -297,7 +297,7 @@ fn sign(
 
 /// The small file that tells devices of an update, with what is new in it,
 /// beside the update: `handos-12.hpo`.
-fn poster(file: &Path, key: &Secret, notes: &str) -> anyhow::Result<()> {
+pub fn poster(file: &Path, key: &Secret, notes: &str) -> anyhow::Result<()> {
     let data = fs::read(file).with_context(|| format!("cannot read {}", file.display()))?;
     let public = key.public();
     let h = open(&data, &public)?;

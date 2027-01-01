@@ -70,6 +70,11 @@ pub fn too_large(size: u64, slot: u64, kept: u64) -> Option<String> {
     (free < kept).then(|| format!("leaves {} KB free, not {} (see docs/WORKING.md)", free / 1024, kept / 1024))
 }
 
+/// The same for one that goes out.
+pub fn of_a_release(size: u64, slot: u64) -> Option<String> {
+    too_large(size, slot, KEPT)
+}
+
 /// One line about an image, and whether it fits.
 pub fn line(name: &str, size: u64, room: u64) -> (String, bool) {
     let share = size as f64 * 100.0 / room as f64;

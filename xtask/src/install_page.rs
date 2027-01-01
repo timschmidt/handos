@@ -2,11 +2,12 @@
 //! `target/site/install/pkg`, and a release beside it, with what devices read to find it (`sign poster`). With `--test` the page is tried in a real browser without a
 //! window, against a simulated chip.
 use crate::gate::{root, target};
+use crate::release::{Offered, keys};
 use crate::sign::check_poster;
 use anyhow::{Context, bail, ensure};
 use hand_install::rules::{self, FIRST_RECORD};
 use hand_install::{map, session, signed, sim};
-use hand_update::{BOARD_T_DECK_PRO, Header, KEY_LEN, Part, Secret, Stamp};
+use hand_update::{BOARD_T_DECK_PRO, Header, KEY_LEN, Part, PublicKey, Secret, Stamp};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::fs;
@@ -18,27 +19,29 @@ const NAME: &str = "hand_install.wasm";
 const MOST: u64 = 400_000;
 
 pub fn run(args: &[&str]) -> anyhow::Result<()> {
+    let mut key = std::env::var("HANDOS_KEY").ok().filter(|k| !k.is_empty());
     let (release, early) = match args {
         [] => (None, None),
-        ["--release", file] => (Some(Path::new(file)), None),
-        ["--release", file, "--early", early] => (Some(Path::new(file)), Some(Path::new(early))),
+        ["--release", file] => (Some(PathBuf::from(file)), None),
+        ["--release", file, "--early", early] => (Some(PathBuf::from(file)), Some(PathBuf::from(early))),
+        ["--published", dir] => match Offered::load()? {
+            Some(o) => {
+                let (release, early) = o.read(Path::new(dir))?;
+                key = Some(o.key);
+                (Some(release), early)
+            }
+            None => (None, None),
+        },
         ["--test"] => return test(),
-        _ => bail!("cargo xtask install-page [--release FILE.hup [--early FILE.hup] | --test]"),
+        _ => bail!("cargo xtask install-page [--release FILE.hup [--early FILE.hup] | --published DIR | --test]"),
     };
+    let known = key.as_deref().map(keys).transpose().context("HANDOS_KEY")?.unwrap_or_default();
     let out = target().join("site/install");
     // First: nothing is replaced by a release that is none.
-    let posted = |p: &Path| -> anyhow::Result<Posted> {
-        let (file, r) = check_release(p)?;
-        let poster = p.with_extension("hpo");
-        let data = fs::read(&poster).with_context(|| format!("cannot read {}: see sign poster", poster.display()))?;
-        let fits = signed::KEYS.iter().any(|k| check_poster(&data, &file, k).is_ok());
-        ensure!(fits, "{} does not tell of {}", poster.display(), p.display());
-        Ok((file, r, data))
-    };
-    let release = release.map(posted).transpose()?;
-    let early = early.map(posted).transpose()?;
+    let release = release.map(|p| check(&p, &known)).transpose()?;
+    let early = early.map(|p| check(&p, &known)).transpose()?;
     let to = out.join("pkg").join(NAME);
-    let len = build(&to, std::env::var("HANDOS_KEY").ok().as_deref(), false)?;
+    let len = build(&to, key.as_deref(), false)?;
     println!("{} KB in {}", len.div_ceil(1000), to.display());
     let place = out.join("release");
     if place.exists() {
@@ -52,7 +55,7 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
 }
 
 /// A release, what is in it, and its poster.
-type Posted = (Vec<u8>, signed::Release, Vec<u8>);
+pub type Posted = (Vec<u8>, signed::Release, Vec<u8>);
 
 /// What the page and the devices find. Whoever wants early versions gets the newest of all.
 fn offer(place: &Path, (file, r, poster): &Posted, early: Option<&Posted>) -> anyhow::Result<()> {
@@ -68,14 +71,19 @@ fn offer(place: &Path, (file, r, poster): &Posted, early: Option<&Posted>) -> an
     Ok(())
 }
 
-/// A file that this very page would take: signed with the key in `HANDOS_KEY`, whole, and a firmware for a device.
-fn check_release(path: &Path) -> anyhow::Result<(Vec<u8>, signed::Release)> {
-    ensure!(!signed::KEYS.is_empty(), "set HANDOS_KEY to the public key that the release is signed with");
+/// A file that the page with these keys would take, whole, and a firmware for a device; and its poster, which devices
+/// with these keys would believe.
+pub fn check(path: &Path, known: &[PublicKey]) -> anyhow::Result<Posted> {
+    ensure!(!known.is_empty(), "set HANDOS_KEY to the public key that the release is signed with");
     let file = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
     let bad = |s: hand_install::Stop| anyhow::anyhow!("{}: {} ({})", path.display(), s.text(), s.name());
-    let r = signed::Release::open(file.clone(), signed::KEYS).map_err(bad)?;
+    let r = signed::Release::open(file.clone(), known).map_err(bad)?;
     rules::check_release(&r).map_err(bad)?;
-    Ok((file, r))
+    let poster = path.with_extension("hpo");
+    let data = fs::read(&poster).with_context(|| format!("cannot read {}: see sign poster", poster.display()))?;
+    let fits = known.iter().any(|k| check_poster(&data, &file, k).is_ok());
+    ensure!(fits, "{} does not tell of {}", poster.display(), path.display());
+    Ok((file, r, data))
 }
 
 fn put_release(to: &Path, file: &[u8], r: &signed::Release) -> anyhow::Result<()> {
@@ -199,7 +207,7 @@ fn test() -> anyhow::Result<()> {
     let go = |s: hand_install::Stop| anyhow::anyhow!(s.name());
     page.set_loader(loader).map_err(go)?;
     page.set_release(file).map_err(go)?;
-    let yes = hand_install::Yes::SAVED | hand_install::Yes::REPLACE;
+    let yes = hand_install::Yes::REPLACE;
     let choice = session::Choice { own: false, model: rules::Model::V11Audio, yes };
     for (way, task) in [
         (session::Way::Lines, session::Task::Look),
@@ -207,6 +215,10 @@ fn test() -> anyhow::Result<()> {
         (session::Way::Same, session::Task::First(choice)),
     ] {
         page.run(way, task, |a| (chip.answer(a), chip.now)).map_err(go)?;
+        // The visitor chooses the file that they stored.
+        if let Some(copy) = page.copy().map(<[u8]>::to_vec) {
+            page.check_saved(&copy).map_err(go)?;
+        }
     }
     fs::write(data.join("installed.bin"), &chip.flash)?;
 

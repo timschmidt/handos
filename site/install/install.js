@@ -207,7 +207,7 @@ function found(look) {
 
 // ---- the state of the page ------------------------------------------------------------------------------------------
 
-const state = { port: null, look: null, release: null, own: false, copy: false, back: null, busy: false, asked: 0, ready: false };
+const state = { port: null, look: null, release: null, own: false, stored: false, copy: false, back: null, busy: false, asked: 0, ready: false };
 
 const chosen = (name) => Number(document.querySelector(`input[name="inst-${name}"]:checked`)?.value ?? 0);
 const labels = (box) => [...$(box).querySelectorAll("label")];
@@ -235,11 +235,12 @@ function refresh() {
   const there_ = look?.slots?.[look.running ?? 0]?.build ?? 0;
   const newer = !state.own && state.release && there_ > 0 && state.release.build > there_;
   const need = !something || !there ? 0
-    : (state.own ? 16 : 0) | (model !== 1 ? 4 : 0) | (update ? (newer ? 0 : 8) : 2 | 1) | state.asked;
+    : (state.own ? 16 : 0) | (model !== 1 ? 4 : 0) | (update ? (newer ? 0 : 8) : 1) | state.asked;
   for (const l of labels("ticks")) show(l, (need & Number(l.dataset.yes)) !== 0);
-  const ready = something && there && look.kind !== "trial" && (update || (chosen("way") === FIRST && state.copy));
+  const ready = something && there && look.kind !== "trial" && (update || (chosen("way") === FIRST && state.stored));
   $("install").disabled = busy || !ready || !complete("ticks");
   $("install").textContent = update ? "Update" : "Replace everything and install";
+  show($("first-store"), something && there && !update && !state.stored);
   show($("second"), Boolean(look?.second));
 
   show($("download"), $("download").href !== "");
@@ -386,13 +387,16 @@ async function connect(way) {
 async function save() {
   if (!await task(SAME, SAVE)) return;
   state.copy = true;
+  state.stored = false;
+  $("check").value = "";
+  $("check-says").textContent = "";
   const link = $("download");
   if (link.href) URL.revokeObjectURL(link.href);
   const data = view(hi.hi_copy(), hi.hi_copy_len());
   link.href = URL.createObjectURL(new Blob([data], { type: "application/octet-stream" }));
   link.download = `t-deck-pro-copy-${new Date().toISOString().slice(0, 10)}.bin`;
   untick("ticks");
-  hear("The copy is whole. Store the file now.");
+  hear("The copy is whole. Store the file now, and choose it here.");
 }
 
 /** The boot loader is needed for a first installation only. The module knows the one that it takes. */
@@ -505,9 +509,12 @@ async function begin() {
   $("bring").addEventListener("click", () => busy(bringBack));
   $("leave").addEventListener("click", () => busy(start));
   $("work").addEventListener("change", refresh);
-  chooser("check", 5, COPY_BYTES, (r) => (r?.good ? "The stored file is the same as the copy." : r && "This file is not the copy, or it is damaged. Store it again."));
+  chooser("check", 5, COPY_BYTES, (r) => {
+    if (r?.good) state.stored = true;
+    return r?.good ? "The stored file is the same as the copy." : r && "This file is not the copy, or it is damaged. Store it again.";
+  });
   chooser("old-copy", 4, COPY_BYTES, (r) => {
-    if (r?.good) state.copy = true;
+    if (r?.good) state.copy = state.stored = true;
     return r?.good ? "The file is whole and from this device. Whether it will do, the installation checks." : r?.stop === "OtherDevice" ? "This file is not from this device, or it does not say so." : null;
   });
   chooser("own", 1, 0x4F0000, (r) => {

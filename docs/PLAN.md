@@ -376,7 +376,7 @@ Asked for by the owner on 2026-12-31, after the model of timschmidt.github.io/or
   - Built, tried against a simulated chip, and all steps on the unit on 2026-12-31. The copy is read once and compared with checksums of the chip, instead of read twice, as a reading takes seven minutes.
   - It says how to begin the loader by hand (BOOT and reset), what to do after a broken cable, and that the battery should be charged.
   - *Done when* first installation, update, broken cable, going back to the maker's firmware and a refused wrong file have been seen on a unit, and all of it runs against a simulated loader in the tests.
-- **W.4 Publishing.** GitHub Actions builds the site on each push to `main`; Pages takes it only after the owner has switched that on. The files of a release lie on the site itself, as a page may not fetch them from GitHub's release list. The page Install offers nothing before the first release, and says that.
+- **W.4 Publishing.** GitHub Actions builds the site on each push to `main`; Pages takes it only after the owner has switched that on. The files of a release lie on the site itself, as a page may not fetch them from GitHub's release list. Which releases it offers is written in `site/release.json`, with the SHA-256 of every file. The page Install offers nothing before the first release, and says that.
 - **Order:** W.1 and W.2 at once; W.3 against the simulated loader at once, on the unit when the owner allows overwriting it; the installer goes live with the first release, after PQ.5.
 
 ## How it is tested

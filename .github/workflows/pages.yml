@@ -52,33 +52,30 @@ jobs:
           for browser in chromium firefox; do
             cargo xtask web test $browser || cargo xtask web test $browser
           done
-      # Only once the owner has made the keys for releases and has set their
-      # public half as the repository variable HANDOS_KEY. A new release goes
-      # onto the site with the next run, which `gh workflow run pages.yml`
-      # starts.
-      - name: The installer, and the newest release
+      # The releases that site/release.json names, and no others: not the
+      # newest, and nothing that this push builds. A file that is another one
+      # than named there ends the run, and the site stays as it is. What a pull
+      # request sends gets no token, and no release.
+      - name: Which releases
+        id: releases
+        if: github.event_name != 'pull_request'
+        run: cargo xtask release --tags | grep '^tags=' >> "$GITHUB_OUTPUT"
+      - name: Download them
+        if: github.event_name != 'pull_request' && steps.releases.outputs.tags != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          KEY: ${{ vars.HANDOS_KEY }}
+          TAGS: ${{ steps.releases.outputs.tags }}
         run: |
-          if [ -z "$KEY" ]; then
-            cargo xtask install-page
-            exit
-          fi
-          export HANDOS_KEY="$KEY"
-          # The newest that is no early version, and the newest of all.
-          stable=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[].tagName')
-          newest=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
-          if [ -z "$stable" ]; then
-            cargo xtask install-page
-            exit
-          fi
-          for tag in "$stable" "$newest"; do
-            dir="target/releases/$tag"
-            [ -d "$dir" ] || gh release download "$tag" --dir "$dir" --pattern '*.hup' --pattern '*.hpo'
+          for tag in $TAGS; do
+            gh release download "$tag" --dir "target/published/$tag" --pattern 'handos-*.hup' --pattern 'handos-*.hpo'
           done
-          cargo xtask install-page --release "target/releases/$stable"/*.hup --early "target/releases/$newest"/*.hup
+      - name: The installer, and the releases
+        if: github.event_name != 'pull_request'
+        run: cargo xtask install-page --published target/published
+      - name: The installer alone, for a pull request
+        if: github.event_name == 'pull_request'
+        run: cargo xtask install-page
       # Last, as it looks at the whole site.
       - name: The pages, and a look for mistakes
         run: cargo xtask site --check --whole

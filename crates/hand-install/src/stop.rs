@@ -7,8 +7,6 @@ pub struct Yes(pub u32);
 impl Yes {
     /// Everything on the device is replaced.
     pub const REPLACE: Yes = Yes(1);
-    /// The copy is saved as a file.
-    pub const SAVED: Yes = Yes(2);
     /// This model was not tried.
     pub const MODEL: Yes = Yes(4);
     /// Not newer than what is there, or nobody knows.
@@ -87,7 +85,6 @@ impl Stop {
     #[must_use]
     pub fn needs(self) -> Yes {
         match self {
-            Stop::NotSaved => Yes::SAVED,
             Stop::Replace => Yes::REPLACE,
             Stop::Model => Yes::MODEL,
             Stop::Older => Yes::OLDER,
@@ -173,7 +170,9 @@ impl Stop {
             }
             Stop::BackupEmpty => "There is nothing in this file that a T-Deck Pro could start. Nothing was written.",
             Stop::NoBackup => "Save what is on the device first.",
-            Stop::NotSaved => "Say first that the copy is saved.",
+            Stop::NotSaved => {
+                "Store the file with the copy, and choose it in step 3: this page has to read it again first."
+            }
             Stop::Replace => "Everything on the device will be replaced. Say first that this is what you want.",
             Stop::Model => "Nobody in the project has tried this model. Say first that you want to go on.",
             Stop::Older => {

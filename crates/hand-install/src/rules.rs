@@ -238,6 +238,8 @@ pub struct Copy {
     pub whole: bool,
     /// What it holds is what was on the device when the installation began: nothing ran since.
     pub fresh: bool,
+    /// The file that the visitor stored was read again, and is the same.
+    pub stored: bool,
 }
 
 /// HandOS on a device with another firmware, or over everything there is.
@@ -250,7 +252,9 @@ pub fn first(copy: Option<Copy>, loader: &[u8], new: &Firmware, model: Model, ye
     if !copy.fresh {
         return Err(Stop::Changed);
     }
-    yes.need(Yes::SAVED, Stop::NotSaved)?;
+    if !copy.stored {
+        return Err(Stop::NotSaved);
+    }
     yes.need(Yes::REPLACE, Stop::Replace)?;
 
     let mut pieces = heads();

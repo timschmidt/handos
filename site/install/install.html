@@ -57,15 +57,15 @@
 
 <section aria-labelledby="inst-h-save" id="inst-saving" hidden>
 <h2 id="inst-h-save">3. Save what is on it</h2>
-<p>All 16 MB, as one file. It is the only way back to the maker's firmware from here, so the first installation begins only after it.</p>
+<p>All 16 MB, as one file. It is the only way back to the maker's firmware from here, so the first installation begins only once the stored file was read again.</p>
 <p>The file holds everything that is on the device, and that can be passwords, such as those of Wi-Fi. Keep it where nobody else reads it. It says which device it is from only in a scrambled form, for this page to compare. The address of the chip itself is neither in the file nor in its name, because everybody nearby can hear that address by radio and would know whose file it is.</p>
 <div class="buttons">
 <button type="button" class="button first" id="inst-save">Save</button>
 <a class="button" id="inst-download" hidden>Store the file</a>
 </div>
 <div id="inst-saved" hidden>
-<p>The copy is whole: each part was compared with a checksum from the chip. Store the file now.</p>
-<label class="inst-file">Better still, let the page compare the stored file: <input type="file" id="inst-check"></label>
+<p>The copy is whole: each part was compared with a checksum from the chip. Store the file now, and then choose it here. A browser does not tell a page whether a file was stored, so the page reads it again and compares it.</p>
+<label class="inst-file">The stored file: <input type="file" id="inst-check"></label>
 <p id="inst-check-says" role="status"></p>
 </div>
 <details>
@@ -90,11 +90,11 @@
 <label class="inst-file">The file: <input type="file" id="inst-own"></label>
 <p id="inst-own-says" role="status"></p>
 </details>
+<p id="inst-first-store" hidden>First save what is on the device, store the file, and choose it in step 3.</p>
 <div class="inst-choice" id="inst-ticks">
 <label data-yes="16" hidden><input type="checkbox"> I use my own file, which nobody has checked.</label>
 <label data-yes="4" hidden><input type="checkbox"> Nobody has tried HandOS on this model. I want to go on.</label>
 <label data-yes="8" hidden><input type="checkbox"> This version is not newer than the one on the device, or that cannot be told. An older version may not read what a newer one has stored. I want to go on.</label>
-<label data-yes="2" hidden><input type="checkbox"> I have stored the file with the copy.</label>
 <label data-yes="1" hidden><input type="checkbox"> Everything on the device is replaced. I want that.</label>
 </div>
 <div class="buttons">

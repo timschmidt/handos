@@ -15,7 +15,7 @@ While the page works, no firmware runs on the device that could look after the b
 
 1. Put the cable in and press **Connect**. The browser shows a list: choose **USB JTAG/serial debug unit**. The screen of the device stands still from now on.
 2. The page says what is on the device. Say which model you have. HandOS was tried on V1.1 with sound output only.
-3. **Save**. The file holds all 16 MB, with the maker's firmware. Store it, and let the page compare the stored file. It can hold passwords: keep it where nobody else reads it.
+3. **Save**. The file holds all 16 MB, with the maker's firmware. Store it, and then choose the stored file on the page: it reads the file again and compares it, and installs nothing before. It can hold passwords: keep it where nobody else reads it.
 4. Tick what is asked and press **Replace everything and install**.
 5. **Start the device**.
 
