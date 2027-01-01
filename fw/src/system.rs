@@ -10,7 +10,6 @@ use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use embassy_futures::block_on;
 use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, ReadNorFlash};
 use hand_apps::{
-    Id,
     services::{Crash, Damage, Radio, Reference, Settings as _},
     strings::EN,
 };
@@ -249,9 +248,6 @@ pub fn start() -> System {
     rest.can_light = true;
     rest.can_shake = true;
     rest.can_locate = true;
-    if !card::TAKES_RECORDS {
-        rest.lacks = &[Id::TakeIn];
-    }
     motion::remember(&mut rest);
     // Of the radios LoRa only listens. `sound` says when it works.
     rest.radios[Radio::Gps as usize] = Some(false);
@@ -368,7 +364,7 @@ pub fn start() -> System {
     }
 
     // Whether there is a converter is found out later, and a card is seen elsewhere.
-    rest.music = true;
+    rest.music = music::PLAYER;
     #[cfg(feature = "card-reader")]
     {
         rest.card_reader = true;

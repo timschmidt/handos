@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Carry the bench unit over to slots of 4.94 MB, with one single connection.
+"""Carry the bench unit over to slots of 5 MB, with one single connection.
 
   relayout.py NAME NEW.elf RUNE.bin [--at-next-start S] [--make-only]
   relayout.py NAME NEW.elf RUNE.bin --on-file FLASH.bin [--cut N]
@@ -36,7 +36,7 @@ from pathlib import Path
 import install
 
 TABLE = install.TABLE
-OLD_SLOT_1, OLD_RUNE = 0x4D0000, (0x990000, 0x300000)
+OLD_SLOT_1, OLD_RUNE = 0x500000, (0x9F0000, 0x2A0000)
 SECTOR = 4096
 CHILD = "--child"
 

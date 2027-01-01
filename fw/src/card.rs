@@ -644,6 +644,9 @@ const STEP: Duration = Duration::from_secs(5);
 static STEP_ENDS: Mutex<Cs, Cell<Instant>> = Mutex::new(Cell::new(Instant::MAX));
 
 /// Sets the end for as long as `f` runs.
+// Each in a frame of its own: three of them in one took 18 of the 36 KB that
+// the interface has.
+#[inline(never)]
 fn in_time<T>(f: impl FnOnce() -> T) -> T {
     let _due = Due::after(STEP);
     f()
@@ -928,10 +931,6 @@ pub fn is_lost() -> bool {
 /// The longest that a card is looked through after a computer had it.
 #[cfg(feature = "card-reader")]
 const LOOK_OVER: Duration = Duration::from_secs(10);
-
-/// Whether records come from files of the card and go there. That takes 100 KB of
-/// flash, for which the slot has no room beside Bluetooth or the modem.
-pub const TAKES_RECORDS: bool = !cfg!(any(feature = "bluetooth", feature = "cellular"));
 
 /// Never both at once: for the one the services have let go of the card.
 static IS_AT_WORK: AtomicBool = AtomicBool::new(false);
@@ -1603,7 +1602,7 @@ impl Desk {
             }
             return Some(Work::Idle);
         }
-        if TAKES_RECORDS && sys.exchange_wants() {
+        if sys.exchange_wants() {
             if memory::is_room_lost() {
                 sys.exchange_has_no_memory();
                 return Some(Work::Changed);

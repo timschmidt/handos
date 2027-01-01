@@ -4,6 +4,14 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2027-01-01
 
+- **The firmware fits again.** With all new parts together it was 161 KB larger than its slot; now a release leaves 239 KB free, and the build with the console some 170.
+  - A check that fails is one instruction now, which the processor refuses, where it was a call with a text (`panic=immediate-abort`, 167 KB). The fault leads to the same end as before: the address of every caller, the restart, the page of the crash. Gone is the text of a panic, which only the console had; what failed is told by the place.
+  - A function marked `inline` is copied into its callers only where it is small (70 KB), and nineteen crates more are built for size (37 KB). What draws pixels, decodes sound and reckons ciphers is built for speed as before. Whether anything got slower is to be measured on the unit.
+  - Each slot has 64 KB more, out of Rune's place: 5 MB, and 2.5 for Rune, of which 92 % are used (D-14 in [PLAN](PLAN.md)). What the owner stored does not move.
+- **A folder for maps in this repository:** `maps/`, whose contents git ignores. `cargo xtask maps get michigan` fetches a region from Geofabrik, checks it, goes on where a download broke off and builds the map file; `maps send michigan` copies it to the device, over USB or straight onto a card; `maps regions` lists what there is. Guide: [Maps](guide/maps.md).
+  - Tried with Michigan, from the download to the map on the unit: 321 MB became a map of 190.5 MB, which took 15 min 49 s over USB (200 KB/s) and arrived whole. Onto a card in the computer is faster.
+  - Maps now notices a map that came from a computer. Until now it showed it only after a restart.
+- **Ghosting is a choice on the page Try it:** a box under the device shows each picture as it is drawn, without what e-paper keeps of the one before. The browser remembers it. Tested in Chromium and Firefox.
 - **The SD card as a USB drive of a computer** is written, and off in every firmware: nobody has tried it on a unit. It is the feature `card-reader`; the simulator has it. [WORKING](WORKING.md) says how to try it step by step.
   - The owner starts it with the cable in: **Settings**, **Storage**, **Card reader**. HandOS lets go of the card as for **Eject**, and refuses for the same reasons: a recording, a track, a file on its way. Afterwards it looks at the card, and says so if the computer had not finished or if files are damaged.
   - It ends when the computer ejects the drive, by **End**, with the cable, with a lock, after a minute without a computer and after two without a sign of it. By itself the device does not lock while something is being copied.

@@ -4,9 +4,11 @@ use std::path::Path;
 
 /// From this share of its place on, a warning.
 const TIGHT: f64 = 95.0;
-/// What an image for a device leaves free in its slot. The slots cannot grow after the first release, and what comes
-/// later has to fit, too. Less needs a decision, and a line in docs/STATUS.md that says what took it.
+/// What a release leaves free in its slot. The slots cannot grow after the first release, and what comes later has to
+/// fit, too. Less needs a decision, and a line in docs/STATUS.md that says what took it.
 const KEPT: u64 = 200 * 1024;
+/// The same for what is not built as a release: the console and what it asks for take some 70 KB more.
+const KEPT_WITH_CONSOLE: u64 = 130 * 1024;
 /// The same for a build with Bluetooth that is none for a release: the 200 count for that. This one is replaced by
 /// the next trial, so it only has to fit, and to show early when it will not.
 const KEPT_ON_THE_BENCH: u64 = 32 * 1024;
@@ -58,7 +60,8 @@ fn bytes(s: &str) -> Option<u64> {
 /// What this image has to leave free, if it is one for a device.
 pub fn kept(name: &str) -> Option<u64> {
     match name {
-        "plain" | "release" | "cellular" => Some(KEPT),
+        "release" => Some(KEPT),
+        "plain" | "cellular" => Some(KEPT_WITH_CONSOLE),
         "bluetooth" => Some(KEPT_ON_THE_BENCH),
         _ => None,
     }

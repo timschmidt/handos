@@ -127,7 +127,7 @@ static_cell = "2.1"
 png = "0.18"
 
 [profile.release]
-# All of HandOS must fit into a slot of 4.94 MB, and almost all of it waits: for
+# All of HandOS must fit into a slot of 5 MB, and almost all of it waits: for
 # the owner, the card or the network.
 opt-level = "s"
 lto = "fat"
@@ -147,43 +147,16 @@ overflow-checks = false
 [profile.release.package.hand-audio]
 overflow-checks = true
 
-[profile.release.package.hand-board]
-overflow-checks = true
-
-[profile.release.package.hand-books]
-overflow-checks = true
-
 [profile.release.package.hand-dsp]
-overflow-checks = true
-
-[profile.release.package.hand-fs]
 overflow-checks = true
 
 [profile.release.package.hand-image]
 overflow-checks = true
 
-[profile.release.package.hand-index]
-overflow-checks = true
-
-[profile.release.package.hand-library]
-overflow-checks = true
-
 [profile.release.package.hand-meshcore]
 overflow-checks = true
 
-[profile.release.package.hand-music]
-overflow-checks = true
-
 [profile.release.package.hand-net]
-overflow-checks = true
-
-[profile.release.package.hand-player]
-overflow-checks = true
-
-[profile.release.package.hand-recorder]
-overflow-checks = true
-
-[profile.release.package.hand-reference]
 overflow-checks = true
 
 [profile.release.package.hand-rns]
@@ -195,16 +168,8 @@ overflow-checks = true
 [profile.release.package.hand-speech]
 overflow-checks = true
 
-[profile.release.package.hand-stream]
-overflow-checks = true
-
 [profile.release.package.hand-sync]
-overflow-checks = true
-
-[profile.release.package.hand-tags]
-overflow-checks = true
-
-[profile.release.package.hand-term]
+opt-level = "z"
 overflow-checks = true
 
 [profile.release.package.hand-vault]
@@ -277,6 +242,58 @@ overflow-checks = true
 opt-level = "z"
 overflow-checks = true
 
+[profile.release.package.hand-music]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-library]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-tags]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-books]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-games]
+opt-level = "z"
+overflow-checks = false
+
+[profile.release.package.hand-term]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-recorder]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-index]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-player]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-stream]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-fs]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-reference]
+opt-level = "z"
+overflow-checks = true
+
+[profile.release.package.hand-board]
+opt-level = "z"
+overflow-checks = true
+
 # The names on the map are placed in here, as they need its font.
 [profile.release.package.hand-system]
 opt-level = "z"
@@ -302,6 +319,26 @@ overflow-checks = false
 opt-level = "z"
 overflow-checks = false
 
+[profile.release.package.smoltcp]
+opt-level = "z"
+overflow-checks = false
+
+[profile.release.package.embassy-net]
+opt-level = "z"
+overflow-checks = false
+
+[profile.release.package.embassy-executor]
+opt-level = "z"
+overflow-checks = false
+
+[profile.release.package.embassy-futures]
+opt-level = "z"
+overflow-checks = false
+
+[profile.release.package.vte]
+opt-level = "z"
+overflow-checks = false
+
 # The firmware itself, and with it all that is generic over its card, its network
 # and its flash: a third of the code. No cipher and no curve is among that, they
 # are behind functions of their crates; the hash that it names does its work in
@@ -324,9 +361,6 @@ opt-level = 2
 overflow-checks = false
 
 # Its tests run with these checks; here they would cost flash.
-[profile.release.package.hand-games]
-overflow-checks = false
-
 # Loops over pixels, and data from outside.
 [profile.release.package.hand-map]
 opt-level = 2

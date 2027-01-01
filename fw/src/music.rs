@@ -18,6 +18,11 @@ use hand_apps::{Id, Notice};
 use hand_music::{Bench, Deck, Did, Engine, FRAMES, Loan, Memory, Music, Reader, STREAM, Shelf, Speaker};
 use static_cell::StaticCell;
 
+/// The model with the modem has no converter for sound, and the trials with
+/// Bluetooth need the room: 180 KB of flash and 270 of PSRAM. What is left
+/// here is the memory that the recorder borrows, and its thread.
+pub const PLAYER: bool = !cfg!(any(feature = "cellular", feature = "bluetooth"));
+
 /// Enough for MP3 and FLAC.
 const ARENA: usize = 40 * 1024;
 
@@ -47,8 +52,10 @@ pub fn make() -> Music<'static, Cs> {
         };
         Deck::new(Memory { stream, frames })
     });
-    READER.signal(memory::place(|| deck.reader(memory::place(Shelf::default))));
-    ENGINE.signal(memory::place(|| deck.engine(memory::place(|| [0; ARENA]), memory::place(Bench::new))));
+    if PLAYER {
+        READER.signal(memory::place(|| deck.reader(memory::place(Shelf::default))));
+        ENGINE.signal(memory::place(|| deck.engine(memory::place(|| [0; ARENA]), memory::place(Bench::new))));
+    }
     _ = DECK.init(deck);
     deck.music()
 }
@@ -84,9 +91,13 @@ type Work = core::pin::Pin<&'static mut dyn Future<Output = ()>>;
 fn reading() -> Work {
     // The recorder is here because it needs the card in the same way, and one
     // more thread or task would cost internal memory.
-    memory::far_away(async {
-        join(read(), mic::record()).await;
-    })
+    if PLAYER {
+        memory::far_away(async {
+            join(read(), mic::record()).await;
+        })
+    } else {
+        memory::far_away(mic::record())
+    }
 }
 
 #[inline(never)]
@@ -100,7 +111,9 @@ fn decoding() -> Work {
 /// handshake does not stop the music; it takes a quarter of the core at most.
 pub fn start() {
     run::<{ 28 * 1024 }>("music", 1, reading);
-    run::<{ 10 * 1024 }>("decoder", 2, decoding);
+    if PLAYER {
+        run::<{ 10 * 1024 }>("decoder", 2, decoding);
+    }
 }
 
 fn run<const STACK: usize>(name: &'static str, priority: usize, work: fn() -> Work) {
@@ -194,7 +207,7 @@ async fn read() {
 /// Before the power goes: writes down the place in the song. The sound may go
 /// on.
 pub async fn keep() {
-    if DECK.is_set() {
+    if PLAYER && DECK.is_set() {
         KEPT.reset();
         KEEP.signal(());
         _ = with_timeout(Duration::from_secs(1), KEPT.wait()).await;
@@ -204,7 +217,7 @@ pub async fn keep() {
 /// Writes the place down, stops, and leaves the card alone. False if that
 /// takes too long.
 pub async fn let_go() -> bool {
-    if !DECK.is_set() {
+    if !PLAYER || !DECK.is_set() {
         return true;
     }
     KEPT.reset();

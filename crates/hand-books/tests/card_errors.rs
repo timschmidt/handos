@@ -450,7 +450,11 @@ fn regress_a_failed_search_left_books_out() {
             }
         }
         b.heal();
-        assert_eq!(b.books.lib.phase, LibPhase::Ready);
+        // A card that is dead for good has no library: it is read or made when somebody next looks.
+        if fail.is_some_and(|f| f.1.max(f.2) == u32::MAX) && b.books.lib.phase == LibPhase::Unknown {
+            return (Vec::new(), n, b.disk());
+        }
+        assert_eq!(b.books.lib.phase, LibPhase::Ready, "{fail:?}");
         let mut titles = Vec::new();
         for row in 0..b.books.lib.count {
             b.books.request(Req::Rows(row));

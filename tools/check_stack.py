@@ -44,6 +44,8 @@ THREADS = (
     ("decoder", 10, 5, r"<hand_music::engine::Engine<"),
     ("interface", 36, 18, TASK + r"ui|handos::port::serve\b"),
 )
+# Without the player nothing decodes: `PLAYER` in fw/src/music.rs.
+OPTIONAL = ("decoder",)
 # Frames that may be larger than their thread's limit: ML-KEM's matrices, and
 # what wipes them. They still count in the path.
 LATTICE = r"sunset::kex::(mlkem|sntrup|scrub)\b"
@@ -146,6 +148,9 @@ def main(objdump, firmware, only=None):
                 print(f"internal memory has only {kb * 1024:.0f} bytes left for `{thread}`: {FLOOR} KB is the least")
                 wrong += 1
         roots = [a for a, n in names.items() if re.match("<?(" + begin + ")", n)]
+        if not roots and thread in OPTIONAL:
+            print(f"{thread}: not in this firmware")
+            continue
         if not roots:
             sys.exit(f"nothing found where the thread `{thread}` begins: correct THREADS")
         mine = reached(roots, calls)

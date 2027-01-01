@@ -232,7 +232,7 @@ fn the_map_is_that_of_the_firmware() {
     let table = map::table();
     // As espflash 4.3.0 wrote it from that file.
     assert_eq!(table[..19], *b"\xaa\x50\x01\x00\x00\x90\x00\x00\x00\x20\x00\x00otadata");
-    let sum = [0xa8, 0x85, 0xc6, 0xc1, 0xab, 0x32, 0x86, 0x21, 0xa4, 0x96, 0x7e, 0x56, 0x56, 0xff, 0xfc, 0x38];
+    let sum = [0x6c, 0x09, 0x08, 0x43, 0x8f, 0x86, 0xc0, 0xcb, 0xb3, 0x00, 0x17, 0xa6, 0x36, 0xe1, 0xc1, 0x14];
     assert_eq!(table[9 * 32 + 16..10 * 32], sum);
     assert_eq!(map::apps(&table), SLOTS);
 }
@@ -474,7 +474,7 @@ fn files_that_are_refused() {
     assert_eq!(own(firmware_with(0, "x", &[rules::TRIAL], 9_000)), Err(Stop::NoGuard));
     assert_eq!(own(firmware_with(0, "x", &[rules::GUARD], 9_000)), Err(Stop::NoTrial));
     assert_eq!(own(checks), Err(Stop::ChecksOnly));
-    assert_eq!(own(firmware_with(0, "x", &[], 0x4F_0000)), Err(Stop::TooLarge));
+    assert_eq!(own(firmware_with(0, "x", &[], 0x50_0000)), Err(Stop::TooLarge));
     assert_eq!(own(b"\x7fELF".to_vec()), Err(Stop::Format));
     let mut other_chip = firmware(0, "x");
     other_chip[12] = 0;

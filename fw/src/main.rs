@@ -118,8 +118,25 @@ const THIS: Stamp = Stamp { build: update::BUILD, interface: hand_rune_abi::VERS
 // Without fw/vendor/argon2 unlocking would crash: see there.
 const _: () = assert!(align_of::<argon2::Block>() <= 16);
 
+/// A check that fails ends in an instruction that the processor refuses, and so
+/// comes here as every other fault: `immediate-abort` in .cargo/config.toml. The
+/// runtime calls it instead of its own handler, which would only fail again.
+/// What the processor mends by itself, as its windows of registers, never comes. The
+/// call to it does not reach into the flash.
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".rwtext")]
+extern "C" fn __exception(cause: u32, _frame: *const u32) {
+    end(Some(cause));
+}
+
+/// Only for a build without that.
 #[panic_handler]
-fn panic(info: &core::panic::PanicInfo) -> ! {
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    end(None)
+}
+
+#[inline(never)]
+fn end(cause: Option<u32>) -> ! {
     static AGAIN: AtomicBool = AtomicBool::new(false);
     // Printing can fail for the same reason, and then for ever.
     if AGAIN.swap(true, Ordering::Relaxed) {
@@ -130,7 +147,8 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     #[cfg(feature = "card-reader")]
     reader::fall();
     port::give_back();
-    println!("hand_panic {}", info.message());
+    // 0 is the instruction that is none: a check has failed.
+    println!("hand_panic cause={cause:?}");
     last::tell();
     rune::note_fall();
     // Start again soon: nobody watches the charger until then.

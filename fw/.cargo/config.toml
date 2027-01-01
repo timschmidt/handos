@@ -9,9 +9,13 @@ trim-paths = true
 [target.xtensa-esp32s3-none-elf]
 # Four data lines (qio) do not start on this board. Without -f the flash runs at half the speed.
 runner = "espflash flash --monitor --chip esp32s3 -s 16mb -m dio -f 80mhz --partition-table partitions.csv"
-# Where a panic was, file and line, takes 200 KB. The firmware keeps addresses
-# instead: src/last.rs, tools/where.py.
-rustflags = ["-Z", "location-detail=none", "--cfg", "sha2_backend_soft=\"compact\"", "-C", "link-arg=-nostartfiles"]
+# Where a panic was and what it says, file, line and words, takes 360 KB. The
+# firmware keeps addresses instead, and a check that fails is one instruction:
+# `__exception` in src/main.rs, src/last.rs, tools/where.py.
+# A function marked `inline` is copied into its callers only where it is small, as
+# one without the mark: 70 KB. What is built for speed by its name in Cargo.toml
+# marks what it needs with `inline(always)`.
+rustflags = ["-Z", "unstable-options", "-C", "panic=immediate-abort", "-C", "llvm-args=-inlinehint-threshold=50", "-Z", "location-detail=none", "--cfg", "sha2_backend_soft=\"compact\"", "-C", "link-arg=-nostartfiles", "-C", "link-arg=-Wl,--no-warn-rwx-segments"]
 
 [env]
 # Internal memory is what is short: the radio's own code would take 40 KB of it.

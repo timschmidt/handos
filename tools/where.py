@@ -11,11 +11,12 @@ name is refused; so is one in which there is no call at one of the addresses.
 A `!` behind an address means that the instruction there failed or was
 interrupted, and that need be no call.
 
-First come the panic handler and the core library, then the place of the
-panic or the instruction that failed (`!`), then who had called it, up to the first function of the thread. Several lines for one
-address are functions that the compiler put into each other, the innermost
-first. The compiler may also have made one panic of several in a function: then
-the line says 0 or `?`, and the function is right. A function whose last act
+First comes the handler, then the instruction that failed (`!`): a check ends in
+one that the processor refuses. Then who had called it, up to the first function
+of the thread. Several lines for one address are functions that the compiler put
+into each other, the innermost first. The compiler may also have made one end of
+several checks in a function: then the line says 0 or `?`, and the function is
+right. A function whose last act
 was to call another one may be missing.
 """
 import re

@@ -14,8 +14,8 @@ import install
 import relayout
 
 OLD_PARTS = [("otadata", 1, 0, 0x9000, 0x2000), ("lock", 0x40, 0, 0xB000, 0x4000),
-             ("ota_0", 0, 0x10, 0x10000, 0x4C0000), ("ota_1", 0, 0x11, 0x4D0000, 0x4C0000),
-             ("rune", 0x40, 1, 0x990000, 0x300000), ("records", 0x40, 2, 0xC90000, 0x240000),
+             ("ota_0", 0, 0x10, 0x10000, 0x4F0000), ("ota_1", 0, 0x11, 0x500000, 0x4F0000),
+             ("rune", 0x40, 1, 0x9F0000, 0x2A0000), ("records", 0x40, 2, 0xC90000, 0x240000),
              ("messages", 0x40, 3, 0xED0000, 0x100000), ("settings", 0x40, 4, 0xFD0000, 0x20000),
              ("log", 0x40, 5, 0xFF0000, 0x10000)]
 
@@ -42,7 +42,7 @@ class Relayout(unittest.TestCase):
         self.old, self.new = firmware("old", 300_000), firmware("new", 250_000)
         self.rune, self.table = b"HRim" + bytes(5000), install.table(self.dir / "table").read_bytes()
         for at, data in ((0x8000, table), (0x9000, install.boot_data()), (0x10000, firmware("older", 280_000)),
-                         (0x4D0000, self.old), (0xB000, b"lock" * 4096), (0xC90000, b"records" * 9000),
+                         (0x500000, self.old), (0xB000, b"lock" * 4096), (0xC90000, b"records" * 9000),
                          (0xED0000, b"messages" * 100), (0xFD0000, b"settings" * 50)):
             flash[at:at + len(data)] = data
         self.before = bytes(flash)
@@ -69,7 +69,7 @@ class Relayout(unittest.TestCase):
 
     def test_it_can_be_cut_anywhere_and_repeated(self):
         whole = self.unit("whole")
-        self.assertEqual(relayout.starts(whole.flash), 0x4D0000)
+        self.assertEqual(relayout.starts(whole.flash), 0x500000)
         self.carry(whole, "whole")
         self.check(whole.flash)
         for at, length in install.STORES:
@@ -86,7 +86,7 @@ class Relayout(unittest.TestCase):
                         self.carry(self.unit(name, cut=cut, written=written), name)
                     start = relayout.starts(self.unit(name).flash)
                     # Only the table takes the start away, while it is erased.
-                    want = None if (cut, written) == (writes, 0) else 0x4D0000 if cut == 1 else 0x10000
+                    want = None if (cut, written) == (writes, 0) else 0x500000 if cut == 1 else 0x10000
                     self.assertEqual(start, want)
                     self.carry(self.unit(name), name)
                     self.check(self.unit(name).flash)

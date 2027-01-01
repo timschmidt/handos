@@ -1515,6 +1515,14 @@ impl Desk {
         }
     }
 
+    /// As new, for another card: in place, see [`Desk::reset`].
+    pub fn renew(&mut self) {
+        self.reset();
+        self.laid_out = false;
+        self.flush_fails = 0;
+        self.leaving = false;
+    }
+
     /// As new, in place (`suspend`; a `Desk` built and moved was 7.7 KB of
     /// the card task's frame). The buffers' bytes are left.
     fn reset(&mut self) {

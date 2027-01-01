@@ -102,9 +102,8 @@ pub struct Bare {
     /// The part under test. Whoever works it does what [`Bench::run_test`]
     /// says as long as this stands.
     pub testing: Option<Test>,
-    /// Apps that cannot work here at all, though this firmware has them: the
-    /// recorder where there is no microphone. With `TakeIn` all of
-    /// `hand_apps::screens::exchange` goes.
+    /// Apps that cannot work here at all, though this program has them: on the
+    /// page Try the recorder, as it has no microphone.
     pub lacks: &'static [Id],
     /// There is a motor.
     pub can_shake: bool,
