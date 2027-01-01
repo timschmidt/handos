@@ -154,8 +154,8 @@ impl<D: BlockDevice> Volume<'_, D> {
         Ok(p)
     }
 
-    /// Which sector of the FAT has the link of `c`.
-    fn fat_sector(&self, c: u32) -> u32 {
+    /// Which sector of the FAT has the link of `c`: the first of two where one of FAT12 lies in both.
+    pub(crate) fn fat_sector(&self, c: u32) -> u32 {
         match self.g.kind {
             FsKind::Fat12 => (c + c / 2) / 512,
             FsKind::Fat16 => c / 256,

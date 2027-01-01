@@ -741,19 +741,29 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         Ok(self.g.classify(v))
     }
 
-    /// What was done to the FAT so far goes to the card before a change at `c`, if that lies in another sector than
-    /// `other`. With the link to a cluster and not that cluster's own, a file could be read after a power cut, but
-    /// neither made longer nor removed without an error.
-    pub(crate) async fn fat_order(&mut self, c: u32, other: u32) -> Result<(), D::Error> {
-        // A link of FAT12 can lie in two sectors.
-        let (bits, more) = match self.g.kind {
-            FsKind::Fat12 => (12, 1),
-            FsKind::Fat16 => (16, 0),
-            FsKind::Fat32 | FsKind::ExFat => (32, 0),
-        };
-        let sector = |c: u32, more: u32| (u64::from(c) * bits / 8 + u64::from(more)) / 512;
-        let same = sector(c.min(other), 0) == sector(c.max(other), more);
-        if same { Ok(()) } else { self.cache.flush_kinds(&mut self.dev, false).await }
+    /// Writes the link of `c` to the card now, if it waits in the cache.
+    async fn fat_sync(&mut self, c: u32) -> Result<(), D::Error> {
+        let n = if self.g.kind == FsKind::Fat12 { 2 } else { 1 };
+        let lba = self.g.fat_start + self.fat_sector(c);
+        self.cache.flush_range(&mut self.dev, lba, n).await
+    }
+
+    /// Makes `new`, which ends its chain, follow `last`: the one way a cluster comes into the chain of a file or folder.
+    ///
+    /// A power cut must not leave a link to a cluster that is still free: the next file would be given it. In one sector
+    /// of the FAT the two links arrive together; the cache writes a higher sector, and the bitmap of exFAT, before a
+    /// lower one; so only a `new` in a lower sector is written now.
+    pub(crate) async fn link(&mut self, last: u32, new: u32) -> Result<(), D::Error> {
+        if self.fat_sector(new) < self.fat_sector(last) {
+            self.fat_sync(new).await?;
+        }
+        self.fat_set(last, new).await
+    }
+
+    /// FAT12: the link of `c` lies in two sectors, which a power cut can part. Half a link leads into another file, so
+    /// such clusters (2 of 1024) are never handed out and not counted as free.
+    fn is_split(&self, c: u32) -> bool {
+        self.g.kind == FsKind::Fat12 && (c + c / 2) % 512 == 511
     }
 
     pub(crate) async fn fat_set(&mut self, c: u32, v: u32) -> Result<(), D::Error> {
@@ -824,14 +834,14 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     async fn bitmap_get(&mut self, c: u32) -> Result<bool, D::Error> {
         let bit = c - 2;
         let lba = self.g.bitmap_start + bit / 4096;
-        let i = self.cache.load(&mut self.dev, lba, Kind::Alloc, false).await?;
+        let i = self.cache.load(&mut self.dev, lba, Kind::Map, false).await?;
         Ok(self.cache.data(i)[((bit / 8) % 512) as usize] & (1 << (bit % 8)) != 0)
     }
 
     async fn bitmap_set(&mut self, c: u32, used: bool) -> Result<(), D::Error> {
         let bit = c - 2;
         let lba = self.g.bitmap_start + bit / 4096;
-        let i = self.cache.load(&mut self.dev, lba, Kind::Alloc, false).await?;
+        let i = self.cache.load(&mut self.dev, lba, Kind::Map, false).await?;
         let b = &mut self.cache.data_mut(i)[((bit / 8) % 512) as usize];
         if used {
             *b |= 1 << (bit % 8);
@@ -844,7 +854,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     // ----------------------------------------------------------- allocation
 
     pub(crate) async fn is_free(&mut self, c: u32) -> Result<bool, D::Error> {
-        if !self.g.valid_cluster(c) {
+        if !self.g.valid_cluster(c) || self.is_split(c) {
             return Ok(false);
         }
         if self.g.is_exfat() { Ok(!self.bitmap_get(c).await?) } else { Ok(self.fat_get(c).await? == Link::Free) }
@@ -858,7 +868,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 FsKind::ExFat => {
                     let bit = c - 2;
                     let lba = self.g.bitmap_start + bit / 4096;
-                    let i = self.cache.load(&mut self.dev, lba, Kind::Alloc, false).await?;
+                    let i = self.cache.load(&mut self.dev, lba, Kind::Map, false).await?;
                     let s = self.cache.data(i);
                     let sector_end = (c - (bit % 4096)) + 4096;
                     while c < to && c < sector_end {
@@ -891,7 +901,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                     }
                 }
                 FsKind::Fat12 => {
-                    if self.fat_get(c).await? == Link::Free {
+                    if self.is_free(c).await? {
                         return Ok(Some(c));
                     }
                     c += 1;
@@ -930,8 +940,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             let stop = (c - (c - base) % per).saturating_add(per).min(end);
             let mut n = 0;
             if self.g.is_exfat() {
-                let i =
-                    self.cache.load(&mut self.dev, self.g.bitmap_start + (c - 2) / 4096, Kind::Alloc, false).await?;
+                let i = self.cache.load(&mut self.dev, self.g.bitmap_start + (c - 2) / 4096, Kind::Map, false).await?;
                 let s = self.cache.data(i);
                 n = (c - 2..stop - 2).filter(|b| s[(b / 8 % 512) as usize] & 1 << (b % 8) == 0).count() as u32;
             } else {
@@ -1027,11 +1036,14 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         } else {
             self.fat_set(c, 0).await?;
         }
+        self.fsinfo_dirty = true;
+        if self.is_split(c) {
+            return Ok(());
+        }
         self.recount(c, true);
         if self.free != u32::MAX {
             self.free = (self.free + 1).min(self.g.cluster_count);
         }
-        self.fsinfo_dirty = true;
         Ok(())
     }
 
@@ -1063,7 +1075,8 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         self.cut();
         if let Some(last) = after {
             self.fat_set(last, self.g.eoc()).await?;
-            self.fat_order(first, last).await?;
+            // The new end is on the card before any of the tail is free.
+            self.fat_sync(last).await?;
         }
         let r = self.free_chain_inner(first, contig_len).await;
         self.next_free = first;

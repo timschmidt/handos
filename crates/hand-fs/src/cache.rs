@@ -9,19 +9,27 @@
 //! written, every dirty allocation (FAT/bitmap) and data sector is written
 //! first. A power cut can then leave allocated clusters that no entry points
 //! to (a leak), but never an entry that points at clusters still marked free.
+//! The same holds inside a chain, so that no link leads to a cluster that is
+//! still free: on exFAT every dirty bitmap sector is written before a FAT
+//! sector, and FAT sectors are written **highest first**. A file grows
+//! upwards nearly always, so the link of the new cluster is on the card
+//! before the link to it, at no cost; `Volume::link` sees to the links that
+//! lead down.
 
 use crate::Error;
 use crate::block::{BlockDevice, SECTOR_SIZE, Sector};
 
-/// What a cached sector holds; decides the write-back order.
+/// What a cached sector holds, in the order in which dirty sectors are written.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
-    /// FAT or allocation bitmap.
-    Alloc = 1,
+    /// The exFAT allocation bitmap.
+    Map = 1,
+    /// FAT.
+    Alloc = 2,
     /// File data (partial-sector writes).
-    Data = 2,
+    Data = 3,
     /// Directory entries, boot sector, FSINFO.
-    Meta = 3,
+    Meta = 4,
 }
 
 const VALID: u8 = 0x80;
@@ -130,54 +138,38 @@ impl<'c> Cache<'c> {
         Ok(())
     }
 
-    /// Write back dirty slots of the given kinds (Alloc and Data first).
-    pub async fn flush_kinds<D: BlockDevice>(&mut self, dev: &mut D, meta_too: bool) -> Result<(), Error<D::Error>> {
-        for pass in [Kind::Alloc as u8, Kind::Data as u8, Kind::Meta as u8] {
-            if pass == Kind::Meta as u8 && !meta_too {
-                break;
-            }
-            // lowest LBA first within a pass
-            loop {
-                let mut best: Option<usize> = None;
-                for (i, s) in self.slots.iter().enumerate() {
-                    if s.dirty() && s.kind() == pass {
-                        match best {
-                            Some(b) if self.slots[b].lba <= s.lba => {}
-                            _ => best = Some(i),
-                        }
-                    }
-                }
-                let Some(b) = best else { break };
-                self.write_slot(dev, b).await?;
-            }
-        }
-        Ok(())
+    /// The dirty slot to write next: by kind, the lowest LBA first, but of the FAT the highest (see the ordering rule).
+    fn next_dirty(&self) -> Option<usize> {
+        let key = |s: &CacheSlot| (s.kind(), if s.kind() == Kind::Alloc as u8 { !s.lba } else { s.lba });
+        let dirty = self.slots.iter().enumerate().filter(|(_, s)| s.dirty());
+        dirty.min_by_key(|(_, s)| key(s)).map(|(i, _)| i)
+    }
+
+    /// What to write next to have slot `i` on the card; `None`: it is. For a sector of the FAT the bitmap and the higher
+    /// ones of the FAT come first, for one of a folder everything else and the lower ones of folders; file data and the
+    /// bitmap wait for nothing.
+    fn next_for(&self, i: usize) -> Option<usize> {
+        let s = self.slots.get(i).filter(|s| s.dirty())?;
+        if s.kind() == Kind::Map as u8 || s.kind() == Kind::Data as u8 { Some(i) } else { self.next_dirty() }
+    }
+
+    /// A folder is to go on at `lba`, and a folder's sector above it is dirty: [`Cache::flush`] first. Folders are
+    /// written lowest sector first, and the end of this one may still be marked up there.
+    pub fn folder_above(&self, lba: u32) -> bool {
+        self.slots.iter().any(|s| s.dirty() && s.kind() == Kind::Meta as u8 && s.lba > lba)
     }
 
     pub async fn flush<D: BlockDevice>(&mut self, dev: &mut D) -> Result<(), Error<D::Error>> {
-        self.flush_kinds(dev, true).await
+        while self.flush_one(dev).await? {}
+        Ok(())
     }
 
-    /// Write back one dirty slot, in [`Cache::flush`]'s order (allocation
-    /// and data before metadata, lowest LBA first): one sector, or its FAT
-    /// copies. False if none was dirty.
+    /// Write back one dirty slot, in [`Cache::flush`]'s order: one sector, or
+    /// its FAT copies. False if none was dirty.
     pub async fn flush_one<D: BlockDevice>(&mut self, dev: &mut D) -> Result<bool, Error<D::Error>> {
-        for pass in [Kind::Alloc as u8, Kind::Data as u8, Kind::Meta as u8] {
-            let mut best: Option<usize> = None;
-            for (i, s) in self.slots.iter().enumerate() {
-                if s.dirty() && s.kind() == pass {
-                    match best {
-                        Some(b) if self.slots[b].lba <= s.lba => {}
-                        _ => best = Some(i),
-                    }
-                }
-            }
-            if let Some(b) = best {
-                self.write_slot(dev, b).await?;
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        let Some(b) = self.next_dirty() else { return Ok(false) };
+        self.write_slot(dev, b).await?;
+        Ok(true)
     }
 
     /// Choose a victim slot and make it clean.
@@ -199,11 +191,8 @@ impl<'c> Cache<'c> {
                 victim = i;
             }
         }
-        if self.slots[victim].dirty() {
-            if self.slots[victim].kind() == Kind::Meta as u8 {
-                self.flush_kinds(dev, false).await?;
-            }
-            self.write_slot(dev, victim).await?;
+        while let Some(b) = self.next_for(victim) {
+            self.write_slot(dev, b).await?;
         }
         self.slots[victim].state = 0;
         Ok(victim)
@@ -260,11 +249,10 @@ impl<'c> Cache<'c> {
     pub async fn flush_range<D: BlockDevice>(&mut self, dev: &mut D, lba: u32, n: u32) -> Result<(), Error<D::Error>> {
         for i in 0..self.slots.len() {
             let s = &self.slots[i];
-            if s.dirty() && s.lba >= lba && s.lba - lba < n {
-                if s.kind() == Kind::Meta as u8 {
-                    self.flush_kinds(dev, false).await?;
+            if s.lba >= lba && s.lba - lba < n {
+                while let Some(b) = self.next_for(i) {
+                    self.write_slot(dev, b).await?;
                 }
-                self.write_slot(dev, i).await?;
             }
         }
         Ok(())
