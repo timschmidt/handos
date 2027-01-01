@@ -5,7 +5,7 @@
 //! 1. [`Decoder::inspect`] looks at the head of the stream without consuming
 //!    anything and returns a [`Plan`]: the [`StreamInfo`] and the arena bytes
 //!    this stream needs. It answers `OpenError::NeedData(n)` until enough of
-//!    the header is buffered (never more than [`crate::MAX_PEEK`]). The
+//!    the header is buffered (never more than [`crate::MAX_NEED`]). The
 //!    pipeline leases `plan.arena` bytes from the mode pool (the rest stays
 //!    lendable) — or refuses the file when the lease cannot be had.
 //! 2. [`Decoder::open`] re-reads the same header, takes its buffers from the

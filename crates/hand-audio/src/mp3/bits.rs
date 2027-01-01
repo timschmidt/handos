@@ -32,13 +32,9 @@ impl<'a> BitReader<'a> {
         }
     }
 
-    /// The bytes from `start` (in bytes) to the end of the data.
-    pub fn split_from(&self, start: usize) -> (&'a [u8], &'a [u8]) {
-        if start <= self.head.len() {
-            (&self.head[start..], self.tail)
-        } else {
-            (&[], self.tail.get(start - self.head.len()..).unwrap_or(&[]))
-        }
+    /// The data's two parts.
+    pub fn parts(&self) -> (&'a [u8], &'a [u8]) {
+        (self.head, self.tail)
     }
 
     /// Reads `n` (1..=24) bits. Past the limit this returns 0 but still advances.

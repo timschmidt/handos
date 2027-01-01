@@ -122,7 +122,8 @@ pub type Next = crate::ogg::Next<Packet>;
 struct Cur {
     page: Page,
     seg: usize,
-    /// Body bytes of the page not consumed yet.
+    /// Body bytes of the page not consumed yet: those of the segments from
+    /// `seg` on.
     left: usize,
 }
 
@@ -132,8 +133,6 @@ pub struct Reader {
     cur: Option<Cur>,
     /// Bytes still to drop (a foreign page, a packet tail) before reading on.
     skip: usize,
-    /// Skip a continued packet's tail (after a seek or damage).
-    fresh: bool,
     ended: bool,
 }
 
@@ -167,12 +166,10 @@ fn assemble(v: &View<'_>, c: Cur, mut off: usize, serial: Option<u32>, at_end: b
                 break;
             }
         }
-        if len > left {
-            return Asm::Fail { consume: off.max(1), end: false };
-        }
         if len > 0 {
             if pk.n == MAX_RANGES {
-                return Asm::Fail { consume: off.max(1), end: false };
+                // Its rest starts with the page read last.
+                return Asm::Fail { consume: end_hdr.unwrap_or(off), end: false };
             }
             pk.ranges[pk.n] = (off as u32, len as u32);
             pk.n += 1;
@@ -213,7 +210,8 @@ fn assemble(v: &View<'_>, c: Cur, mut off: usize, serial: Option<u32>, at_end: b
                 Err(PageErr::Bad) => return Asm::Fail { consume: at.max(1), end: false },
             }
         };
-        if !np.hdr.continued() || pg.hdr.eos() {
+        if !np.hdr.continued() || pg.hdr.eos() || np.hdr.seq != pg.hdr.seq.wrapping_add(1) {
+            // Its rest is missing (what goes on here is another packet's).
             return Asm::Fail { consume: at, end: false };
         }
         end_hdr = Some(at);
@@ -229,18 +227,20 @@ fn need(n: usize, src: &dyn ByteSource) -> Next {
 }
 
 /// Drop the segments of the packet starting at `c.seg` that lie in this
-/// page; how many bytes, and whether the packet ends here.
-fn drop_segments(c: &mut Cur) -> (usize, bool) {
+/// page; how many bytes. ([`Reader::next`] drops what of it is on later
+/// pages: they say "continued" and no page is open.)
+fn drop_segments(c: &mut Cur) -> usize {
     let mut n = 0;
     while c.seg < c.page.nseg() {
         let l = usize::from(c.page.lacing[c.seg]);
         n += l;
         c.seg += 1;
         if l < 255 {
-            return (n, true);
+            break;
         }
     }
-    (n, false)
+    c.left -= n;
+    n
 }
 
 impl Reader {
@@ -259,7 +259,6 @@ impl Reader {
     pub fn reset(&mut self) {
         self.cur = None;
         self.skip = 0;
-        self.fresh = true;
         self.ended = false;
     }
 
@@ -318,15 +317,11 @@ impl Reader {
                 }
                 src.consume(h.header_len);
                 let mut cur = Cur { page, seg: 0, left: h.body_len };
-                if self.fresh && h.continued() {
-                    // Drop the tail of a packet whose start was lost; it may
-                    // run over several pages.
-                    let (n, ended) = drop_segments(&mut cur);
-                    cur.left -= n;
-                    self.skip = n;
-                    self.fresh = !ended;
-                } else {
-                    self.fresh = false;
+                if h.continued() {
+                    // The tail of a packet whose start was lost (`assemble`
+                    // reads the pages of a whole one): a seek, damage, a page
+                    // that is missing.
+                    self.skip = drop_segments(&mut cur);
                 }
                 self.cur = Some(cur);
                 continue;
@@ -349,13 +344,10 @@ impl Reader {
                 Asm::Need(n) => return Next::NeedData(n),
                 Asm::TooLarge => {
                     // Skip the packet as it streams past: its part in this
-                    // page, then (fresh) its continuation on later pages.
+                    // page, then its continuation on later pages.
                     let mut c = c;
-                    let (n, ended) = drop_segments(&mut c);
-                    c.left -= n.min(c.left);
-                    self.skip = n;
+                    self.skip = drop_segments(&mut c);
                     self.cur = Some(c);
-                    self.fresh = !ended;
                     return Next::Corrupt;
                 }
                 Asm::Fail { consume, end } => {

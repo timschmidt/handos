@@ -138,8 +138,9 @@ impl WavDecoder<'_> {
     fn start_data(&mut self, src: &dyn ByteSource, len: Option<u64>) {
         let start = src.position();
         let len = match (len, src.len()) {
-            (Some(l), Some(total)) => Some(l.min(total.saturating_sub(start))),
-            (l, _) => l,
+            // To the file's end if it does not say, or lies.
+            (l, Some(total)) => Some(l.unwrap_or(u64::MAX).min(total.saturating_sub(start))),
+            (l, None) => l,
         };
         self.data_start = Some(start);
         self.data_len = len;
