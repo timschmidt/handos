@@ -569,10 +569,11 @@ impl Screen for Hosts {
         let mut bar = ui.bar();
         let connect = Button::new(s.connect);
         go |= bar.left(if count == 0 { connect.disabled(s.no_hosts) } else { connect });
-        if bar.left(s.new) {
+        let can_add = cx.sys.built(Feature::App(Id::HostEdit));
+        if can_add && bar.left(s.new) {
             return self.command(cx, 0);
         }
-        if bar.right(s.host_keys) {
+        if can_add && bar.right(s.host_keys) {
             // The third tab holds the keys to log in with.
             return Nav::Go(Id::Vault, 2);
         }
@@ -585,7 +586,9 @@ impl Screen for Hosts {
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         let s = cx.s;
-        m.item(s.new_host_word, 'N', 0);
+        if cx.sys.built(Feature::App(Id::HostEdit)) {
+            m.item(s.new_host_word, 'N', 0);
+        }
         if cx.sys.host_form(self.list.sel()).is_some() {
             if cx.sys.built(Feature::App(Id::HostFiles)) {
                 m.item(s.files, 'F', 3);

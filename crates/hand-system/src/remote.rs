@@ -10,15 +10,18 @@
 //! its own. One of them is the one that the screens show; that is what
 //! [`Remote`] stands for wherever nothing else is said.
 
+use crate::Work;
 use crate::far::{self, Far};
 use crate::hosts::{Hosts, Place, Saved};
+use crate::inside::{Ask, Inside, Lines, Next};
 use crate::snippets::Snippets;
 use crate::ssh::{Answer, Hop, Line, Target};
-use core::fmt;
+use core::fmt::{self, Write as _};
 use core::ops::{Deref, DerefMut};
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_apps::services::{COLUMNS, Console, Exchange, Host, HostForm, HostState, Link, SESSIONS, SessionRow, Snippet};
 use hand_apps::strings::Strings;
+use hand_fs::{BlockDevice, Volume};
 use hand_term::{
     Cell, CursorLook, F4X8, F5X8, F6X12, F8X16, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal,
     Unit, cells_for,
@@ -148,6 +151,17 @@ pub struct Remote<'m> {
     now: usize,
     pub hosts: Hosts,
     pub(crate) snippets: Snippets,
+    inside: Inside,
+    /// The shell of the device is in the list, and speaks these words.
+    words: Option<&'static Strings>,
+    /// There is a card that it can read.
+    pub(crate) card: bool,
+    /// The device is locked, so the shell does nothing.
+    pub(crate) is_locked: bool,
+    /// It was locked just now, if only by a lock that takes no code.
+    pub(crate) has_to_stop: bool,
+    /// It was asked how the device is.
+    pub(crate) asks_status: bool,
     plain: [Option<Host>; PLAIN],
     /// Of the one connection that is for files.
     pub(crate) far: Far<'m>,
@@ -175,6 +189,12 @@ impl<'m> Remote<'m> {
             now: 0,
             hosts: Hosts::default(),
             snippets: Snippets::default(),
+            inside: Inside::new(),
+            words: None,
+            card: false,
+            is_locked: false,
+            has_to_stop: false,
+            asks_status: false,
             plain: [None; PLAIN],
             far: Far::default(),
         }
@@ -197,6 +217,123 @@ impl<'m> Remote<'m> {
         self.plain.iter_mut().zip(all).for_each(|(to, h)| *to = Some(h));
     }
 
+    /// From now on the shell of the device is the last of the hosts.
+    pub(crate) fn set_inside(&mut self, words: &'static Strings) {
+        self.words = Some(words);
+    }
+
+    /// Its place in the list.
+    fn inside_at(&self) -> Option<usize> {
+        self.words.map(|_| self.hosts.len() + self.plain.iter().flatten().count())
+    }
+
+    /// Whether host `i` is the shell of the device itself.
+    #[must_use]
+    pub fn is_inside(&self, i: usize) -> bool {
+        self.inside_at() == Some(i)
+    }
+
+    /// The session with it, if that is open.
+    fn inside_open(&self) -> Option<usize> {
+        let i = self.inside_at()?;
+        self.all.iter().position(|s| s.host == Some(i) && s.link == Link::Open)
+    }
+
+    /// The same as [`exchange`](Self::exchange) for the shell of the device. For
+    /// the network it uses the line that is free, as the session is its own.
+    fn exchange_inside<M: RawMutex>(
+        &mut self,
+        k: usize,
+        line: &Line<M>,
+        offline: Option<&str>,
+        words: &'static Strings,
+        ms: u64,
+    ) -> bool {
+        let (me, inside) = (&mut self.all[k], &mut self.inside);
+        inside.columns = me.size().0;
+        match me.take_wish() {
+            Some(Wish::Open(_)) => {
+                self.has_to_stop = false;
+                line.wish(Wish::Close);
+                me.set_link(Link::Open);
+                inside.begin(&mut me.say(), words);
+            }
+            Some(Wish::Close) => {
+                line.wish(Wish::Close);
+                inside.forget();
+                self.asks_status = false;
+                return true;
+            }
+            _ => {}
+        }
+        if me.link != Link::Open {
+            return false;
+        }
+        if core::mem::take(&mut self.has_to_stop) || self.is_locked {
+            me.sent(me.waiting);
+            if inside.stop(&mut me.say()) {
+                line.wish(Wish::Close);
+            }
+            return me.has_picture(true, ms);
+        }
+        while me.waiting > 0 && !self.asks_status {
+            let mut buf = [0; 64];
+            let n = me.waiting.min(buf.len());
+            buf[..n].copy_from_slice(&me.out[..n]);
+            let (used, next) = inside.typed(&buf[..n], self.card, &mut me.say(), words);
+            me.sent(used);
+            match next {
+                Next::Nothing => {}
+                Next::Exit => {
+                    line.wish(Wish::Close);
+                    inside.forget();
+                    me.set_link(Link::Closed(Str::new()));
+                    return true;
+                }
+                Next::Ask(Ask::Status) => self.asks_status = true,
+                Next::Ask(Ask::Stop) => line.wish(Wish::Close),
+                Next::Ask(Ask::Probe(probe, at, command)) => match offline {
+                    Some(why) => inside.answered(why, &mut me.say()),
+                    None => {
+                        let to = Hop { at, ..Hop::default() };
+                        line.open(Target { to, command, probe: Some(probe), ..Target::default() }, [None; 2]);
+                    }
+                },
+            }
+        }
+        line.shown(|b| {
+            _ = me.say().write_str(core::str::from_utf8(b).unwrap_or("?"));
+            b.len()
+        });
+        if let Some(Link::Closed(why)) = line.link() {
+            inside.answered(&why, &mut me.say());
+        }
+        me.has_picture(true, ms)
+    }
+
+    /// The answer to [`asks_status`](Self::asks_status).
+    pub(crate) fn tell_status(&mut self, text: &str) {
+        self.asks_status = false;
+        if let Some(k) = self.inside_open() {
+            _ = self.all[k].say().write_str(text);
+            self.inside.answered("", &mut self.all[k].say());
+        }
+    }
+
+    /// Does one piece of what the shell of the device does on the card.
+    pub(crate) async fn inside_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
+        let (Some(words), Some(k)) = (self.words, self.inside_open()) else { return Work::Idle };
+        self.inside.step(card, &mut self.all[k].say(), words).await
+    }
+
+    /// The card goes, or is another one.
+    pub(crate) fn set_card(&mut self) {
+        self.far.set_card();
+        if let (Some(words), Some(k)) = (self.words, self.inside_open()) {
+            self.inside.card_is_out(&mut self.all[k].say(), words);
+        }
+    }
+
     /// Brings everything both ways between the screens and the SSH connection of
     /// session `k`.
     /// `offline` is what to say if there is no network. `seed` finds the SSH
@@ -212,6 +349,9 @@ impl<'m> Remote<'m> {
         seen: bool,
         ms: u64,
     ) -> bool {
+        if let Some(words) = self.words.filter(|_| self.all[k].host.is_some_and(|i| self.is_inside(i))) {
+            return self.exchange_inside(k, line, offline, words, ms);
+        }
         self.all[k].exchange(&mut self.hosts, line, offline, seed, seen && k == self.now, ms)
     }
 
@@ -219,6 +359,7 @@ impl<'m> Remote<'m> {
     /// off, since memory outlives a restart.
     pub fn forget(&mut self) {
         self.all.iter_mut().for_each(Session::forget);
+        self.inside.forget();
         self.far.clear();
     }
 
@@ -398,7 +539,7 @@ impl<'m> Session<'m> {
                 };
                 let seeds = [jump.and_then(|j| j.key), to.key].map(|key| key.and_then(&seed));
                 let (size, files, command) = (self.size(), self.for_files, to.command);
-                let t = Target { to: hop(&to), jump: jump.as_ref().map(hop), command, size, files };
+                let t = Target { to: hop(&to), jump: jump.as_ref().map(hop), command, size, files, probe: None };
                 line.open(t, seeds.each_ref().map(Option::as_deref));
             }
             Some(Wish::Answer) => self.answer(|a| line.answer(a)),
@@ -457,6 +598,16 @@ impl<'m> Session<'m> {
             bytes = &bytes[n..];
         }
         self.has_picture(true, 0)
+    }
+
+    /// To write into the terminal.
+    fn say(&mut self) -> Lines<impl FnMut(&[u8])> {
+        Lines(|mut b: &[u8]| {
+            while !b.is_empty() {
+                let n = self.take_in(b, &mut { WORK });
+                b = &b[n..];
+            }
+        })
     }
 
     /// Takes in as much of what the host sent as there is `work` for.
@@ -594,6 +745,10 @@ impl Console for Remote<'_> {
                 let state = if known { HostState::Known } else { HostState::New };
                 Host { name, detail: text!("{}@{}{port}", f.user, f.address), state }
             }
+            None if self.is_inside(i) => {
+                let s = self.words?;
+                Host { name: s.inside_name.into(), detail: s.inside_detail.into(), state: HostState::Plain }
+            }
             None => (*self.plain.get(i.checked_sub(self.hosts.len())?)?)?,
         };
         if self.all.iter().any(|s| s.host == Some(i) && s.link == Link::Open) {
@@ -644,11 +799,12 @@ impl Console for Remote<'_> {
         let before: [Option<HostForm>; SESSIONS] =
             self.all.each_ref().map(|s| s.host.and_then(|h| self.hosts.get(h)).map(|h| h.form));
         self.hosts.restore();
-        // It may have come in before one in use.
+        // It may have come in before one in use, and always before those that
+        // are no SSH hosts.
         let more = self.hosts.len() - count;
         for (s, before) in self.all.iter_mut().zip(before) {
             if let Some(h) = &mut s.host
-                && self.hosts.get(*h).map(|h| h.form) != before
+                && (*h >= count || self.hosts.get(*h).map(|h| h.form) != before)
             {
                 *h += more;
             }
@@ -706,6 +862,11 @@ impl Console for Remote<'_> {
         }
     }
     fn connect(&mut self, i: usize) -> bool {
+        // There is only one of it.
+        if let Some(k) = self.inside_open().filter(|_| self.is_inside(i)) {
+            self.now = k;
+            return true;
+        }
         Console::host(self, i).is_some() && self.go(i, false)
     }
     fn session(&self, k: usize) -> Option<SessionRow> {

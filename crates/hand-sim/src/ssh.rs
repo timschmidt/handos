@@ -53,6 +53,10 @@ impl Dial for PcDial {
         let (r, w) = self.0.insert(s).split();
         Some((FromTokio::new(r), FromTokio::new(w)))
     }
+    async fn find(&mut self, name: &str) -> Option<[u8; 4]> {
+        let mut all = tokio::time::timeout(REACH, tokio::net::lookup_host((name, 0))).await.ok()?.ok()?;
+        all.find_map(|a| if let std::net::IpAddr::V4(a) = a.ip() { Some(a.octets()) } else { None })
+    }
     fn close(&mut self) {
         self.0 = None;
     }

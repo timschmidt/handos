@@ -142,6 +142,21 @@ Two connections can be open at a time, to two hosts or to the same one, and one 
 
 They go on while the device is locked, and nothing of them is to be seen until you unlock. If the Wi-Fi goes, a connection ends and says so, also if your last typing may not have arrived; `Enter` connects again. What runs on the other computer usually ends with it, unless you started it in `tmux` or `screen` there.
 
+### The shell of the device
+
+**This device** in the list of hosts is a small shell of HandOS itself. It needs no login. It only reads: nothing in it changes or deletes anything.
+
+| Command | What it does |
+|---|---|
+| `ls`, `cd`, `pwd`, `cat` | the files on the card. `cat` shows texts only. |
+| `status` | version, battery, card, Wi-Fi, time |
+| `dns example.org` | the address of a name |
+| `tcp example.org 22` | whether somebody answers there, how fast, and what they say first |
+| `http example.org/page` | what a web server says about a page, without encryption (no `https`) |
+| `help`, `clear`, `exit` | |
+
+`Ctrl` `C` stops what runs, and the arrows bring back the last four lines. When the device is locked, what runs stops too. There is no `ping`.
+
 ### Files of a host
 
 In the list of hosts, `sym` `F`, **Files**, shows the files of that computer in place of a shell. It asks the same questions on the way in.

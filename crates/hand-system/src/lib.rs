@@ -8,7 +8,7 @@
 //! |---|---|---|
 //! | [`organiser`] | `Full` 1316 KB | |
 //! | [`map`] | `Shelf` 81 KB, `Pictures` 200 KB, `Easel` 64 KB, `Painter` 3 KB | `Map` 13 KB |
-//! | [`remote`] | `Paper` 110 KB | `Remote` 21 KB |
+//! | [`remote`] | `Paper` 110 KB | `Remote` 25 KB |
 //! | [`fetch`] | `Line` 73 KB, and 1.7 MB while an area is cut out | `Downloads` 7 KB |
 //! | [`ssh`] | `Buffers` 21 KB for each session | `Line` 10 KB for each |
 //! | [`far`] | `Line` 6 KB | in `Remote` |
@@ -57,6 +57,7 @@ pub mod gallery;
 pub mod games;
 pub mod hosts;
 pub mod incoming;
+mod inside;
 pub mod joined;
 pub mod keeper;
 pub mod kept;

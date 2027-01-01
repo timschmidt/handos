@@ -21,6 +21,7 @@ use crate::folder::{Path, below, by_name, find, short};
 use crate::waste::place_for;
 use core::cell::RefCell;
 use core::cmp::Ordering;
+use core::pin::pin;
 use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::{Mutex, raw::CriticalSectionRawMutex as Cs};
 use embassy_sync::mutex::Mutex as Shared;
@@ -29,6 +30,7 @@ use embedded_io_async::{Read, Write};
 use hand_apps::services::{DOWNLOADS, FarKind, FarNews, FarRow, Ferry, NameFault, Trouble};
 use hand_apps::strings::Strings;
 use hand_fs::{BlockDevice, DirEntry, File, FsKind, OpenMode, Volume};
+use hand_net::Apart;
 use hand_ssh::sftp::{Attributes, Existing, Get, Put, Sftp, SftpError};
 use hand_ssh::{Error, Time};
 use hand_ui::{Str, TextBuf as _, text};
@@ -276,19 +278,22 @@ pub(crate) async fn serve<R: Read, W: Write, T: Time>(
             Either::First(e) => return e,
             Either::Second(o) => o,
         };
-        let (a, b) = {
-            let s = line.slip.lock().await;
-            (s.a, s.b)
-        };
+        // One by one: as a pair they would lie on the stack too.
+        let s = line.slip.lock().await;
+        let a = s.a;
+        let b = s.b;
+        drop(s);
+        // Any of these may find that the host wants new keys, which takes most
+        // of the stack: none of them may lie there for another.
         let done = match order {
-            Order::Look => far.look(sftp, &a).await,
-            Order::Follow => far.follow(sftp, &a).await,
+            Order::Look => Apart(pin!(far.look(sftp, &a))).await,
+            Order::Follow => Apart(pin!(far.follow(sftp, &a))).await,
             Order::Make => sftp.make_dir(&a).await.map(|()| Said::Done).map_err(Fail::from),
             Order::Rename => sftp.rename(&a, &b, false).await.map(|()| Said::Done).map_err(Fail::from),
             Order::Remove { folder: true } => sftp.remove_dir(&a).await.map(|()| Said::Done).map_err(Fail::from),
             Order::Remove { folder: false } => sftp.remove(&a).await.map(|()| Said::Done).map_err(Fail::from),
-            Order::Get => far.get(sftp, &a).await,
-            Order::Put { replace } => far.put(sftp, &a, replace).await,
+            Order::Get => Apart(pin!(far.get(sftp, &a))).await,
+            Order::Put { replace } => Apart(pin!(far.put(sftp, &a, replace))).await,
         };
         let said = match done {
             Ok(s) => s,

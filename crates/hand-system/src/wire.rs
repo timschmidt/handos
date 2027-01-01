@@ -46,7 +46,9 @@ struct State {
     /// for the one before is pointless.
     number: u32,
     address: Str<64>,
+    /// 0: only the address of the name is wanted.
     port: u16,
+    found: Option<[u8; 4]>,
     up: Ring<2048>,
     down: Ring<4096>,
     wakers: [WakerRegistration; 2],
@@ -69,6 +71,7 @@ impl<M: RawMutex> Wire<M> {
             number: 0,
             address: Str::new(),
             port: 0,
+            found: None,
             up: Ring::NEW,
             down: Ring::NEW,
             wakers: [const { WakerRegistration::new() }; 2],
@@ -167,10 +170,15 @@ impl<M: RawMutex> Dial for Far<'_, M> {
     async fn dial(&mut self, address: &str, port: u16) -> Option<(Half<'_, M>, Half<'_, M>)> {
         self.0.with(Side::Ssh, |s| {
             s.number = s.number.wrapping_add(1);
-            (s.stage, s.address, s.port) = (Stage::Called, address.into(), port);
+            (s.stage, s.address, s.port, s.found) = (Stage::Called, address.into(), port, None);
         });
         let answer = |s: &mut State| (s.stage != Stage::Called).then_some(s.stage == Stage::Open);
         self.0.wait(Side::Ssh, answer).await.then_some((Half(self.0), Half(self.0)))
+    }
+
+    async fn find(&mut self, name: &str) -> Option<[u8; 4]> {
+        _ = self.dial(name, 0).await;
+        self.0.with(Side::Ssh, |s| s.found.take())
     }
 
     fn close(&mut self) {
@@ -196,7 +204,11 @@ pub async fn carry<M: RawMutex, D: Dial>(wire: &Wire<M>, dial: &mut D) -> ! {
                 }
             });
         };
-        if let Either::First(Some((mut from, mut to))) =
+        if port == 0 {
+            if let Either::First(found) = select(dial.find(&address), wire.wait(Side::Net, left)).await {
+                wire.with(Side::Net, |s| s.found = found.filter(|_| s.number == number));
+            }
+        } else if let Either::First(Some((mut from, mut to))) =
             select(dial.dial(&address, port), wire.wait(Side::Net, left)).await
         {
             wire.with(Side::Net, |s| {

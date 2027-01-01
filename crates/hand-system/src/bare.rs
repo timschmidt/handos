@@ -96,8 +96,6 @@ pub struct Bare {
     /// Apps that cannot work here at all, though this firmware has them: the
     /// recorder where there is no microphone.
     pub lacks: &'static [Id],
-    /// The terminal reaches something without a network.
-    pub local_console: bool,
     /// All lights go on while they are tested.
     pub can_light: bool,
     /// Satellites and positions of the receiver reach [`Map`](crate::map::Map).
@@ -163,7 +161,6 @@ impl Bare {
             cities: Cities::default(),
             testing: None,
             lacks: &[],
-            local_console: false,
             can_light: false,
             can_locate: false,
             microphone: None,
@@ -284,9 +281,8 @@ impl Device for Bare {
             Feature::App(Id::Vpn | Id::VpnEdit | Id::VpnFiles | Id::VpnOpened) => {
                 self.radios[Radio::Wifi as usize].is_some()
             }
-            // Without Wi-Fi there is no way to a host, unless it is in here.
-            Feature::App(Id::HostFiles) => self.radios[Radio::Wifi as usize].is_some(),
-            Feature::App(Id::Hosts) => self.local_console || self.radios[Radio::Wifi as usize].is_some(),
+            // Without Wi-Fi the only host is the device itself.
+            Feature::App(Id::HostEdit | Id::HostFiles) => self.radios[Radio::Wifi as usize].is_some(),
             Feature::App(_) => true,
             Feature::Flag(_) => true,
         }

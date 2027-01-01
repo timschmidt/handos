@@ -129,6 +129,20 @@ pub struct Target {
     pub size: (usize, usize),
     /// For the files of the host, and not for a shell.
     pub files: bool,
+    /// No SSH at all, but one question to the network.
+    pub probe: Option<Probe>,
+}
+
+/// What the shell of the device asks about a name or an address. The answer
+/// is a text, as if a host had sent it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Probe {
+    /// Which address the name has.
+    Name,
+    /// Whether somebody takes connections at the port, and what they say first.
+    Port,
+    /// What a web server says about the page in [`Target::command`].
+    Page,
 }
 
 /// Where a host is, and its key.
@@ -423,6 +437,11 @@ pub trait Dial {
     async fn dial(&mut self, address: &str, port: u16) -> Option<(Self::Reader<'_>, Self::Writer<'_>)>;
     /// Closes the connection, if there is one. What was written still goes out.
     fn close(&mut self);
+    /// The address of a name, if somebody here can tell.
+    async fn find(&mut self, name: &str) -> Option<[u8; 4]> {
+        _ = name;
+        None
+    }
 }
 
 /// What a connection works in, 21 KB. For PSRAM.
@@ -474,8 +493,16 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
             })
             .await;
         line.tell(Link::Connecting);
-        let [one, two] = &mut random;
-        let end = connect((line, files), &mut *dial, time, [&mut **one, &mut **two], buffers, words, t).await;
+        let end = if let Some(probe) = t.probe {
+            match select(ask_net(line, &mut *dial, time, words, &t, probe), line.wait(|s| s.leave.then_some(()))).await
+            {
+                Either::First(why) => Some(why),
+                Either::Second(()) => None,
+            }
+        } else {
+            let [one, two] = &mut random;
+            connect((line, files), &mut *dial, time, [&mut **one, &mut **two], buffers, words, t).await
+        };
         dial.close();
         line.with(|s| {
             // Its key is wiped, unless the next one waits with another.
@@ -498,6 +525,63 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
         }
         line.news.signal(());
     }
+}
+
+/// So long whoever took a connection may be silent, ms.
+const SILENCE: u64 = 5000;
+
+/// Answers a [`Probe`]. Returns what went wrong.
+async fn ask_net<M: RawMutex, D: Dial, T: Time>(
+    line: &Line<M>,
+    dial: &mut D,
+    time: &T,
+    words: &Strings,
+    t: &Target,
+    probe: Probe,
+) -> Str<48> {
+    let (address, port, start) = (&t.to.at.address, t.to.at.port, time.now());
+    let took = || time.now().saturating_sub(start);
+    if probe == Probe::Name {
+        let Some([a, b, c, d]) = dial.find(address).await else { return words.inside_no_name.into() };
+        line.show((text!("{a}.{b}.{c}.{d}  ({} ms)\n", took()) as Str<64>).as_bytes());
+        return Str::new();
+    }
+    let Some((mut from, mut to)) = dial.dial(address, port).await else { return words.ssh_no_way.into() };
+    line.show((text!("{}{} ms\n", words.inside_open, took()) as Str<64>).as_bytes());
+    if probe == Probe::Page {
+        let page = if t.command.is_empty() { "/" } else { &t.command };
+        let host: Str<72> = if port == 80 { address.as_str().into() } else { text!("{address}:{port}") };
+        let ask: Str<250> = text!("HEAD {page} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+        if to.write_all(ask.as_bytes()).await.is_err() || to.flush().await.is_err() {
+            return words.ssh_errors[0].into();
+        }
+    }
+    // The first line of what answers, or all that is said about the page: in
+    // either case not more than a few rows.
+    let (mut buf, mut left, mut new_line) = ([0; 128], 2048, true);
+    while left > 0 {
+        let n = match select(from.read(&mut buf), time.sleep(SILENCE)).await {
+            Either::First(Ok(n)) => n.min(left),
+            _ => 0,
+        };
+        left -= n;
+        let end = match probe {
+            Probe::Port => buf[..n].iter().position(|b| *b == b'\n'),
+            _ => None,
+        };
+        // Nobody has checked these words: nothing but letters gets through.
+        buf[..n].iter_mut().filter(|b| !matches!(**b, b' '..=b'~' | b'\n')).for_each(|b| *b = b' ');
+        let shown = &buf[..end.map_or(n, |e| e + 1)];
+        line.show(shown);
+        new_line = shown.last().map_or(new_line, |b| *b == b'\n');
+        if n == 0 || end.is_some() {
+            break;
+        }
+    }
+    if !new_line {
+        line.show(b"\n");
+    }
+    Str::new()
 }
 
 /// Two sources of random numbers, for two connections of which one goes

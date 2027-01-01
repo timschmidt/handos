@@ -131,12 +131,23 @@ pub(crate) enum User {
     Copy,
     /// Files on their way from and to a host.
     Ferry,
+    /// The shell of the device.
+    Inside,
     /// Counts what is in the trash.
     Count,
 }
 
-const USERS: [User; 8] =
-    [User::Folder, User::Reader, User::Gallery, User::Recordings, User::Walks, User::Copy, User::Ferry, User::Count];
+const USERS: [User; 9] = [
+    User::Folder,
+    User::Reader,
+    User::Gallery,
+    User::Recordings,
+    User::Walks,
+    User::Copy,
+    User::Ferry,
+    User::Inside,
+    User::Count,
+];
 
 /// Whose turn it is. A long job of one of them, such as a book of 10 MB, holds
 /// up nobody else: a track is written every ten seconds.
@@ -174,6 +185,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         rest: R,
         words: &'static Strings,
     ) -> Self {
+        let mut console = console;
+        console.set_inside(words);
         Self {
             organiser,
             map,
@@ -252,7 +265,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.gallery.set_card(there);
         self.dictaphone.set_card(there);
         self.map.set_card(there);
-        self.console.far.set_card();
+        self.console.set_card();
     }
 
     /// One short piece of work on the card. Call it as [`Joined::work`], with
@@ -415,6 +428,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             }
             User::Copy => self.folder.copy_step(card).await,
             User::Ferry => self.console.far.step(card).await,
+            User::Inside => self.console.inside_step(card).await,
             User::Count => self.folder.count_step(card).await,
         };
         let reads = match user {
@@ -719,6 +733,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// a network. `seen`: the terminal is on the screen. Call it after each event, also while locked, whenever
     /// [`ssh::Line::news`] says so, and at [`Joined::console_due`].
     pub fn exchange<M: RawMutex>(&mut self, lines: &[&ssh::Line<M>; SESSIONS], online: bool, seen: bool) -> bool {
+        let card = self.folder.has_card() && !self.care.is_closed();
+        self.console.card = card;
+        self.console.is_locked = !self.keeper.is_open(Lock::Device);
         let Self { console, keeper, organiser, vpn, words, ms, .. } = self;
         if !keeper.is_open(Lock::Vault) {
             lines.iter().for_each(|l| l.lock(words.ssh_locked));
@@ -729,8 +746,39 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         for (k, line) in lines.iter().enumerate() {
             news |= console.exchange(k, line, offline, |key| keeper.key_seed(organiser, key), seen, *ms);
         }
-        let card = self.folder.has_card() && !self.care.is_closed();
+        if self.console.asks_status {
+            let text = self.status_text();
+            self.console.tell_status(&text);
+            news = true;
+        }
         self.console.exchange_files(card, self.words) | news
+    }
+
+    /// How the device is, for its shell.
+    fn status_text(&self) -> Str<400> {
+        let mut out = Str::new();
+        let [battery, card, free, wifi, now, since] = self.words.inside_status;
+        _ = writeln!(out, "HandOS {}", self.rest.version());
+        let b = self.rest.battery();
+        if b.is_known() {
+            let (v, mv) = (b.millivolts / 1000, b.millivolts % 1000 / 10);
+            _ = writeln!(out, "{battery}{} %, {v}.{mv:02} V, {} mA", b.percent, b.milliamps);
+        }
+        if let Some(s) = self.card_space() {
+            let size = |kb: u32| crate::inside::size(u64::from(kb) * 1024);
+            _ = writeln!(out, "{card}{}{free}{}", size(s.all), size(s.free));
+        }
+        let w = self.radio(Radio::Wifi);
+        if w.on.is_some() {
+            _ = writeln!(out, "{wifi}{}", w.detail);
+        }
+        if self.rest.knows_time() {
+            let t = self.rest.now();
+            _ = writeln!(out, "{now}{}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute);
+        }
+        let minutes = self.ms / 60_000;
+        _ = writeln!(out, "{since}{} h {} min", minutes / 60, minutes % 60);
+        out
     }
 
     /// Milliseconds since the start.
@@ -1499,6 +1547,7 @@ forward!(keeper: Vault {
     }
     fn close(&mut self, l: Lock) {
         self.keeper.close(l);
+        self.console.has_to_stop |= l == Lock::Device;
         // Also if there is no code, so that nothing else is locked by it.
         if l == Lock::Device
             && let Some(shared) = self.organiser.shared()

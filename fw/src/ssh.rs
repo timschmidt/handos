@@ -8,7 +8,7 @@
 use crate::tunnel::Ways;
 use crate::{dice, memory, net, parts, post};
 use core::future::poll_fn;
-use core::pin::pin;
+use core::pin::{Pin, pin};
 use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_futures::{
     join::{join, join_array},
@@ -43,8 +43,16 @@ pub static FILES: OnceLock<&'static far::Line> = OnceLock::new();
 type Wire = wire::Wire<Cs>;
 static WIRES: OnceLock<[&'static Wire; SESSIONS]> = OnceLock::new();
 
-/// What the thread works in: too large to be made on its stack.
-static BUFFERS: Signal<Cs, [&'static mut Buffers; SESSIONS]> = Signal::new();
+/// What the thread does, with all that the connections keep: some 40 KB, too
+/// much to pass over its stack.
+static WORK: Signal<Cs, Unbegun> = Signal::new();
+
+/// Work that nobody has polled yet.
+struct Unbegun(memory::Far);
+
+// SAFETY: until the first poll it holds nothing but what it was given, and
+// `prepare` has the compiler say that this may go to another thread.
+unsafe impl Send for Unbegun {}
 
 /// The longest that the thread has reckoned without giving way to what else
 /// runs in it, in ms. Everybody else interrupts it at any time.
@@ -52,19 +60,26 @@ static LONGEST: AtomicU32 = AtomicU32::new(0);
 
 /// Makes what is needed, on the large stack of the start.
 pub fn prepare() {
-    _ = LINES.init(core::array::from_fn(|_| &*memory::place(Line::new)));
-    _ = FILES.init(memory::place(far::Line::new));
-    _ = WIRES.init(core::array::from_fn(|_| &*memory::place(Wire::new)));
-    BUFFERS.signal(core::array::from_fn(|_| memory::place(|| Buffers::NEW)));
+    let lines: Lines = core::array::from_fn(|_| &*memory::place(Line::new));
+    let files = &*memory::place(far::Line::new);
+    let wires = core::array::from_fn(|_| &*memory::place(Wire::new));
+    _ = (LINES.init(lines), FILES.init(files), WIRES.init(wires));
+    let buffers = core::array::from_fn(|_| memory::place(|| Buffers::NEW));
+    let given = (lines, files, wires, buffers);
+    may_go(&given);
+    WORK.signal(Unbegun(Pin::static_mut(memory::place(|| run(given)))));
 }
+
+fn may_go(_: &impl Send) {}
 
 /// Starts the thread. It sleeps until somebody opens a host.
 pub fn start() {
     static TASKS: StaticCell<Executor> = StaticCell::new();
-    // The checker sees 40 KB, for ML-KEM. The first long message took 8 KB more
-    // on the unit than it had seen then: interrupts, and calls through tables.
+    // The checker sees some 47 KB, for ML-KEM when the host wants new keys
+    // while a file is on its way. The first long message took 8 KB more on the
+    // unit than it had seen then: interrupts, and calls through tables.
     // SAFETY: the bytes of a stack need not be initialised.
-    let stack = unsafe { memory::psram::<thread::Stack<{ 56 * 1024 }>>().assume_init_mut() };
+    let stack = unsafe { memory::psram::<thread::Stack<{ 64 * 1024 }>>().assume_init_mut() };
     memory::paint("ssh", stack);
     thread::ThreadSpawner::from_static(stack)
         .with_name("ssh")
@@ -72,7 +87,7 @@ pub fn start() {
         .with_pinned_to(Cpu::ProCpu)
         .spawn(move || {
             TASKS.init(Executor::new()).run(|s| {
-                s.spawn(memory::far(memory::far_away(run())).unwrap());
+                s.spawn(memory::far(memory::far_away(async { WORK.wait().await.0.await })).unwrap());
                 s.spawn(memory::far(memory::far_away(post::run())).unwrap());
                 s.spawn(memory::wiper("ssh", &memory::LOCKED[3]).unwrap());
             })
@@ -82,14 +97,15 @@ pub fn start() {
 
 /// All of them in one task: they take turns on the one stack, and each place
 /// for a task takes internal memory.
-async fn run() {
-    let [first, second] = BUFFERS.wait().await;
-    let (Some(lines), Some(files), Some(wires)) = (LINES.try_get(), FILES.try_get(), WIRES.try_get()) else { return };
-    let one = async |k: usize, buffers: &mut Buffers| {
-        let (mut dial, mut dice) = (Told { far: wires[k].far(), since: Instant::MIN }, [Dice; 2]);
-        ssh::run(lines[k], files, &mut dial, &Now, ssh::both(&mut dice), buffers, &EN).await;
-    };
-    let mut work = pin!(join(one(0, first), one(1, second)));
+async fn run(
+    (lines, files, wires, [first, second]): (
+        Lines,
+        &'static far::Line,
+        [&'static Wire; SESSIONS],
+        [&'static mut Buffers; SESSIONS],
+    ),
+) {
+    let mut work = pin!(join(one(lines[0], files, wires[0], first), one(lines[1], files, wires[1], second)));
     poll_fn(|cx| {
         let start = Instant::now();
         let done = work.as_mut().poll(cx);
@@ -97,6 +113,12 @@ async fn run() {
         done
     })
     .await;
+}
+
+/// One connection after the other, for one of the sessions.
+async fn one(line: &'static Line, files: &'static far::Line, wire: &'static Wire, buffers: &'static mut Buffers) {
+    let (mut dial, mut dice) = (Told { far: wire.far(), since: Instant::MIN }, [Dice; 2]);
+    ssh::run(line, files, &mut dial, &Now, ssh::both(&mut dice), buffers, &EN).await;
 }
 
 /// The part with the sockets, for a task of the network's thread.
@@ -192,6 +214,10 @@ impl Dial for Told {
         let way = self.far.dial(address, port).await;
         println!("hand_ssh connected={} ms={}", way.is_some(), self.since.elapsed().as_millis());
         way
+    }
+
+    async fn find(&mut self, name: &str) -> Option<[u8; 4]> {
+        self.far.find(name).await
     }
 
     fn close(&mut self) {

@@ -4,6 +4,13 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **A shell on the device itself,** in the list of hosts as **This device**. Guide: [The shell of the device](guide/tools.md#the-shell-of-the-device).
+  - `ls`, `cd`, `pwd`, `cat`, `status`, `dns`, `tcp`, `http`. It only reads, so it asks nothing. A lock stops what runs.
+  - The card is read in pieces between the interface's other work. The network goes the way of an SSH connection, and so through the VPN if there is one: no socket and no thread more, 4 KB of PSRAM. What files and servers say cannot order the terminal to do anything.
+  - In the simulator with real sockets: a silent server, one that sends control characters, a name that nobody knows, no card, Ctrl-C and the lock in the middle of a long file.
+  - The web version had a made-up shell of its own. It has this one now, without a network.
+  - **Found by `check_stack.py`, not by any test:** if a host wanted new keys while a file was on its way, the thread would have gone some 6 KB deeper than with a shell, past its 56 KB. It has 64 now, and each piece of the work with files has a frame of its own: 47.9 are seen on the deepest path. What the two connections keep, some 40 KB, passed over the same stack at the start; it is made on the large one now.
+  - Not there: `ping`, as the network stack is built without ICMP; radio and logs; USB serial and Telnet. Not tried on the unit: all of it.
 - **Jump hosts, snippets, and three widths.** Guide: [Terminal](guide/tools.md).
   - On the page of a host, beside the port: the one that leads to it. Two logins in a row, each with its own key and questions under its own name; the host's key is checked by the device, so the jump host sees only encrypted data. The same address behind another jump host counts as another machine. If the jump host was deleted there is no connection, never one beside it. The buffers of a connection are shared out between the two, so it costs no PSRAM but the second client's state.
   - Against OpenSSH 10.0 in the simulator: a shell, a file of 700 KB, a password for the host behind, a jump host that allows no forwarding.
@@ -11,7 +18,7 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - `sym` `K`: 30, 40 or 48 columns, kept over a restart. To make room in the menu, **Files** and **One more shell** are in the list of hosts only.
   - Not tried on the unit: all of it.
 - **Two connections in the terminal,** to two hosts or to the same one, one of them perhaps for files. `sym` `S` goes to the other. In the list of hosts `Enter` leads back to one that is open, and `sym` `L` opens one more shell there. Guide: [Terminal](guide/tools.md).
-  - The plan said three with 5,000 lines each. Each costs some 100 KB of PSRAM by the sizes of the types: 60 for the terminal with its scrollback, 10 for the line, 21 for the buffers and 12 for the socket. No more stack: both take turns on the 56 KB of the one thread. To make room, the scrollback went from 128 KB to 36 each (some 1,100 lines of ordinary text; 24 KB with `cellular`), and the window of a connection from 16 to 8 KB, which may make a download slower. So two need about as much as the one before did, 217 KB in place of 216.
+  - The plan said three with 5,000 lines each. Each costs some 120 KB of PSRAM: 60 for the terminal with its scrollback, 10 for the line, 21 for the buffers, 12 for the socket, and some 21 for what the connection keeps. Both take turns on the one stack. To make room, the scrollback went from 128 KB to 36 each (some 1,100 lines of ordinary text; 24 KB with `cellular`), and the window of a connection from 16 to 8 KB, which may make a download slower. So two need about as much as the one before did, 217 KB in place of 216.
   - In the simulator against OpenSSH 10.0 and a small server: two shells with half a line typed in each, a third refused, a file that comes while the shell works, a host that is deleted takes only its own session along.
   - A menu with more than eight rows lost the last ones without a word. That is now an error in every test.
   - Not tried on the unit: both at once, and how long the two hold up the thread while one logs in.

@@ -1255,6 +1255,32 @@ strings! {
     columns: &'static str = "Columns…",
     // As `COLUMNS`.
     columns_of: [&'static str; 3] = ["40 columns", "30, large", "48, small"],
+    inside_name: &'static str = "This device",
+    inside_detail: &'static str = "HandOS shell",
+    inside_hello: &'static str = "The shell of this device. It reads and\nchanges nothing. Type \x1b[1mhelp\x1b[0m.\n\n",
+    inside_help: &'static str = "ls [FOLDER]     what is on the card\n\
+         cd FOLDER       go there\n\
+         pwd             where we are\n\
+         cat FILE        show a text\n\
+         status          how the device is\n\
+         dns NAME        its address\n\
+         tcp HOST PORT   does it answer?\n\
+         http ADDRESS    ask a web server\n\
+         clear, exit\n\
+         Ctrl-C stops what runs.\n",
+    inside_what: &'static str = "No such command. See help.",
+    inside_what_address: &'static str = "Not like this. See help.",
+    inside_no_card: &'static str = "There is no card",
+    inside_no_folder: &'static str = "No such folder",
+    inside_no_file: &'static str = "No such file",
+    inside_no_text: &'static str = "This is not a text",
+    inside_card_silent: &'static str = "The card does not answer",
+    inside_no_name: &'static str = "Nobody knows this name",
+    // In front of the time that it took.
+    inside_open: &'static str = "Open after ",
+    // In front of what the device says about each: battery, card, free on it,
+    // Wi-Fi, time, and how long it runs.
+    inside_status: [&'static str; 6] = ["Battery  ", "Card     ", ", free ", "Wi-Fi    ", "Time     ", "Running  "],
     snippets: &'static str = "Snippets",
     new_snippet: &'static str = "New snippet",
     edit_snippet: &'static str = "Edit snippet",

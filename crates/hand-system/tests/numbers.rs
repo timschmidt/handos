@@ -71,7 +71,7 @@ fn memory_is_as_stated() {
         ("Folder", size_of::<Folder<'_>>(), 5),
         ("Reader", size_of::<Reader<'_>>(), 1),
         ("Map", size_of::<Map<'_>>(), 20),
-        ("Remote", size_of::<Remote<'_>>(), 21),
+        ("Remote", size_of::<Remote<'_>>(), 25),
         ("files of a host", size_of::<hand_system::far::Line>(), 6),
         ("Talk", size_of::<Talk<'_>>(), 40),
         ("Mail", size_of::<Mail<'_, Flash>>(), 3),

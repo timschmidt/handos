@@ -16,7 +16,7 @@ use crate::ssh::Carrier;
 use crate::sync::Dock;
 use crate::village::HERE;
 use crate::wifi::Wifi;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as Raw;
+use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex as Raw, NoopRawMutex};
 use hand_apps::fake::Fake;
 use hand_apps::fake::rune::Far;
 use hand_apps::scenes::Stage;
@@ -51,7 +51,7 @@ use hand_system::remote::{Paper, Remote, Session, Wish};
 use hand_system::rune::{self, Arrival};
 use hand_system::talk::{self, Bag, Letters, Mail, Talk};
 use hand_system::updates::{self, Updates};
-use hand_system::{Joined, Work};
+use hand_system::{Joined, Work, ssh};
 use hand_ui::Str;
 use hand_update::Device;
 use hand_vault::Block;
@@ -234,6 +234,8 @@ pub struct Helpers {
     shells: [Option<Box<dyn Local>>; SESSIONS],
     /// SSH, if that is wanted.
     ssh: Option<Carrier>,
+    /// Without it, for the shell of the device.
+    lines: [Box<ssh::Line<NoopRawMutex>>; SESSIONS],
     /// Downloads, if they are wanted.
     net: Option<Fetcher>,
     /// A pretended Wi-Fi, for the terminal. It takes the place of the PC's net.
@@ -552,6 +554,12 @@ impl Helpers {
         let mut news = false;
         let plain = sys.console.hosts.len();
         for (k, shell) in self.shells.iter_mut().enumerate() {
+            let inside = matches!(sys.console.of(k).wish(), Some(Wish::Open(i)) if sys.console.is_inside(i));
+            if inside {
+                // The exchange below opens that.
+                *shell = None;
+                continue;
+            }
             let to = sys.console.of(k);
             if let Some(Wish::Open(i)) = to.wish() {
                 *shell = None;
@@ -573,7 +581,11 @@ impl Helpers {
             }
             news |= carry_shell(shell, to, self.card.as_mut());
         }
-        news | self.ssh.as_mut().is_some_and(|s| s.carry(sys))
+        news | match &mut self.ssh {
+            Some(s) => s.carry(sys),
+            // Nobody is at the other end of these.
+            None => sys.exchange(&self.lines.each_ref().map(|l| &**l), false, true),
+        }
     }
 }
 
@@ -1107,6 +1119,7 @@ fn build<R: Outside>(
         program: None,
         shells: [const { None }; SESSIONS],
         ssh: None,
+        lines: [(); SESSIONS].map(|()| Box::default()),
         net: None,
         wifi: None,
         dock,
