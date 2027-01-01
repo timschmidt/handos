@@ -16,6 +16,8 @@ pub enum How {
 pub fn now() -> ! {
     last::on_purpose();
     crate::live::carry();
+    #[cfg(feature = "card-reader")]
+    crate::reader::fall();
     software_reset()
 }
 

@@ -111,13 +111,13 @@ pub fn print(line: core::fmt::Arguments<'_>) {
 }
 
 /// Nobody hears anything while the device is off the bus.
-#[cfg(feature = "doze-trial")]
+#[cfg(any(feature = "doze-trial", feature = "card-reader"))]
 pub fn hush(on: bool) {
     critical_section::with(|_| TEXT.store(!on, Ordering::Relaxed));
 }
 
 /// A computer has the port, for a session.
-#[cfg(feature = "doze")]
+#[cfg(any(feature = "doze", feature = "card-reader"))]
 pub fn is_busy() -> bool {
     PORT.try_get().is_some_and(|p| p.is_busy())
 }
@@ -209,6 +209,11 @@ pub fn run(rx: UsbSerialJtagRx<'static, Async>, tx: UsbSerialJtagTx<'static, Asy
 pub async fn doorkeeper() {
     loop {
         WANTS.wait().await;
+        // Afterwards it sees to this itself.
+        #[cfg(feature = "card-reader")]
+        if crate::reader::is_on() {
+            continue;
+        }
         if wants_open() { crate::cable::listen() } else { crate::cable::close() }
     }
 }
