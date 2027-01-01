@@ -123,8 +123,8 @@ fn head_with(next: u32) -> [u8; 24] {
     sealed(b)
 }
 
-/// Looks for a picture. `buf` has room for a slot. Until when it is new, in
-/// seconds since 1970; 0 if nobody knew what time it was.
+/// Looks for a picture. `buf` has room for a sector and a slot. Until when it is
+/// new, in seconds since 1970; 0 if nobody knew what time it was.
 pub async fn find<D: BlockDevice>(
     card: &mut Volume<'_, D>,
     p: Place,
@@ -139,8 +139,8 @@ pub async fn find<D: BlockDevice>(
         return Ok(None);
     }
     let key = key(p);
-    let mut table = [0; SECTOR];
-    if !read(card, &mut f, sector(key), &mut table).await? {
+    let (table, buf) = buf.split_at_mut(SECTOR);
+    if !read(card, &mut f, sector(key), table).await? {
         return Ok(None);
     }
     let Some((_, slot)) = table.chunks(ENTRY).filter_map(decode).find(|e| e.0 == key) else { return Ok(None) };
@@ -159,7 +159,8 @@ pub async fn find<D: BlockDevice>(
     Ok(Some(word(about, 8)))
 }
 
-/// Keeps a picture, in place of the one that it had or of the oldest.
+/// Keeps a picture, in place of the one that it had or of the oldest. `buf` as
+/// for [`find`].
 pub async fn keep<D: BlockDevice>(
     card: &mut Volume<'_, D>,
     p: Place,
@@ -171,15 +172,16 @@ pub async fn keep<D: BlockDevice>(
         card.create_dir(FOLDER).await?;
     }
     let mut f = card.open(FILE, OpenMode::Create).await?;
-    let mut table = [0; SECTOR];
+    let (table, buf) = buf.split_at_mut(SECTOR);
+    table.fill(0);
     let next = match head(card, &mut f).await? {
         Some(n) if f.size() >= SLOTS_AT.into() => n,
         _ => {
             // New, or from another version, or never finished.
             card.set_len(&mut f, 0).await?;
-            write(card, &mut f, 0, &table).await?;
+            write(card, &mut f, 0, table).await?;
             for i in 1..=TABLE {
-                write(card, &mut f, i * SECTOR as u32, &table).await?;
+                write(card, &mut f, i * SECTOR as u32, table).await?;
             }
             write(card, &mut f, 0, &head_with(0)).await?;
             0
@@ -190,7 +192,7 @@ pub async fn keep<D: BlockDevice>(
     let next = next.min(there as u32) % SLOTS;
     let key = key(p);
     let at = sector(key);
-    _ = read(card, &mut f, at, &mut table).await?;
+    _ = read(card, &mut f, at, table).await?;
     let old = table.chunks(ENTRY).position(|e| decode(e).is_some_and(|e| e.0 == key));
     let kept = old.and_then(|i| decode(&table[i * ENTRY..][..ENTRY])).map(|e| e.1).filter(|s| *s < there as u32);
     let slot = kept.unwrap_or(next);
@@ -213,7 +215,7 @@ pub async fn keep<D: BlockDevice>(
         let age = |e: &[u8]| decode(e).map_or(u32::MAX, |e| (slot + SLOTS - e.1 - 1) % SLOTS);
         let i = old.or_else(|| (0..SECTOR / ENTRY).max_by_key(|i| age(&table[i * ENTRY..][..ENTRY])));
         table[i.unwrap_or(0) * ENTRY..][..ENTRY].copy_from_slice(&entry(key, slot));
-        write(card, &mut f, at, &table).await?;
+        write(card, &mut f, at, table).await?;
         write(card, &mut f, 0, &head_with((slot + 1) % SLOTS)).await?;
     }
     card.close(f).await

@@ -20,7 +20,8 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - Find knows eight kinds of places by their words, such as water or toilet. Most have no name and so are in no list; they are read from the pieces of the map around, up to 49 of them, until there are five. Not known: how long that takes on the card. **Fuel is not in the map format,** and would need a new kind there.
   - A `.gpx` file opens from Files as a track with its marked places, no longer just the app. Half a file and noise are refused.
   - The look for walks is one more way to draw the same file. A style for night was not made: **Night** turns the map like everything else.
-  - Memory: 0.9 KB of PSRAM for the names of the marked places.
+  - Measured on the built firmware, for this and the other entries about updates, the map from the internet, the sign-in and the release together: 76 KB more flash and 6.1 KB of PSRAM. The image in a slot: 385 KB stay free, 533 in a release, 315 with `cellular`, 52 with `bluetooth`. PSRAM beside the reserve: 42 KB stay free, 26 with `bluetooth`.
+  - **The firmware with `cellular` cannot be built with it:** its PSRAM was full to 144 bytes before, and 5.9 KB are missing now. Open.
 - **The page Wi-Fi can tell a network that wants a sign-in on a web page.** Only when its owner asks: a tap on the network that is joined, or **Test network**. Guide: [Wi-Fi](guide/wifi.md#a-network-that-leads-to-a-web-page). **Not tried on a device or in such a network.**
   - It asks for the project's page without encryption. If the answer leads to the same page with encryption, this is the Internet; anything else is somebody in between. That the real page answers so was seen once from a PC.
   - There is no browser, so it says what helps: a phone's hotspot, or the device's address for whoever runs the network. A network that anybody can join says **Connected, test?** until then.
