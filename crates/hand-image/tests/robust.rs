@@ -108,7 +108,7 @@ fn regress_few_bytes_many_pixels() {
         b.extend([0, 1]);
         decode(&b, 200 * 1024, &mut Capture::default(), Feed::All).result
     };
-    let too_many = Err(Error::Unsupported(hand_image::Unsupported::Dimensions));
+    let too_many = Err(Error::Unsupported(hand_image::Unsupported::Pixels));
     for (bits, coding) in [(8, 1), (4, 2)] {
         assert_eq!(bmp(29_957, 32_512, bits, coding), too_many);
         assert_eq!(bmp(8192, 4097, bits, coding), too_many);

@@ -3,8 +3,8 @@
 //! Arena: `3 × width` bytes (one RGB row).
 
 use crate::{
-    Arena, ByteSource, Error, Flow, Format, Frame, Info, Options, Orient, Rgb, RowSink, Step, View, blend, check_dims,
-    peek, tryp,
+    Arena, ByteSource, Error, Flow, Format, Frame, Info, MAX_PIXELS, Options, Orient, Rgb, RowSink, Step, View, blend,
+    check_dims, peek, tryp,
 };
 
 pub struct Qoi<'a> {
@@ -60,7 +60,7 @@ impl<'a> Qoi<'a> {
         let w = v.u32_be(4).unwrap_or(0);
         let h = v.u32_be(8).unwrap_or(0);
         let ch = v.byte(12);
-        check_dims(w, h)?;
+        check_dims(w, h, MAX_PIXELS)?;
         if ch != 3 && ch != 4 {
             return Err(Error::Corrupt);
         }

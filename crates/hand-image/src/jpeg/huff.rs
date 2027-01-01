@@ -74,22 +74,24 @@ pub(crate) struct BitState {
     n: u32,
     /// A marker was reached; zeros are fed from here on.
     pub(crate) marker: Option<u8>,
+    /// Zero bytes fed since the data ended (the marker or the end of the
+    /// source).
+    pub(crate) fed: u32,
 }
 
 /// MSB-first reader over the entropy-coded data in a view: removes byte
-/// stuffing, stops at markers (feeding zeros), and counts zero bytes fed
-/// past the end of the view.
+/// stuffing, stops at markers and at the end of the view, feeding zeros and
+/// counting them.
 pub(crate) struct Bits<'v> {
     pub(crate) v: View<'v>,
     pub(crate) pos: usize,
     st: BitState,
-    pub(crate) overrun: u32,
     pub(crate) corrupt: bool,
 }
 
 impl<'v> Bits<'v> {
     pub(crate) fn new(v: View<'v>, st: BitState) -> Self {
-        Self { v, pos: 0, st, overrun: 0, corrupt: false }
+        Self { v, pos: 0, st, corrupt: false }
     }
 
     pub(crate) fn state(&self) -> BitState {
@@ -100,6 +102,7 @@ impl<'v> Bits<'v> {
     pub(crate) fn reset(&mut self) {
         self.st.acc = 0;
         self.st.n = 0;
+        self.st.fed = 0;
     }
 
     pub(crate) fn marker(&self) -> Option<u8> {
@@ -116,7 +119,7 @@ impl<'v> Bits<'v> {
             let mut b = 0u8;
             if self.st.marker.is_none() {
                 match self.v.get(self.pos) {
-                    None => self.overrun += 1,
+                    None => self.st.fed = self.st.fed.saturating_add(1),
                     Some(0xFF) => match self.v.get(self.pos + 1) {
                         Some(0) => {
                             self.pos += 2;
@@ -127,10 +130,13 @@ impl<'v> Bits<'v> {
                             self.pos += 1;
                             continue;
                         }
-                        Some(m) => self.st.marker = Some(m),
+                        Some(m) => {
+                            self.st.marker = Some(m);
+                            self.st.fed = 1;
+                        }
                         None => {
                             self.pos += 1;
-                            self.overrun += 1;
+                            self.st.fed = self.st.fed.saturating_add(1);
                         }
                     },
                     Some(x) => {
@@ -138,6 +144,8 @@ impl<'v> Bits<'v> {
                         b = x;
                     }
                 }
+            } else {
+                self.st.fed = self.st.fed.saturating_add(1);
             }
             self.st.acc |= u32::from(b) << (24 - self.st.n);
             self.st.n += 8;
@@ -159,9 +167,9 @@ impl<'v> Bits<'v> {
         v
     }
 
-    /// More zero bits were consumed than fed: the data really ended.
+    /// Bits fed after the end of the data were used: it really ended.
     pub(crate) fn overran(&self) -> bool {
-        self.overrun * 8 > self.st.n
+        self.st.fed.saturating_mul(8) > self.st.n
     }
 
     #[inline]

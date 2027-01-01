@@ -58,6 +58,20 @@ pub const MAX_PEEK: usize = 8 * 1024;
 /// Largest width or height accepted by any decoder.
 pub const MAX_DIM: u32 = 32768;
 
+/// Pixels a picture may have. A header can claim any number in a file of a
+/// few bytes, and decoding a real picture near the limit takes long on the
+/// device, so the limit is where real pictures end.
+///
+/// JPEG, 2^28 (268 MP): telephones and medium-format cameras make 200 MP
+/// pictures and panoramas reach about 100 MP. Baseline and progressive have
+/// one limit: shown small, a baseline picture costs the parsing of all its
+/// coefficients and a progressive one less, only the first scan (one code
+/// for each 8 x 8 block).
+pub const MAX_PIXELS_JPEG: u32 = 1 << 28;
+/// The other formats, 100 MP: each pixel goes through the decompressor and
+/// the scaler alone, several times the work a JPEG pixel needs.
+pub const MAX_PIXELS: u32 = 100_000_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Jpeg,
@@ -167,10 +181,12 @@ pub enum Unsupported {
     Layout,
     /// A header unit is larger than [`MAX_PEEK`].
     HeaderTooLarge,
-    /// Width or height 0 or above [`MAX_DIM`], or a run-length coded BMP with more than 32 megapixels.
+    /// Width or height 0 or above [`MAX_DIM`].
     Dimensions,
     /// BMP compression other than none, RLE4/8, bit fields.
     Compression,
+    /// More pixels than [`MAX_PIXELS_JPEG`] or [`MAX_PIXELS`], or a run-length coded BMP with more than 32 megapixels.
+    Pixels,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,15 +280,19 @@ pub(crate) fn reserve(arena: &Arena<'_>, need: usize) -> Result<(), Error> {
     }
 }
 
-/// Check a width and height.
-pub(crate) fn check_dims(w: u32, h: u32) -> Result<(), Error> {
+/// Check a width and height, and that there are at most `most` pixels.
+pub(crate) fn check_dims(w: u32, h: u32, most: u32) -> Result<(), Error> {
     if w == 0 || h == 0 || w > MAX_DIM || h > MAX_DIM {
         Err(Error::Unsupported(Unsupported::Dimensions))
+    } else if w * h > most {
+        // (At most 2^30.)
+        Err(Error::Unsupported(Unsupported::Pixels))
     } else {
         Ok(())
     }
 }
 
+#[cfg_attr(test, allow(clippy::large_enum_variant))] // (the tests' counter)
 enum State<'a> {
     Probe(Option<Arena<'a>>),
     Jpeg(jpeg::Jpeg<'a>),
