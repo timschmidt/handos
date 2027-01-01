@@ -209,7 +209,7 @@ impl Json<'_> {
 }
 
 // Not where `hand-soak` builds this file in.
-#[cfg(all(test, feature = "pc"))]
+#[cfg(all(test, feature = "stage"))]
 mod tests {
     use super::*;
     use crate::value::{self, Kind, kind};

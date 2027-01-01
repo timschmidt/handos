@@ -75,20 +75,23 @@ pub struct Setup {
     /// The stack of the thread in bytes. A program that needs more than three
     /// quarters of it ends with an error. 0 if unknown; then nothing protects it.
     pub stack: usize,
+    /// Bytes that nobody has taken yet, if the memory has an end. A program
+    /// never gets all of them: some pieces Rune cannot do without.
+    pub room: fn() -> usize,
     /// One more module, for tests.
     pub extra: Option<fn() -> Result<Module, ContextError>>,
 }
 
 impl Default for Setup {
     fn default() -> Self {
-        Self { set: Set::default(), keep: false, stack: 64 * 1024, extra: None }
+        Self { set: Set::default(), keep: false, stack: 64 * 1024, room: || usize::MAX, extra: None }
     }
 }
 
 /// Milliseconds that one look can count: a device that slept is not the
 /// program's fault.
 const LOOK_MAX: u64 = 1000;
-/// Bytes that Rune may take beyond the limit for tidying up after an error.
+/// Bytes that Rune may take beyond the limit for tidying up after an error, and that stay free on the device.
 const RESERVE: usize = 64 * 1024;
 /// How many functions may wait at the same time.
 const RUNNING_MAX: usize = 8;
@@ -163,8 +166,8 @@ impl<'a> Shared<'a> {
             granted: Cell::default(),
             can: Cell::new(0),
             run: run.run,
-            out: RefCell::new(vec![0; MESSAGE_MAX]),
-            inbox: RefCell::new(vec![0; MESSAGE_MAX]),
+            out: RefCell::default(),
+            inbox: RefCell::default(),
             number: Cell::new(0),
             replies: RefCell::default(),
             events: RefCell::default(),
@@ -288,6 +291,7 @@ impl<'a> Shared<'a> {
 
     fn message(&self, kind: u16, f: impl FnOnce(&mut Writer<'_>)) -> Result<(), LinkError> {
         let mut out = self.out.borrow_mut();
+        out.resize(MESSAGE_MAX, 0);
         let mut w = Writer::new(&mut out);
         f(&mut w);
         self.post(kind, &[w.done().ok_or(LinkError::TooLong)?])
@@ -359,7 +363,11 @@ impl<'a> Shared<'a> {
 
     /// Sorts everything that has come. True if there was something.
     fn receive(&self) -> bool {
+        if !self.port.link().has_news() {
+            return false;
+        }
         let mut inbox = self.inbox.borrow_mut();
+        inbox.resize(MESSAGE_MAX, 0);
         let mut any = false;
         loop {
             let (kind, len) = match self.port.link().receive(&mut inbox) {
@@ -761,28 +769,25 @@ fn code(f: &Value) -> Option<Hash> {
     Some(f.borrow_ref::<rune::runtime::Function>().ok()?.type_hash())
 }
 
-/// What compiling and running needs besides the program.
-struct Language {
-    context: rune::Context,
-    runtime: Arc<RuntimeContext>,
+/// What compiling needs besides the program.
+fn language(setup: Setup) -> Result<rune::Context, String> {
+    modules::context(setup.set, setup.extra).map_err(|e| e.to_string())
 }
 
-impl Language {
-    fn new(setup: Setup) -> Result<Self, String> {
-        let context = modules::context(setup.set, setup.extra).map_err(|e| e.to_string())?;
-        let runtime = context.runtime().map_err(|e| e.to_string())?;
-        let runtime = Arc::try_new(runtime).map_err(|e| e.to_string())?;
-        Ok(Self { context, runtime })
-    }
+/// What running needs of it: tables of 150 KB, which only take room while
+/// something is compiled. To make them is quick.
+fn runtime(context: &rune::Context) -> Result<Arc<RuntimeContext>, String> {
+    Arc::try_new(context.runtime().map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 /// Runs programs until the end of time, or as [`Port::is_over`] says.
 pub fn serve(port: &dyn Port, setup: Setup) {
     env::stack(setup.stack);
+    env::room(setup.room);
     let mut inbox = vec![0; MESSAGE_MAX];
     _ = port.link().send(from_rune::READY, &[&hand_rune_abi::VERSION.to_le_bytes()]);
     port.wake();
-    let mut kept = if setup.keep { Language::new(setup).ok() } else { None };
+    let mut kept = if setup.keep { language(setup).ok() } else { None };
     loop {
         match port.link().receive(&mut inbox) {
             Ok(Some((to_rune::RUN, len))) => {
@@ -808,7 +813,7 @@ pub fn serve(port: &dyn Port, setup: Setup) {
 }
 
 /// Runs one program from the start to its end. True if it ended well.
-fn run_one(port: &dyn Port, setup: Setup, kept: &mut Option<Language>, run: &Run<'_>) -> bool {
+fn run_one(port: &dyn Port, setup: Setup, kept: &mut Option<rune::Context>, run: &Run<'_>) -> bool {
     let shared = Shared::new(port, run);
     let working = env::Working::new(&shared);
     let good = start(&shared, setup, kept, run).is_ok();
@@ -819,33 +824,47 @@ fn run_one(port: &dyn Port, setup: Setup, kept: &mut Option<Language>, run: &Run
     good || shared.halted.get() == Some(Trouble::Stopped)
 }
 
-fn start(s: &Shared<'_>, setup: Setup, kept: &mut Option<Language>, run: &Run<'_>) -> Result<(), Failed> {
+fn start(s: &Shared<'_>, setup: Setup, kept: &mut Option<rune::Context>, run: &Run<'_>) -> Result<(), Failed> {
     let begin = s.port.now();
-    let defect = |e: &dyn core::fmt::Display| {
-        if s.halted.get() == Some(Trouble::Stopped) {
-            return Failed;
+    // Who has no more time gets no memory either: then the time is the reason.
+    let over = || {
+        let (trouble, text) = condemned(s.halted.get(), false, false)?;
+        if trouble != Trouble::Stopped {
+            s.problem(&Problem { trouble, file: run.file, text, ..Problem::default() });
         }
-        s.problem(&Problem { trouble: Trouble::Defect, text: cut(&e.to_string(), 500), ..Problem::default() });
-        Failed
+        Some(Failed)
+    };
+    let defect = |e: &dyn core::fmt::Display| {
+        over().unwrap_or_else(|| {
+            s.problem(&Problem { trouble: Trouble::Defect, text: cut(&e.to_string(), 500), ..Problem::default() });
+            Failed
+        })
     };
     let before = env::memory().0;
     if kept.is_none() {
         s.preparing.set(true);
-        *kept = Some(Language::new(setup).map_err(|e| defect(&e))?);
+        *kept = Some(language(setup).map_err(|e| defect(&e))?);
         s.preparing.set(false);
     }
     let Some(language) = kept.as_ref() else { return Err(Failed) };
-    let runtime = language.runtime.clone();
     let empty = env::memory().0;
 
+    let most = (run.memory as usize).min((setup.room)().saturating_sub(RESERVE));
     env::limit(Some(run.memory as usize));
+    env::leave(RESERVE);
     _ = env::was_refused();
     s.fresh_watch();
     let mut uses = Uses::new();
-    let unit = compile(s, &language.context, &mut uses, run);
+    let unit = compile(s, language, &mut uses, run, most / 1024);
     env::limit(None);
     let unit = unit?;
-    let program = env::memory().0.saturating_sub(empty);
+    let (used, peak) = env::memory();
+    let program = used.saturating_sub(empty);
+    s.preparing.set(true);
+    let runtime = runtime(language);
+    s.preparing.set(false);
+    s.fresh_watch();
+    let runtime = runtime.map_err(|e| defect(&e))?;
     if !setup.keep {
         // The runtime alone needs a sixth of it.
         *kept = None;
@@ -877,7 +896,6 @@ fn start(s: &Shared<'_>, setup: Setup, kept: &mut Option<Language>, run: &Run<'_
         warned: false,
     };
     let [view, main, wake] = ["view", "main", "wake"].map(|n| e.function(n));
-    let (used, peak) = env::memory();
     s.message(from_rune::COMPILED, |w| {
         let c = Compiled {
             run: s.run,
@@ -892,6 +910,11 @@ fn start(s: &Shared<'_>, setup: Setup, kept: &mut Option<Language>, run: &Run<'_
     })
     .map_err(|_| Failed)?;
     env::limit(Some((run.memory as usize).saturating_sub(program)));
+    env::leave(RESERVE);
+    // Also before it begins.
+    if let Some(failed) = over() {
+        return Err(failed);
+    }
 
     let result = match (run.purpose, view, main, wake) {
         (Purpose::Check, ..) => Ok(()),
@@ -918,7 +941,14 @@ fn start(s: &Shared<'_>, setup: Setup, kept: &mut Option<Language>, run: &Run<'_
     result
 }
 
-fn compile(s: &Shared<'_>, context: &rune::Context, uses: &mut Uses, run: &Run<'_>) -> Result<Arc<Unit>, Failed> {
+/// `most`: the KB that it may take.
+fn compile(
+    s: &Shared<'_>,
+    context: &rune::Context,
+    uses: &mut Uses,
+    run: &Run<'_>,
+    most: usize,
+) -> Result<Arc<Unit>, Failed> {
     let out = |e: rune::alloc::Error| {
         _ = env::was_refused();
         env::limit(None);
@@ -968,9 +998,10 @@ fn compile(s: &Shared<'_>, context: &rune::Context, uses: &mut Uses, run: &Run<'
         s.problem(&Problem { trouble, file: run.file, text, ..Problem::default() });
         return Err(Failed);
     }
-    if full {
-        let kb = run.memory / 1024;
-        let text = format!("The program is too large: compiling needs more than {kb} KB");
+    // One large piece can also find no place while there is still room in small ones.
+    let no_place = |d: &Diagnostic| matches!(d, Diagnostic::Fatal(f) if f.to_string().starts_with("Failed to allocate"));
+    if full || found.diagnostics().iter().any(no_place) {
+        let text = format!("The program is too large: compiling needs more than {most} KB");
         s.problem(&Problem { trouble: Trouble::Memory, file: run.file, text: &text, ..Problem::default() });
         return Err(Failed);
     }

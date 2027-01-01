@@ -8,9 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const RUNE: &str = "crates/hand-rune";
+pub const RUNE: &str = "crates/hand-rune";
 /// The compiler that Rune needs, as `crates/hand-rune/rust-toolchain.toml` has it.
-const RUNE_NEEDS: &str = "1.100.0";
+pub const RUNE_NEEDS: &str = "1.100.0";
 
 /// Runs each cargo command in its folder and goes on after a failure, so that one run tells everything.
 /// Lets a release be built without the owner's key: for looking at, never for a device (fw/src/update.rs).

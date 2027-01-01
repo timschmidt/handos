@@ -18,13 +18,13 @@ use core::{
     cell::{Cell, UnsafeCell},
     fmt::Write,
     panic::PanicInfo,
-    ptr::{self, NonNull},
+    ptr,
 };
 use hand_rune_abi::{
     VERSION,
     image::{Header, MAGIC, Start},
 };
-use rlsf::Tlsf;
+use hand_rune::heap::Heap;
 
 #[used]
 #[unsafe(link_section = ".header")]
@@ -47,27 +47,25 @@ static SENSOR: [u8; include_bytes!("../../crates/hand-board/firmware/BHI260AP.fw
 
 /// All of Rune's memory. Rune may ask for thousands of small pieces for one
 /// line of a program, so taking and giving back must be quick.
-struct Heap(UnsafeCell<Tlsf<'static, u32, u32, 20, 32>>);
+struct Memory(UnsafeCell<Heap>);
 // SAFETY: one thread runs this image.
-unsafe impl Sync for Heap {}
+unsafe impl Sync for Memory {}
 
 #[global_allocator]
-static HEAP: Heap = Heap(UnsafeCell::new(Tlsf::new()));
+static HEAP: Memory = Memory(UnsafeCell::new(Heap::new()));
 
-// SAFETY: rlsf keeps the rules, and nobody enters it twice at once.
-unsafe impl GlobalAlloc for Heap {
+// SAFETY: `Heap` keeps the rules, and nobody enters it twice at once.
+unsafe impl GlobalAlloc for Memory {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        unsafe { (*self.0.get()).allocate(l) }.map_or(ptr::null_mut(), NonNull::as_ptr)
+        unsafe { (*self.0.get()).take(l) }
     }
 
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        unsafe { (*self.0.get()).deallocate(NonNull::new_unchecked(p), l.align()) }
+        unsafe { (*self.0.get()).give(p, l) }
     }
 
     unsafe fn realloc(&self, p: *mut u8, old: Layout, size: usize) -> *mut u8 {
-        // SAFETY: the caller promises that the new size is a valid one.
-        let new = unsafe { Layout::from_size_align_unchecked(size, old.align()) };
-        unsafe { (*self.0.get()).reallocate(NonNull::new_unchecked(p), new) }.map_or(ptr::null_mut(), NonNull::as_ptr)
+        unsafe { (*self.0.get()).change(p, old, size) }
     }
 }
 
@@ -96,13 +94,11 @@ extern "C" fn entry(start: &'static Start) -> ! {
     STARTED.0.set(Some(start));
     // SAFETY: HandOS gives the block to this image alone.
     unsafe {
-        let block = ptr::slice_from_raw_parts_mut(start.heap, start.heap_bytes as usize);
-        if let Some(block) = NonNull::new(block) {
-            (*HEAP.0.get()).insert_free_block_ptr(block);
-        }
+        (*HEAP.0.get()).start(start.heap, start.heap_bytes as usize);
         // SAFETY: the contract of RUNE-ABI.md, and this is the only thread.
         // Keeping the language takes 1.3 MB and saves 0.7 s at each start.
-        hand_rune::device::serve(start, hand_rune::Setup { keep: true, ..Default::default() });
+        let room = || (*HEAP.0.get()).free();
+        hand_rune::device::serve(start, hand_rune::Setup { keep: true, room, ..Default::default() });
     }
     rest(start)
 }

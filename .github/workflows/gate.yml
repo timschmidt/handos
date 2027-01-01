@@ -79,6 +79,7 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add i686-unknown-linux-musl
+          rustup toolchain install 1.100.0 --profile minimal --target i686-unknown-linux-musl
       - name: Programs that tests compare with
         run: |
           sudo apt-get update -q
