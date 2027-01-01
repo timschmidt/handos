@@ -1420,6 +1420,8 @@ strings! {
     finish_no_card: &'static str = "There is no card. The track waits for one until HandOS is switched off.",
     reading: &'static str = "Reading…",
     my_places: &'static str = "Places",
+    // After a distance and a direction: "1.2 km NE of the map's middle".
+    from_middle: &'static str = "of the map's middle",
     place_tabs: [&'static str; 2] = ["Places", "Tracks"],
     save_place: &'static str = "Save place…",
     new_place: &'static str = "New place",

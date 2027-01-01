@@ -122,6 +122,24 @@ fn what_is_near_is_found_by_its_kind() {
     assert_eq!(hits(&mut s, "dr"), []);
 }
 
+/// Without GPS the rows say how far it is from the middle of the map, so that
+/// two places of one name can be told apart.
+#[test]
+fn a_place_says_where_it_is_from_the_map() {
+    let mut s = boot(vec![village::build()]);
+    play(&mut s, "open maps; wait 300");
+    let middle = s.stage.sys.map_place().0.lat_lon();
+    play(&mut s, "open find; type old m; wait 300");
+    let mut found = Vec::new();
+    s.stage.sys.find("old m", &mut |h| found.push(h.detail.to_string()));
+    play(&mut s, "key enter; wait 300");
+    let far = hand_map::geo::distance_mm(middle, s.stage.sys.map_place().0.lat_lon()) / 1000;
+    let [row] = &found[..] else { panic!("{found:?}") };
+    let (metres, rest) = row.split_once(" m ").unwrap();
+    assert!(metres.parse::<u64>().unwrap().abs_diff(u64::from(far)) < 8, "{row}, {far} m");
+    assert!(rest.ends_with(" of the map's middle"), "{row}");
+}
+
 /// The same place in the three ways that people write it.
 #[test]
 fn a_position_is_written_as_its_owner_wants() {

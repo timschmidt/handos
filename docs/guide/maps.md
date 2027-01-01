@@ -23,7 +23,7 @@ If there is no card, or no map on it, Maps says so and still shows your position
 
 ## Maps
 
-Drag to move the map. It stops a little beyond the edge of the maps on the card. The buttons at the upper right come closer and go further away, and so do the keys `O` and `I`. The magnifier finds a place by its name; the name itself comes first, then longer ones that begin like it.
+Drag to move the map. It stops a little beyond the edge of the maps on the card. The buttons at the upper right come closer and go further away, and so do the keys `O` and `I`. The magnifier finds a place by its name; the name itself comes first, then longer ones that begin like it. Under each name is how far it is and in which direction: from you, if GPS knows where that is, or else from the middle of the map.
 
 It also finds what is near you without a name. Type “water”, “toilet”, “food”, “hotel”, “hospital”, “shop”, “station” or “peak”, or the first three letters of it: the nearest five within some 3 km come first. That needs a map file on the card. Filling stations are not in the maps, so they cannot be found.
 

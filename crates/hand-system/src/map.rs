@@ -1043,19 +1043,21 @@ impl Finder for Map<'_> {
             // The old results stay out: they belong to other words.
             *s = Search { what: what.into(), done: what.is_empty(), found: [None; FOUND] };
         }
-        let far = |to: LatLon, or: Str<40>| -> Str<40> {
-            match self.fix {
-                Some(me) => {
-                    let metres = distance_mm(me.at, to) / 1000;
-                    let way = EN.compass[(usize::from(bearing(me.at, to)) + 2250) / 4500 % 8];
-                    if metres < 1000 {
-                        text!("{metres} m {way}")
-                    } else {
-                        text!("{}.{} km {way}", metres / 1000, metres / 100 % 10)
-                    }
-                }
-                None => or,
+        let between = |me: LatLon, to: LatLon| -> Str<40> {
+            let metres = distance_mm(me, to) / 1000;
+            let way = EN.compass[(usize::from(bearing(me, to)) + 2250) / 4500 % 8];
+            if metres < 1000 {
+                text!("{metres} m {way}")
+            } else {
+                text!("{}.{} km {way}", metres / 1000, metres / 100 % 10)
             }
+        };
+        let far = |to: LatLon, or: Str<40>| self.fix.map_or(or, |me| between(me.at, to));
+        // Streets share their names. Without a position the map is what one
+        // sees, and the search began at its middle.
+        let found_at = |to: LatLon, or: Str<40>| match (self.fix, self.place) {
+            (None, Some(p)) => text!("{} {}", between(p.0.lat_lon(), to), EN.from_middle),
+            _ => far(to, or),
         };
         if let Some(p) = grid_place(what) {
             hit(Hit {
@@ -1071,12 +1073,12 @@ impl Finder for Map<'_> {
         }
         for f in s.found.iter().flatten() {
             if f.id >= NEAR {
-                let detail = far(f.at, EN.maps.into());
+                let detail = found_at(f.at, EN.maps.into());
                 hit(Hit { kind: Kind::Place, id: f.id, title: f.name.as_str().into(), detail });
                 continue;
             }
             let map = self.maps.0[f.id as usize >> 28 & (MAPS - 1)].map_or(Str::new(), |m| m.name.as_str().into());
-            let detail = far(f.at, map);
+            let detail = found_at(f.at, map);
             hit(Hit { kind: Kind::Place, id: f.id, title: f.name.as_str().into(), detail });
         }
     }

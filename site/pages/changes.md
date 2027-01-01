@@ -8,6 +8,9 @@ This is the short form. The [log for developers](../../docs/STATUS.md) has every
 
 - **On the page [Try it](../try/try.html) ghosting is a choice:** a switch under the device shows every picture clean, and the browser remembers it.
 - **Maps of whole regions with two commands:** `cargo xtask maps get michigan` downloads and builds one, `cargo xtask maps send michigan` copies it onto the card. Michigan has 191 MB.
+- **Backups onto the card, and back again.** One each night, or at once. On the device one came by itself, and going back to one worked.
+- **Files of another computer by SFTP,** both ways, in the terminal. On the device, with a server in the same network.
+- **Find says how far away a place is,** from you or from the middle of the map.
 - **Music shows the words of a song,** puts songs into playlists, and plays them slower or faster with the same pitch. In the simulator; nobody has listened to it on the device.
 - **Some twenty faults of the music player are mended,** in what it reads from a card and in the decoders. Its library reads all tags once more the next time it looks for music.
 
