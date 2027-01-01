@@ -272,6 +272,45 @@ fn a_power_cut_leaves_whole_programs() {
     }
 }
 
+/// A copy without its text was there for good, and an app that the owner refused was in the list of theirs.
+#[test]
+fn a_power_cut_leaves_no_half_copy_and_nothing_refused() {
+    for steps in 0..12 {
+        let disk = Disk::new();
+        let mut s = boot(&disk);
+        let id = s.stage.sys.create_program("Mine", "// mine\n").unwrap();
+        s.stage.sys.receive_program(&TIDES).unwrap();
+        disk.store.cut_after(Some(steps));
+        if steps % 2 == 0 {
+            s.stage.sys.duplicate_program(id);
+        } else {
+            s.stage.sys.keep_parcel(false);
+        }
+        drop(s);
+        disk.store.cut_after(None);
+        let mut s = boot(&disk);
+        let all: Vec<_> = (0..s.stage.sys.programs()).map(|i| s.stage.sys.program(i).unwrap()).collect();
+        for p in all {
+            assert!(p.name.starts_with("Mine"), "{} after {steps}", p.name);
+            assert_eq!(text(&mut s, p.id), "// mine\n", "after {steps}");
+        }
+    }
+}
+
+/// It went to the trash while it waited, and comes back as one that was decided on.
+#[test]
+fn a_refused_app_comes_back_out_of_the_trash() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    let id = s.stage.sys.receive_program(&TIDES).unwrap();
+    s.stage.sys.keep_parcel(false);
+    assert_eq!((s.stage.sys.programs(), s.stage.sys.parcel().is_none()), (0, true));
+    assert!(s.stage.sys.restore_program(id));
+    drop(s);
+    let s = boot(&disk);
+    assert_eq!((s.stage.sys.programs(), s.stage.sys.parcel().is_none()), (1, true));
+}
+
 const TIDES: Arrival<'_> = Arrival {
     name: "Tides",
     source: "// Tide clock\n",

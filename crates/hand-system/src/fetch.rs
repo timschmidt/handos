@@ -38,6 +38,7 @@ use hand_net::{Apart, Certificate, Error};
 use hand_ui::{Str, text};
 
 use crate::Work;
+use crate::folder::short;
 
 /// Files of the server's list that are offered.
 pub const SOURCES: usize = 24;
@@ -378,6 +379,18 @@ impl Downloads {
 
     pub(crate) fn job_of(&self, file: &str) -> Option<&Job> {
         self.jobs().find(|j| j.file == file)
+    }
+
+    /// Whether a download goes on with this file of its folder, or, without a name, with the folder. Names are as Files
+    /// shows them.
+    pub(crate) fn needs(&self, name: Option<&str>) -> bool {
+        let is_its = |j: &Job, name: &str| {
+            [PART, NOTED].iter().any(|end| {
+                let own: Path = text!("{}{end}", j.file);
+                short(&own).eq_ignore_ascii_case(name)
+            })
+        };
+        self.jobs().any(|j| name.is_none_or(|name| is_its(j, name)))
     }
 
     pub(crate) fn jobs(&self) -> impl Iterator<Item = &Job> {

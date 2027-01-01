@@ -3,7 +3,7 @@
 
 use hand_apps::Id;
 use hand_apps::services::Maps as _;
-use hand_apps::services::{Permission, Programs as _, RunState};
+use hand_apps::services::{Files as _, NameFault, Permission, Programs as _, RunState};
 use hand_map::pmtiles::HEADER_LEN;
 use hand_rune_abi::host::Asked;
 use hand_sim::card::Card;
@@ -239,6 +239,23 @@ fn a_whole_map_comes_over_a_bad_line_and_a_power_cut() {
     assert_eq!(s.stage.shell.screen(), Id::MapAreas);
     until(&mut s, "beginning", |s| s.stage.sys.area(0).is_some_and(|a| a.loading.is_some_and(|p| p > 10)));
     assert!(s.stage.sys.map_place().1 > 0);
+    // In Files nobody takes away what the download still needs.
+    play(&mut s, "open files; wait 300");
+    let find = |s: &Sim<Real>, name: &str| {
+        (0..s.stage.sys.files())
+            .find(|i| s.stage.sys.file(*i).unwrap().name == *name)
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    for name in ["Maps", "Ferrow lake.hmap.part", "Ferrow lake.hmap.note"] {
+        let i = find(&s, name);
+        let sys = &mut s.stage.sys;
+        assert_eq!((sys.trash_file(i), sys.rename_file(i, "other")), (None, Err(NameFault::Busy)), "{name}");
+        assert!(!sys.pick_up(i, false), "{name}");
+        if name == "Maps" {
+            sys.enter_folder(i);
+            s.wait(300);
+        }
+    }
     // The settings are written after a moment; then the power goes.
     s.wait(3000);
     drop(s);
@@ -249,6 +266,10 @@ fn a_whole_map_comes_over_a_bad_line_and_a_power_cut() {
     let mut s = boot(&disk, &card, true);
     assert_eq!(&*s.stage.sys.area(0).unwrap().name, "Ferrow lake");
     until(&mut s, "map", done);
+    play(&mut s, "open files; wait 300");
+    let maps = find(&s, "Maps");
+    assert_eq!(s.stage.sys.rename_file(maps, "Maps"), Ok(()), "free again");
+    s.wait(300);
     let after = server.requests("/Ferrow%20lake.hmap");
     assert_eq!(after.len(), before + 1);
     assert!(after[before].starts_with(char::is_numeric) && !after[before].starts_with("0-"), "{after:?}");

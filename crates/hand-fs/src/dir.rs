@@ -6,7 +6,7 @@ use crate::block::BlockDevice;
 use crate::cache::Kind;
 use crate::chain::Place;
 use crate::unicode::{cp437, fold16, utf16_to_utf8_in_place};
-use crate::volume::{DateTime, FsKind, Volume, rd16, rd32, rd64};
+use crate::volume::{Chain, DateTime, FsKind, Volume, rd16, rd32, rd64};
 use crate::{Error, Result};
 
 /// Maximum UTF-8 length of a name (255 UTF-16 units, 3 bytes each).
@@ -306,6 +306,7 @@ pub(crate) struct EntryInfo {
     pub index: u32,
     pub created: DateTime,
     pub modified: DateTime,
+    /// The short name. On exFAT the hash of the name.
     pub sfn: [u8; 11],
     pub has_lfn: bool,
     /// When it was read, see [`Volume::cut`].
@@ -760,6 +761,18 @@ pub(crate) fn set_checksum(mut sum: u16, e: &[u8; 32], first: bool) -> u16 {
     sum
 }
 
+/// One unit more, in upper case, of the hash of a name on exFAT.
+fn name_hash(h: u16, up: u16) -> u16 {
+    up.to_le_bytes().iter().fold(h, |h, b| h.rotate_right(1).wrapping_add(u16::from(*b)))
+}
+
+/// On exFAT this is in [`EntryInfo::sfn`].
+pub(crate) fn name_of_hash(h: u16) -> [u8; 11] {
+    let mut s = [0; 11];
+    s[..2].copy_from_slice(&h.to_le_bytes());
+    s
+}
+
 fn exfat_ts(dt: &DateTime) -> u32 {
     let (d, t) = dt.to_fat();
     (u32::from(d) << 16) | u32::from(t)
@@ -1197,6 +1210,11 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             let mut names = 0usize;
             let mut ok = true;
             let mut n = 0u8;
+            // A set that another system put across two sectors, with its size in the second, may have been parted by a
+            // power cut: an old slot and a new one, each whole. The hash of the name vouches for it then, not the
+            // checksum. Our own never lie like that, see [`FreeTrack`].
+            let parted = here.off % 512 == 480;
+            let (mut hash, mut want) = (0, 0);
             while n < sec {
                 if pos.cluster == END {
                     ok = false;
@@ -1217,6 +1235,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                     0xC0 if n == 0 => {
                         let nl = usize::from(s[3]);
                         sink.set_len(nl);
+                        want = rd16(&s, 4);
                         stream = Some((s[1], nl, rd64(&s, 8), rd32(&s, 20), rd64(&s, 24)));
                     }
                     0xC1 => {
@@ -1229,6 +1248,11 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                                 }
                                 let take = (nl - at).min(15);
                                 sink.put(at, &u[..take]);
+                                if parted {
+                                    for x in &u[..take] {
+                                        hash = name_hash(hash, self.vol_upcase(*x).await?);
+                                    }
+                                }
                             }
                             names += 1;
                         }
@@ -1241,7 +1265,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             let Some((flags, nl, vdl, first, len)) = stream else {
                 continue;
             };
-            if !ok || sum != expect || nl == 0 || names * 15 < nl {
+            if !ok || (sum != expect && !(parted && hash == want)) || nl == 0 || names * 15 < nl {
                 continue;
             }
             let info = EntryInfo {
@@ -1262,7 +1286,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                     let t = rd32(&e, 12);
                     DateTime::from_fat((t >> 16) as u16, t as u16, e[21])
                 },
-                sfn: [0; 11],
+                sfn: name_of_hash(want),
                 has_lfn: true,
                 cuts: self.cuts,
             };
@@ -1699,17 +1723,24 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     // ------------------------------------------------------ mutation
 
     /// Count clusters of a directory chain and return the last one.
+    ///
+    /// On exFAT the folder's length counts, if it has one. Its links can lead to one cluster more, if the power went
+    /// while it became longer: an empty one, and whatever is put behind that nobody finds.
     async fn dir_last_cluster(&mut self, spec: &DirSpec) -> Result<(u32, u32), D::Error> {
+        let cnt = (spec.len >> self.g.cbits()).clamp(1, u64::from(self.g.cluster_count)) as u32;
         if spec.contig {
-            let cnt = (spec.len >> self.g.cbits()).clamp(1, u64::from(self.g.cluster_count)) as u32;
             let last = spec.first.wrapping_add(cnt - 1);
             if !self.g.valid_cluster(spec.first) || !self.g.valid_cluster(last) {
                 return Err(Error::Corrupt);
             }
             return Ok((last, cnt));
         }
+        let most = if self.g.is_exfat() { cnt } else { u32::MAX };
         let mut p = Place::start(spec.first);
         loop {
+            if p.idx + 1 == most {
+                return Ok((p.cluster, most));
+            }
             match self.fat_get(p.cluster).await? {
                 crate::volume::Link::Next(n) if p.step(n) => {}
                 crate::volume::Link::End => return Ok((p.cluster, p.idx + 1)),
@@ -1738,9 +1769,6 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         }
         let new = self.alloc_cluster(last + 1, !spec.contig).await?;
         self.zero_cluster(new, false).await?;
-        // The new cluster's own link must be on the card before the link to it: with only the second the folder
-        // would run into a free cluster.
-        self.cache.flush_kinds(&mut self.dev, false).await?;
         if self.g.is_exfat() {
             if spec.contig && new != last + 1 {
                 // convert the directory to a FAT chain
@@ -1751,27 +1779,53 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 self.fat_set(new, self.g.eoc()).await?;
                 spec.contig = false;
             } else if !spec.contig {
-                self.fat_set(last, new).await?;
+                self.link(last, new).await?;
             }
             spec.len = new_len;
             if spec.self_loc.cluster != END {
                 let contig = spec.contig;
                 let loc = spec.self_loc;
-                let sl = self.loc_next(loc).await?;
-                self.modify_entry(sl, |s| {
-                    s[1] = (s[1] & !2) | 1 | if contig { 2 } else { 0 };
-                    s[8..16].copy_from_slice(&new_len.to_le_bytes());
-                    s[24..32].copy_from_slice(&new_len.to_le_bytes());
-                })
-                .await?;
-                self.exfat_fix_checksum(loc).await?;
+                let mut pair = self.exfat_pair(loc).await?;
+                let s = &mut pair[1];
+                s[1] = (s[1] & !2) | 1 | if contig { 2 } else { 0 };
+                s[8..16].copy_from_slice(&new_len.to_le_bytes());
+                s[24..32].copy_from_slice(&new_len.to_le_bytes());
+                self.exfat_put(loc, &mut pair).await?;
             }
         } else {
-            self.fat_set(last, new).await?;
+            self.link(last, new).await?;
         }
         Ok(new)
     }
 
+    /// The first two slots of the exFAT set at `loc`: of the file, and with its size and clusters.
+    pub(crate) async fn exfat_pair(&mut self, loc: EntryLoc) -> Result<[[u8; 32]; 2], D::Error> {
+        let e = self.raw_at(loc.cluster, loc.off).await?;
+        if e[0] != 0x85 {
+            return Err(Error::Corrupt);
+        }
+        let l = self.loc_next(loc).await?;
+        Ok([e, self.raw_at(l.cluster, l.off).await?])
+    }
+
+    /// Writes them, with the checksum of the set. Everything is read and summed before the first byte changes, so
+    /// nothing comes between the two changes: in one sector they reach the card together.
+    pub(crate) async fn exfat_put(&mut self, loc: EntryLoc, pair: &mut [[u8; 32]; 2]) -> Result<(), D::Error> {
+        let mut sum = set_checksum(set_checksum(0, &pair[0], true), &pair[1], false);
+        let mut l = loc;
+        for k in 1..=pair[0][1] {
+            l = self.loc_next(l).await?;
+            if k > 1 {
+                sum = set_checksum(sum, &self.raw_at(l.cluster, l.off).await?, false);
+            }
+        }
+        pair[0][2..4].copy_from_slice(&sum.to_le_bytes());
+        l = self.loc_next(loc).await?;
+        self.modify_entry(l, |d| d.copy_from_slice(&pair[1])).await?;
+        self.modify_entry(loc, |d| d.copy_from_slice(&pair[0])).await
+    }
+
+    /// Puts the checksum of a set right.
     pub(crate) async fn exfat_fix_checksum(&mut self, loc: EntryLoc) -> Result<(), D::Error> {
         let e = self.raw_at(loc.cluster, loc.off).await?;
         if e[0] != 0x85 {
@@ -1793,9 +1847,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         let mut h: u16 = 0;
         for u in name.encode_utf16() {
             let up = self.vol_upcase(u).await?;
-            for b in up.to_le_bytes() {
-                h = (if h & 1 != 0 { 0x8000u16 } else { 0 }).wrapping_add(h >> 1).wrapping_add(u16::from(b));
-            }
+            h = name_hash(h, up);
         }
         Ok(h)
     }
@@ -1821,7 +1873,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             index: plan.pos.index,
             created: ne.created,
             modified: ne.modified,
-            sfn: plan.sfn,
+            sfn: if self.g.is_exfat() { name_of_hash(plan.hash) } else { plan.sfn },
             has_lfn: self.g.is_exfat() || plan.need > 1,
             cuts: self.cuts,
         })
@@ -1947,6 +1999,10 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 return Err(Error::Corrupt);
             }
             let loc = Self::loc_of(&p, &plan.spec);
+            // No cut may leave an entry behind the folder's old end mark: the next new file would remove that.
+            if p.off == 0 && self.cache.folder_above(self.pos_lba(p.cluster, 0)) {
+                self.cache.flush(&mut self.dev).await?;
+            }
             if k == if plan.exfat { 0 } else { plan.need - 1 } {
                 main = loc;
             }
@@ -1968,19 +2024,26 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             self.single.iter_mut().filter(|c| **c == info.first_cluster).for_each(|c| *c = 0);
         }
         let exfat = self.g.is_exfat();
+        let gone = |e: &mut [u8]| {
+            if exfat {
+                e[0] &= 0x7F;
+            } else {
+                e[0] = 0xE5;
+            }
+        };
+        let sector = |l: EntryLoc| (l.cluster, l.off / 512);
+        if sector(info.start) != sector(info.main) {
+            // The entry that counts goes first. If the power went when only the parts of its long name were gone, the
+            // file would be there under its short one.
+            self.modify_entry(info.main, gone).await?;
+            self.cache.flush(&mut self.dev).await?;
+        }
         let mut l = info.start;
         for k in 0..info.count {
             if k > 0 {
                 l = self.loc_next(l).await?;
             }
-            self.modify_entry(l, |e| {
-                if exfat {
-                    e[0] &= 0x7F;
-                } else {
-                    e[0] = 0xE5;
-                }
-            })
-            .await?;
+            self.modify_entry(l, gone).await?;
         }
         Ok(())
     }
@@ -2048,7 +2111,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 Ok(())
             }
             Err(e) => {
-                let _ = self.free_chain(c, Some(1), None).await;
+                let _ = self.free_chain(c, Chain::Row(1), None).await;
                 Err(e)
             }
         }
@@ -2066,22 +2129,29 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         if info.is_dir() && !self.dir_is_empty(&info).await? {
             return Err(Error::DirectoryNotEmpty);
         }
-        self.delete_entry(&info).await?;
+        self.remove_entry(&info).await
+    }
+
+    pub(crate) async fn remove_entry(&mut self, info: &EntryInfo) -> Result<(), D::Error> {
+        // Somebody may have it open, and have written what is not in the entry yet.
+        self.cut();
+        self.delete_entry(info).await?;
         // The entry must be gone on disk before its clusters can be reused.
         self.cache.flush(&mut self.dev).await?;
-        self.free_entry_clusters(&info).await
+        self.free_entry_clusters(info).await
     }
 
     pub(crate) async fn free_entry_clusters(&mut self, info: &EntryInfo) -> Result<(), D::Error> {
         if info.first_cluster == 0 {
             return Ok(());
         }
-        let contig = if self.g.is_exfat() && info.contig {
-            Some(u32::try_from(info.size.div_ceil(u64::from(self.g.cluster_bytes()))).unwrap_or(u32::MAX))
-        } else {
-            None
+        let size = u32::try_from(info.size.div_ceil(u64::from(self.g.cluster_bytes()))).unwrap_or(u32::MAX);
+        let chain = match self.g.is_exfat() {
+            true if info.contig => Chain::Row(size),
+            true => Chain::Links(size.max(1)),
+            false => Chain::Links(u32::MAX),
         };
-        self.free_chain(info.first_cluster, contig, None).await
+        self.free_chain(info.first_cluster, chain, None).await
     }
 }
 

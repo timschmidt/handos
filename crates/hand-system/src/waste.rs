@@ -17,7 +17,7 @@ use crate::dictaphone::MARKS_FILE;
 use crate::folder::{Path, below};
 use core::fmt::Write as _;
 use hand_apps::services::{DateTime, Day, Moment, Thrown, Waste, day_number};
-use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, OpenMode, Volume};
+use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, OpenMode, Removal, Volume};
 use hand_ui::{Str, text};
 
 pub const FOLDER: &str = "/.handos/trash";
@@ -41,6 +41,8 @@ const DEEP: usize = 12;
 /// lead in circles.
 const AT_ONCE: usize = 24;
 const COUNTED: u32 = 50_000;
+/// Steps of a deletion, each some 20 ms, before the page says that it goes on.
+const LONG: u16 = 20;
 /// Looks into a folder of the trash that begins with deleted entries. Each may take some 40 ms.
 const LOOKS: u8 = 20;
 
@@ -120,6 +122,11 @@ pub struct Bin {
     /// There were more of them.
     again: bool,
     emptying: bool,
+    /// How far something is that goes for good, and the steps of the present order.
+    removal: Removal,
+    steps: u16,
+    /// [`Bin::burn`] has begun; whether marks lie beside what goes.
+    burning: Option<bool>,
     today: Option<Day>,
     /// Another one whenever the list is another.
     revision: u32,
@@ -363,6 +370,17 @@ async fn free_number<D: BlockDevice>(card: &mut Volume<'_, D>, e: &mut DirEntry)
     Ok(free)
 }
 
+/// A step of deleting `path` for good, with all that is in it. These are fields of [`Bin`].
+async fn clear<D: BlockDevice>(
+    card: &mut Volume<'_, D>,
+    e: &mut DirEntry,
+    path: &str,
+    (removal, buf, steps): (&mut Removal, &mut [u8], &mut u16),
+) -> Result<(), Error<D::Error>> {
+    *steps = steps.saturating_add(1);
+    card.remove_tree_step(removal, path, buf, e).await.map(|_| ())
+}
+
 impl Bin {
     #[must_use]
     pub const fn new() -> Self {
@@ -380,6 +398,9 @@ impl Bin {
             doomed_len: 0,
             again: false,
             emptying: false,
+            removal: Removal::START,
+            steps: 0,
+            burning: None,
             today: None,
             revision: 0,
             count: None,
@@ -400,6 +421,7 @@ impl Bin {
         (self.len, self.more, self.orders, self.sweep, self.count) = (0, false, [None; QUEUE], None, None);
         (self.doomed_len, self.emptying, self.today, self.next) = (0, false, None, 1);
         (self.card, self.due, self.refused) = (self.card.wrapping_add(1), there, None);
+        (self.removal, self.steps, self.burning) = (Removal::START, 0, None);
         self.revision += 1;
     }
 
@@ -427,6 +449,12 @@ impl Bin {
         let left = |at: Moment| (DAYS - self.today.unwrap_or(at.day).saturating_sub(at.day)).clamp(0, DAYS) as u8;
         let since = t.since.map(|at| (at, left(at)));
         Some(Thrown { what: t.what, id: self.id(t.n), title: t.name, private: false, since })
+    }
+
+    /// Something goes for good, and that takes a while.
+    #[must_use]
+    pub fn is_clearing(&self) -> bool {
+        self.steps > LONG
     }
 
     /// Bytes that it takes on the card, as far as they were counted.
@@ -527,6 +555,7 @@ impl Bin {
     }
 
     pub(crate) fn done(&mut self) {
+        self.steps = 0;
         self.orders[0] = None;
         self.orders.rotate_left(1);
     }
@@ -578,11 +607,16 @@ impl Bin {
             self.due |= old || self.more;
         }
         if let Some(n) = self.doomed_len.checked_sub(1).map(|k| self.doomed[k]) {
-            self.doomed_len -= 1;
+            let was = self.is_clearing();
+            let done = self.wipe(card, e, n).await;
+            if matches!(done, Err(Error::Again)) {
+                return Ok(if self.is_clearing() == was { Work::More } else { Work::Changed });
+            }
+            (self.doomed_len, self.steps) = (self.doomed_len - 1, 0);
             // One that cannot be deleted stays where it is, and is not tried
             // again before the next start.
-            self.due |= self.wipe(card, e, n).await.is_ok() && self.again;
-            return Ok(Work::More);
+            self.due |= done.is_ok() && self.again;
+            return Ok(if was { Work::Changed } else { Work::More });
         }
         if core::mem::take(&mut self.due) {
             (self.len, self.more, self.count, self.again) = (0, false, None, false);
@@ -730,17 +764,33 @@ impl Bin {
         Ok(())
     }
 
+    /// Whether [`Bin::burn`] has begun: what it deletes may not be found any more.
+    pub(crate) fn is_burning(&self) -> bool {
+        self.burning.is_some()
+    }
+
     /// Deletes `e`, which is in `folder` of the order that is next, without the
-    /// trash.
+    /// trash. [`Error::Again`] if there is more to do; `e` does not matter then.
     pub(crate) async fn burn<D: BlockDevice>(
         &mut self,
         card: &mut Volume<'_, D>,
         e: &mut DirEntry,
     ) -> Result<(), Error<D::Error>> {
         let Some(Order::Throw { folder, .. }) = &self.orders[0] else { return Ok(()) };
-        self.paths[0] = below(folder, e.name()).ok_or(Error::NameTooLong)?;
-        let marked = may_have_marks(kind(folder, e.name(), e.is_dir()));
-        card.remove_tree(&self.paths[0], &mut self.path, e).await?;
+        let marked = match self.burning {
+            Some(marked) => marked,
+            None => {
+                self.paths[0] = below(folder, e.name()).ok_or(Error::NameTooLong)?;
+                may_have_marks(kind(folder, e.name(), e.is_dir()))
+            }
+        };
+        self.burning = Some(marked);
+        let done = clear(card, e, &self.paths[0], (&mut self.removal, &mut self.path, &mut self.steps)).await;
+        if matches!(done, Err(Error::Again)) {
+            return done;
+        }
+        self.burning = None;
+        done?;
         if marked {
             match card.remove(&beside(&self.paths[0])).await {
                 Ok(()) | Err(Error::NotFound) => {}
@@ -803,15 +853,15 @@ impl Bin {
         Ok(Some(&self.paths[1]))
     }
 
-    /// Deletes `n` for good.
+    /// Deletes `n` for good. [`Error::Again`] if there is more to do.
     pub(crate) async fn wipe<D: BlockDevice>(
         &mut self,
         card: &mut Volume<'_, D>,
         e: &mut DirEntry,
         n: u32,
     ) -> Result<(), Error<D::Error>> {
-        match card.remove_tree(&home(n), &mut self.path, e).await {
-            Ok(_) | Err(Error::NotFound) => {}
+        match clear(card, e, &home(n), (&mut self.removal, &mut self.path, &mut self.steps)).await {
+            Ok(()) | Err(Error::NotFound) => {}
             Err(e) => return Err(e),
         }
         for file in [marks(n), note(n)] {
@@ -825,7 +875,7 @@ impl Bin {
         Ok(())
     }
 
-    /// One thing less. False when all are gone.
+    /// One thing less, or a step of that. False when all are gone.
     pub(crate) async fn empty_on<D: BlockDevice>(
         &mut self,
         card: &mut Volume<'_, D>,
@@ -836,14 +886,17 @@ impl Bin {
             self.more = false;
             match self.wipe(card, e, n).await {
                 Err(e @ (Error::Io(_) | Error::ReadOnly)) => return Err(e),
+                Err(Error::Again) => {}
                 // A damaged one stays, but not the others.
                 Err(_) => self.take_out(n),
                 Ok(()) => {}
             }
             return Ok(true);
         }
-        if let Err(Error::Io(x)) = card.remove_tree(FOLDER, &mut self.path, e).await {
-            return Err(Error::Io(x));
+        match clear(card, e, FOLDER, (&mut self.removal, &mut self.path, &mut self.steps)).await {
+            Err(Error::Again) => return Ok(true),
+            Err(Error::Io(x)) => return Err(Error::Io(x)),
+            _ => {}
         }
         card.flush().await?;
         // What is left after all shows up again.

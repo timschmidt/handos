@@ -10,6 +10,10 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The bodies of fuzz targets, for `cargo xtask soak`. They need `std`.
+testing = []
+
 [dependencies]
 hand-pim = { path = "../hand-pim" }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }

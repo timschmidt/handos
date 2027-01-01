@@ -30,6 +30,7 @@ pub struct Tools {
     pub gravity: [i32; 3],
     /// What the card did not do.
     pub fault: Option<CardFault>,
+    pub deleting: bool,
     pub tested: Tested,
     /// The test that runs, and what its part says.
     pub testing: Option<Test>,
@@ -125,6 +126,7 @@ impl Tools {
             still: false,
             gravity: [12, -31, 94],
             fault: None,
+            deleting: false,
             tested: Tested::default(),
             testing: None,
             finding: Finding::default(),
@@ -342,6 +344,9 @@ impl Files for Fake {
     }
     fn card_fault(&mut self) -> Option<CardFault> {
         self.tools.fault
+    }
+    fn is_deleting(&self) -> bool {
+        self.tools.deleting
     }
     fn delete_for_good(&mut self) -> bool {
         self.tools.fault.take().is_some()

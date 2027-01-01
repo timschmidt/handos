@@ -6,7 +6,8 @@ mod disk;
 use disk::*;
 use hand_apps::services::{CardFault, Files, FolderState, Waste};
 use hand_fs::host::{FaultyDisk, SparseDisk, block_on};
-use hand_fs::{CacheSlot, MountOptions, OpenMode, Volume};
+use hand_fs::{CacheSlot, FsKind, MountOptions, OpenMode, Volume};
+use hand_system::Work;
 use hand_system::folder::{Folder, Rows};
 use hand_system::listing::NextList;
 
@@ -494,6 +495,76 @@ fn an_id_belongs_to_its_card() {
     f.set_card(false);
     assert!(!f.restore_file(ids[1]));
     assert_eq!((f.trash().things(), f.trash_in("", 0, "keep.txt")), (0, None));
+}
+
+/// A file of many clusters goes in short steps, by each of the ways on which something goes for good, and the page can say
+/// that it takes a while. In one go the interface stood still, and the card was given up after 5 s.
+#[test]
+fn a_long_file_goes_in_short_steps() {
+    let long = [(FsKind::Fat32, 1, 64), (FsKind::ExFat, 1, 64)];
+    for kind in long {
+        let ((), disk) = on(&card(kind), None, async |v| {
+            v.create_dir("/Long").await.unwrap();
+            put(v, "/Long/a.bin", &vec![1; 12_000_000]).await;
+            put(v, "/Long/b", b"b").await;
+            // Now it is not in one piece.
+            let mut f = v.open("/Long/a.bin", OpenMode::ReadWrite).await.unwrap();
+            f.set_position(f.size());
+            v.write(&mut f, &vec![1; 1_000_000]).await.unwrap();
+            v.close(f).await.unwrap();
+        });
+        for way in ["drop", "empty", "old", "full card"] {
+            let ((), disk) = on(&disk.inner, None, async |v| {
+                if way == "full card" {
+                    let mut f = v.open("/fill", OpenMode::CreateNew).await.unwrap();
+                    let room = v.free_bytes().await.unwrap();
+                    v.write(&mut f, &vec![1; room as usize]).await.unwrap();
+                    v.close(f).await.unwrap();
+                }
+            });
+            let first = owners(&state(&disk.inner));
+            let (said, d) = with(&disk.inner, None, at(TODAY), async |f, v| {
+                let mut now = at(TODAY);
+                f.trash_file(index_of(f, "Long")).unwrap();
+                settle(f, v, now).await;
+                match way {
+                    "full card" => assert!(f.delete_for_good()),
+                    "drop" => {
+                        let id = f.trash().get(0).unwrap().id;
+                        assert!(f.trash_mut().drop_for_good(id));
+                    }
+                    "empty" => assert!(f.trash_mut().empty()),
+                    "old" => now = at(TODAY + 31),
+                    _ => {}
+                }
+                let (mut slots, mut next, mut said, mut most) = (slots(), NextList::new(), 0, 0);
+                next.set_slots(&mut slots);
+                loop {
+                    let before = v.device().writes_done;
+                    let work = f.step(v, &mut next, now).await;
+                    most = most.max(v.device().writes_done - before);
+                    if f.is_deleting() {
+                        // Another folder is listed meanwhile.
+                        if f.folder().ends_with("Walks") {
+                            said += 1;
+                        } else {
+                            f.enter_folder(index_of(f, "Walks"));
+                        }
+                    }
+                    if work == Work::Idle {
+                        break;
+                    }
+                }
+                assert!(most <= 40, "{kind:?} {way}: {most} writes in one step");
+                assert!(!f.is_deleting());
+                said
+            });
+            assert!(said > 0, "{kind:?} {way}: nobody was told");
+            let mut rest = first.clone();
+            rest.retain(|k, _| !k.starts_with("/Long"));
+            assert_eq!(owners(&state(&d.inner)), rest, "{kind:?} {way}");
+        }
+    }
 }
 
 /// Whoever waits for it holds it on the stack of the interface.

@@ -64,11 +64,15 @@ impl<'m> NextList<'m> {
 
     /// Empties the place for a list of `who`. False if it has to wait.
     pub(crate) fn begin(&mut self, who: User) -> bool {
-        let may = self.slots.is_some() && (self.of.is_none_or(|o| o == who) || self.front == Some(who));
+        let may = self.may_begin(who);
         if may {
             (self.of, self.len) = (Some(who), 0);
         }
         may
+    }
+
+    pub(crate) fn may_begin(&self, who: User) -> bool {
+        self.slots.is_some() && (self.of.is_none_or(|o| o == who) || self.front == Some(who))
     }
 
     /// Whether the list that `who` has begun is still here.

@@ -47,7 +47,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 265] = [
+pub static SCENES: [(&str, Scene); 266] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -825,6 +825,11 @@ pub static SCENES: [(&str, Scene); 265] = [
     ("87-security", |s| s.settings(5)),
     ("88-storage", |s| s.settings(6)),
     ("88b-trash", |s| s.open(Id::Trash, 0)),
+    ("88f-deleting", |s| {
+        crate::services::Trash::empty_trash(&mut s.sys);
+        s.sys.tools.deleting = true;
+        s.open(Id::Trash, 0);
+    }),
     ("88c-ejected", |s| {
         (s.sys.card, s.sys.tools.card_use) = (false, CardUse::Out);
         s.settings(6);

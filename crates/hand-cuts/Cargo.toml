@@ -1,0 +1,37 @@
+[package]
+name = "hand-cuts"
+description = "Power cuts at every step of everything that HandOS stores; see cargo xtask cuts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+hand-apps = { path = "../hand-apps" }
+hand-blue = { path = "../hand-blue" }
+hand-edit = { path = "../hand-edit" }
+hand-fs = { path = "../hand-fs", features = ["std"] }
+hand-games = { path = "../hand-games" }
+hand-map = { path = "../hand-map" }
+hand-meshcore = { path = "../hand-meshcore" }
+hand-music = { path = "../hand-music" }
+hand-net = { path = "../hand-net" }
+hand-pim = { path = "../hand-pim" }
+hand-settings = { path = "../hand-settings" }
+hand-sync = { path = "../hand-sync" }
+hand-system = { path = "../hand-system" }
+hand-trial = { path = "../hand-trial" }
+hand-ui = { path = "../hand-ui" }
+hand-update = { path = "../hand-update" }
+hand-vault = { path = "../hand-vault" }
+
+# The global one that the players share needs somebody who makes it: here the standard library.
+critical-section = { version = "1.2", features = ["std"] }
+embassy-sync = "0.8"
+embedded-io-async = "0.7"
+embedded-storage-async = "0.4.1"
+
+[lints]
+workspace = true

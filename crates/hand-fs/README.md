@@ -78,6 +78,7 @@ pub trait BlockDevice {                    // 512-byte sectors, absolute LBAs
 | `write_entry` + `flush_step` | `close` in steps: the entry into the cache, then one dirty sector (or the sync and clean flag) per call |
 | `find_free_step(sectors)` | The allocation search in stretches of at most `sectors` FAT/bitmap sectors: the next-free hint moves to a free cluster |
 | `flush_file` / `close` | Writes the entry (size, first cluster, time, exFAT checksum), then `flush()` — fsync semantics |
+| `tidy_step`, `remove_tree_step` | Long work in steps: frees what a long file left, removes a folder; `Error::Again` until it is done |
 | `flush` | All dirty sectors, FSINFO, clears the volume dirty flag, `sync()` |
 | `create_dir`, `remove` (file or empty dir), `rename` (also moves; replaces an existing file) | |
 | `remove_tree(path, buf, &mut DirEntry)` | A folder with all that is in it. On a damaged card a folder's entry can lead to one of the owner's: `Corrupt`, and nothing in it is touched, unless each folder has one entry only and on FAT its `..` is right. Reads all folders of the card, once for a path after mounting and once for each folder below |
@@ -108,10 +109,18 @@ read-only. Raw-LBA writes through `device()` are outside this check.
 
 ## Write ordering and power cuts
 
-* Cache write-back order: allocation (FAT/bitmap) and data sectors before any
-  directory sector, lowest LBA first; FAT copies are written together.
+* Cache write-back order: exFAT bitmap, FAT (highest sector first), file data,
+  directory sectors; the others lowest LBA first; FAT copies are written
+  together. A slot that is evicted takes what must be before it along. A folder
+  that goes on in a lower cluster has its earlier sectors written first: behind
+  an end mark nothing may stand, or the next new file would bring it back.
 * Allocation: cluster marked used → data written → directory entry updated.
-  Freeing (truncate, delete): entry written and flushed → clusters freed.
+  Freeing (truncate, delete): entry written and flushed → clusters freed. A
+  chain in more than 8 sectors of the FAT (4 MB each on most FAT32 cards) is
+  freed afterwards by `tidy_step`, 4 sectors at a time. Until then the volume
+  stays marked as in use; `unmount`, `free_bytes` and an allocation that finds
+  no room do the rest first. A long chain is looked through before that: of one
+  that goes in a circle nothing is freed.
   The next-free hint then points at the freed chain's first cluster (the
   next allocation takes it without a search; FAT32 keeps the hint in
   FSINFO, exFAT only in RAM, so the first search after mounting starts at
@@ -129,13 +138,65 @@ read-only. Raw-LBA writes through `device()` are outside this check.
 * An exFAT set never starts in the last slot of a sector, so its length and
   its checksum change in one write. For folders that other programs made
   otherwise, `rename` notes the growth in the same record.
-* A folder's new cluster is marked as its last before the old last one points
-  to it.
 * New FAT directories: `.`/`..` reach the medium before the parent entry.
 * Dirty flag: FAT16/32 `FAT[1]` clean bit, exFAT `VolumeFlags.VolumeDirty`,
   set (written through) at the first change, cleared by `flush`.
+* After a cut the count in FSINFO is from before. A FAT32 volume that is marked
+  as in use is counted anew when somebody asks (`free_bytes_step`); until then
+  a flush writes "not known" there.
 
-What a cut can leave (verified by `tests/powercut.rs`, about 260 cut
+The rules after a cut at any point: no file loses data it had before the
+operation (except what the operation itself takes away), no cluster is both
+free and in a chain, and none is in two chains. Lost clusters are allowed.
+
+| Operation | Order of the writes | A cut leaves |
+|---|---|---|
+| first change after a flush | the volume's dirty mark, written through | the mark on an unchanged card |
+| create | (folder growth, below) → entries | no file, or orphaned long-name entries, or the empty file |
+| append, gap | bitmap (exFAT) → the new cluster's FAT entry → the link to it; data; → entry | the file as it was, its chain longer than its size |
+| append, exFAT file in one piece that must be divided | bitmap → the whole chain in the FAT → link → entry, where the "in one piece" flag goes | the file as it was, in one piece |
+| overwrite in place | data | each sector old or new |
+| `set_len` shorter | entry → new end of the chain → the tail is freed | the old file, or the shorter one with a chain too long or lost clusters |
+| `set_len` longer | as append (FAT: the zeros are data) | as append |
+| delete | entries, the main one first if they lie in two sectors → the chain is freed, from its start | the file, or orphaned long-name entries, or lost clusters |
+| `create_dir` | bitmap, FAT → cluster zeroed, `.`/`..` → entry in the parent | as create, and a lost cluster |
+| `rename` | the record → the new name → the old one goes → a replaced file's chain is freed | the record; the next mount finishes the move or takes it back |
+| folder growth | bitmap, FAT entry of the new cluster → cluster zeroed → link → (exFAT) length in the parent's entry set | the folder as it was, its chain longer |
+| `flush`, `close` | everything above → FSINFO → sync → dirty mark cleared → sync | the mark set |
+
+On exFAT the size counts and not the links: behind the last cluster that it
+says, a chain is neither freed nor is a folder made longer there. After a cut
+the links can go on, on a card of an older version even into another file
+(`tests/cut_then_on.rs`, `what_follows_a_file_by_its_links_is_not_freed`).
+
+Three things make it hold where a sector is not enough:
+
+* **exFAT entry sets.** One that another system put across two sectors can be
+  parted by a cut. If the hash of the name is right, such a set is taken with a
+  wrong checksum; the next change of the file repairs it. Until then a repair
+  program would delete it.
+* **FAT12 entries in two sectors** (2 clusters of 1,024): never handed out, not
+  counted as free. What is left is the end of a chain that another system put on
+  such an entry, when the file is made shorter just there.
+* **A link to a lower FAT sector** (the file goes on in an older gap): the new
+  cluster's entry is written at once, before the link (`Volume::link`).
+
+Beside the data, 512 MB in pieces of 64 KB cost this many writes of a sector,
+with 8 slots, and in brackets reads (`tests/write_cost.rs` holds the line):
+
+| Card | File in one piece, before | now | in many pieces, before | now |
+|---|---|---|---|---|
+| FAT32, 32 KB clusters | 776 (131) | 300 (131) | 1,542 (1,036,407) | 592 (295) |
+| FAT32, 64 KB | 392 (67) | 154 (67) | 774 (131) | 300 (149) |
+| exFAT, 32 KB | 8 (5) | 8 (5) | 1,029 (1,036,360) | 355 (312) |
+| exFAT, 128 KB | 5 (2) | 5 (2) | 261 (70) | 91 (81) |
+
+`tests/powercut_every.rs` cuts after every sector write of these operations and
+of random scripts, on FAT12/16/32 and exFAT with 2 to 8 slots, lets a reader of
+its own look at the card (`tests/common/check.rs`, no code of this crate), and
+goes on using it. `HANDOS_FS_CUT_SEEDS` for more scripts.
+
+What a repair program says after a cut (`tests/powercut.rs`, about 260 cut
 points over FAT12/16/32/exFAT, torn multi-sector writes included): the volume
 always mounts and walks, no two files share a cluster, and `fsck -n` reports
 only leak-class findings: lost clusters, a chain longer than the file size
@@ -156,7 +217,7 @@ are 8 bytes here, 4 on the device, so device figures are at most these):
 | `File` (position, sizes, entry location, one-run extent cache) | 64 |
 | `DirCursor` | 48 |
 | `DirEntry` (name buffer 768 B + metadata) | 888 |
-| Futures: `read` 552, `write` 704, `read_dir` 792, `flush` 352, `set_len` 712, `open` 1 512, `create_dir` 1 624, `remove` 1 144, `rename` 2 912, `mount` 2 800 | (in the calling task's future) |
+| Futures: `read` 576, `write` 760, `read_dir` 824, `flush` 272, `set_len` 768, `open` 1 544, `create_dir` 1 656, `remove` 1 152, `rename` 2 992, `mount` 2 960 | (in the calling task's future) |
 
 No static data except read-only tables (case-fold and up-case runs, 317 of
 them, about 2.5 KiB; CP437, 256 B) and one 512-byte zero sector.
@@ -181,11 +242,13 @@ one. The tests of all crates that use a volume have to pass like that, too.
 | `large_file` | exFAT file of 4.3 GiB (sparse image), reads across the 4 GiB boundary, one extent, allocate-only extension to 5 GiB; FAT32 refuses ≥ 4 GiB |
 | `linux_images` | Files and directories written by mtools (Unicode, 8.3, lower-case 8.3, mixed case) on FAT12/16/32 read back byte-exact; a file fragmented by mtools mapped through `extents` and read raw; read-only mount leaves the image bit-identical |
 | `extents` | Interleaved appends fragment two files (FAT16/32, exFAT incl. NoFatChain→FAT-chain conversion); raw extent reads equal file reads; contiguous scratch file written through raw LBAs |
-| `powercut`, `rename_cut` | See above |
+| `powercut`, `powercut_every`, `cut_then_on`, `rename_cut`, `write_cost` | See above |
+| `recount` | The free clusters of FAT32 after a cut, counted in steps while others write and delete |
+| `remove_step` | Long files and folders go in steps, with others at work in between; none reads more than 40 sectors or writes more than 24 |
 | `mount_options` | MBR with two partitions (partition selection, bytes outside partitions untouched), GPT refused, blank media, write prefix, path rules, fixed FAT16 root full, non-standard exFAT up-case table (name hash checked against `dump.exfat`), 2-slot cache |
 | `fuzz_smoke` | Stable-toolchain run of the fuzz harness: directed hostile cluster numbers/sizes in every directory entry, then 3 000 random mutations (`HANDOS_FS_FUZZ_ITERS` to change); replays `fuzz/regress/*` |
 | `chains` | Chains in circles, long ones, scattered ones and random ones, folders of deleted entries, on volumes up to 512 GB whose table is made up while it is read: files, folders, removal; counted in links and sectors. `crafted::run` is the same for hand-soak |
-| `handles` | Files that stay open while others are written, removed, cut and replaced and get each other's clusters, against a model (`HANDLES_SEEDS` for more rounds) |
+| `handles` | Files that stay open while others are written, removed, cut and replaced and get each other's clusters, against a model (`HANDLES_SEEDS` for more rounds); what an old one writes is refused |
 | `costs` | Sectors read for listing 1000 files and for 10 MB forward, backward and from the end |
 | `ram_figures` | Future sizes |
 
@@ -210,8 +273,12 @@ remounts and walks again. Crashes go to `fuzz/regress/` once fixed.
 * Logical sector size other than 512; GPT; exFAT with two FATs (TexFAT) is
   mounted read-only.
 * Volume label not exposed.
-* Open handles are not tracked: removing or renaming a file that is open
-  leaves a stale handle (callers own that rule).
+* Open handles are not tracked. One whose file was removed or renamed gets
+  `NotFound` when it writes the entry, and for data once anything was removed;
+  it is told by the place of the entry, its first cluster and the name. It can
+  still read, and may find anything.
+* `remove_tree_step` looks at all folders of the card in one go before it
+  touches a folder. On a card with very many of them that takes seconds.
 * A `File` keeps one cached extent run; a fragmented file walks the FAT once
   per fragment on sequential reads (re-walks from the start on backward
   seeks before the cached run).

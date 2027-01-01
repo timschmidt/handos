@@ -53,7 +53,7 @@ impl ReadNorFlash for Flash {
     }
 }
 impl NorFlash for Flash {
-    const WRITE_SIZE: usize = 32;
+    const WRITE_SIZE: usize = 4;
     const ERASE_SIZE: usize = S;
     async fn erase(&mut self, from: u32, to: u32) -> Result<(), Cut> {
         assert!(from >= OTADATA, "outside the test's partitions");

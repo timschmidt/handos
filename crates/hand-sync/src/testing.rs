@@ -10,6 +10,7 @@ use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use embedded_io_async::{ErrorKind, ErrorType, Read, Write};
+use embedded_storage_async::nor_flash::NorFlash;
 use hand_pim::store::{Arena, Env, Memory, Store, Work};
 use hand_pim::zone::ZoneRule;
 use std::cell::RefCell;
@@ -197,11 +198,11 @@ pub fn bytes<const N: usize>(x: &mut Random) -> [u8; N] {
     core::array::from_fn(|_| x.next() as u8)
 }
 
-type Act<'m> = fn(&mut Store<'m, Flash>, &mut TestEnv);
+type Act<'m, F> = fn(&mut Store<'m, F>, &mut TestEnv);
 
 /// A device: its flash, and what is only in memory.
-pub struct Device<'m> {
-    pub store: Store<'m, Flash>,
+pub struct Device<'m, F: NorFlash = Flash> {
+    pub store: Store<'m, F>,
     pub env: TestEnv,
     pub pairing: Option<Pairing>,
     pub consent: Consent,
@@ -217,7 +218,7 @@ pub struct Device<'m> {
     pub clock: u32,
     pub tick: u32,
     /// Does something to the store after so many jobs, as an owner might.
-    pub meanwhile: Option<(u32, Act<'m>)>,
+    pub meanwhile: Option<(u32, Act<'m, F>)>,
     /// So long may the other side keep it waiting.
     pub patience: u32,
     pub zone: &'static str,
@@ -261,7 +262,16 @@ impl<'m> Device<'m> {
     pub fn start(mut flash: Flash, memory: Memory<'m>, env: TestEnv) -> Self {
         flash.power_on();
         let (store, _) = run(Store::mount(flash, memory, 1)).unwrap();
-        let mut d = Device {
+        let mut d = Device::around(store, env);
+        run(d.store.unlock(&RECORDS_KEY, &mut d.env)).unwrap();
+        d
+    }
+}
+
+impl<'m, F: NorFlash> Device<'m, F> {
+    /// With a store that is open.
+    pub fn around(store: Store<'m, F>, env: TestEnv) -> Self {
+        Device {
             store,
             env,
             pairing: None,
@@ -278,9 +288,7 @@ impl<'m> Device<'m> {
             no_thread: false,
             changed: (0, 0),
             card: Card::default(),
-        };
-        run(d.store.unlock(&RECORDS_KEY, &mut d.env)).unwrap();
-        d
+        }
     }
 
     /// Open the page with the code.
@@ -292,7 +300,7 @@ impl<'m> Device<'m> {
     }
 }
 
-impl Host for Device<'_> {
+impl<F: NorFlash> Host for Device<'_, F> {
     async fn run(&mut self, job: &mut Job<'_>) {
         job.run(&mut self.store, &mut self.env).await;
         if let Some((left, act)) = self.meanwhile.take() {

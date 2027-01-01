@@ -1753,6 +1753,7 @@ forward!(folder: Files {
     leave_folder() -> bool;
     restore_file(id: u32) -> bool;
     card_fault() -> Option<CardFault>;
+    &is_deleting() -> bool;
     delete_for_good() -> bool;
     &carried() -> Option<Carried>;
     &fits_here() -> bool;
@@ -1773,13 +1774,15 @@ forward!(folder: Files {
     }
 });
 impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
-    /// The folder that a recording is being written into, and what is in it.
+    /// The folder that a recording is being written into, and what is in it; and what there is of a map that is not
+    /// complete, with its folder.
     fn is_being_written(&self, i: usize) -> bool {
-        let own = hand_recorder::name::FOLDER.trim_start_matches('/');
         let folder = self.folder.folder();
         let name = self.folder.file(i).map(|f| f.name).unwrap_or_default();
         let at = if folder.is_empty() { name.as_str() } else { &folder };
-        self.dictaphone.recording().is_some() && at.eq_ignore_ascii_case(own)
+        let is = |own: &str| at.eq_ignore_ascii_case(own.trim_start_matches('/'));
+        (self.dictaphone.recording().is_some() && is(hand_recorder::name::FOLDER))
+            || (is(fetch::FOLDER) && self.map.downloads.needs((!folder.is_empty()).then_some(&name)))
     }
 }
 impl<F: NorFlash, R: Rest> Bench for Joined<'_, F, R> {

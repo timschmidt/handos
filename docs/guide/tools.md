@@ -72,6 +72,8 @@ A file that ends in `.rn` is an app. HandOS shows what it can ask for before you
 
 The choice at the lower right changes between **Card** and **Inside**. What lies inside belongs to HandOS and can only be looked at.
 
+While a map is being downloaded, its unfinished file and the folder `Maps` cannot be moved, renamed or deleted here. **Maps** itself can stop it.
+
 Files were copied, renamed and deleted on the device, but not many yet. Keep the originals of what matters.
 
 ## Vault

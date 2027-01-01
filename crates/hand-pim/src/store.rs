@@ -814,6 +814,9 @@ impl<'m, F: NorFlash> Store<'m, F> {
         };
         let mut report = Report::default();
         s.read_sector_heads().await?;
+        if s.free == 0 {
+            s.take_back_move().await?;
+        }
         s.read_heads(&mut report).await?;
         s.read_parts(&mut report).await?;
         s.live = s.sectors.iter().map(|s| usize::from(s.live)).sum();
@@ -858,6 +861,41 @@ impl<'m, F: NorFlash> Store<'m, F> {
         self.sectors.iter_mut().filter(|s| s.state == State::Dirty && s.erases == 0).for_each(|s| s.erases = usual);
         self.free = self.sectors.iter().filter(|s| s.state != State::Log).count();
         if self.free == self.sectors.len() { Err(Error::NotFormatted) } else { Ok(()) }
+    }
+
+    /// Only collecting uses the last free sector, and then erases the one that it empties. If the power went in
+    /// between, nothing could be written again: there would be no room to go on collecting. What the newest sector
+    /// holds is still where it was, so that one can be erased.
+    async fn take_back_move(&mut self) -> Result<(), Error> {
+        let newest = self.sectors.iter().enumerate().max_by_key(|(_, s)| s.seq).map(|(i, s)| (i, s.seq));
+        let Some((newest, seq)) = newest else { return Ok(()) };
+        self.read_whole(newest).await?;
+        // A mark for each of its frames, which does not depend on the place. As many as fit into a sector fit here.
+        const { assert!((SECTOR - SECTOR_HEAD) / FRAME_HEAD * 4 <= FRAME) };
+        let mark =
+            |sector: &[u8; SECTOR], f: &Frame| frame_crc(0, 0, &sector[f.offset..f.offset + f.len]).to_le_bytes();
+        let (mut offset, mut n) = (SECTOR_HEAD, 0);
+        while let Some(f) = Frame::next(&self.work.sector, &mut offset, seq, &mut false) {
+            self.work.frame[n..n + 4].copy_from_slice(&mark(&self.work.sector, &f));
+            n += 4;
+        }
+        for i in (0..self.sectors.len()).filter(|i| *i != newest) {
+            self.read_whole(i).await?;
+            let (mut offset, seq) = (SECTOR_HEAD, self.sectors[i].seq);
+            while let Some(f) = Frame::next(&self.work.sector, &mut offset, seq, &mut false) {
+                let m = mark(&self.work.sector, &f);
+                while let Some(at) = self.work.frame[..n].as_chunks().0.iter().position(|a| *a == m) {
+                    n -= 4;
+                    self.work.frame.copy_within(n..n + 4, 4 * at);
+                }
+            }
+        }
+        if n == 0 {
+            // If it cannot be erased, it is not used.
+            _ = self.erase(newest).await;
+            self.free = 1;
+        }
+        Ok(())
     }
 
     /// The sector that follows `seq` in the log.

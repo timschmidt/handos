@@ -73,8 +73,10 @@ impl Screen for Trash {
         let (s, today) = (cx.s, cx.sys.now().moment().day);
         ui.title_back(s.trash);
         let count = cx.sys.thrown();
+        let deleting = cx.sys.is_deleting();
         if count == 0 {
-            ui.empty(&icons::APP_FILES, s.trash_empty, s.trash_empty_why, None);
+            let (head, why) = if deleting { (s.deleting, "") } else { (s.trash_empty, s.trash_empty_why) };
+            ui.empty(&icons::APP_FILES, head, why, None);
             _ = ui.bar();
             return Nav::Stay;
         }
@@ -96,7 +98,7 @@ impl Screen for Trash {
             };
             draw_row(c, r, &Row::new(&title(cx, &t)).second(&second).corner(&left).bold(), on);
         });
-        ui.c.text(8, BAR_TOP - 16, s.trash_note, &SMALL, Ink::Black);
+        ui.c.text(8, BAR_TOP - 16, if deleting { s.deleting } else { s.trash_note }, &SMALL, Ink::Black);
         let mut bar = ui.bar();
         // The button names what it does; a row alone does not, so it asks.
         if bar.left(s.trash_restore)

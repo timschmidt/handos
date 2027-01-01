@@ -36,7 +36,7 @@ struct Row {
 }
 
 /// The list that is shown; the trash; and what is carried from folder to
-/// folder. For PSRAM, 89 KB.
+/// folder. For PSRAM, 97 KB.
 pub struct Rows([Row; ROWS], Bin, Carrier);
 
 impl Rows {
@@ -268,19 +268,30 @@ impl<'m> Folder<'m> {
         if !self.has_card() {
             return Work::Idle;
         }
+        // A list does not wait for a long deletion.
+        let was = self.rows.1.is_clearing();
+        let is_wanted = was && (self.reading.is_some() || self.wish.is_some()) && next.may_begin(User::Folder);
         // Before the first list, so that the trash knows its next number.
-        match self.rows.1.step(card, &mut self.entry, now).await {
-            Ok(Work::Idle) => {}
-            Ok(w) => return w,
-            Err(_) => return self.fail(),
+        if !is_wanted {
+            match self.rows.1.step(card, &mut self.entry, now).await {
+                Ok(Work::Idle) => {}
+                Ok(w) => return w,
+                Err(_) => return self.fail(),
+            }
         }
         // What is deleted for good may be what is being copied.
         let copying = self.rows.2.is_copying();
         let waits =
             |o: &Order| copying && matches!(o, Order::Drop(_) | Order::Empty | Order::Throw { for_good: true, .. });
-        let done = if self.rows.1.order().is_some_and(|o| !waits(o)) {
+        let done = if !is_wanted && self.rows.1.order().is_some_and(|o| !waits(o)) {
             self.reading = None;
-            self.obey(card, now).await.map(|()| false)
+            let done = self.obey(card, now).await;
+            let is = self.rows.1.is_clearing();
+            if is && !was {
+                // The list without what goes.
+                self.read_again();
+            }
+            done.map(|()| is != was)
         } else if let Some(r) = &mut self.reading {
             if r.begun && next.is_of(User::Folder) {
                 self.read_on(card, next).await
@@ -313,7 +324,8 @@ impl<'m> Folder<'m> {
                 }),
             }
         } else {
-            return Work::Idle;
+            // What others have deleted or made shorter.
+            return if matches!(card.tidy_step().await, Err(Error::Again)) { Work::More } else { Work::Idle };
         };
         if self.reading.is_none() && core::mem::take(&mut self.again) {
             self.wish(Wish::Read);
@@ -407,7 +419,12 @@ impl<'m> Folder<'m> {
                 row = *r;
                 let (n, for_good) = (*n, *for_good);
                 self.changed = true;
-                match find(card, folder, *index, name, &mut self.entry).await {
+                let found = match self.rows.1.is_burning() {
+                    // It is gone from the folder already.
+                    true => Ok(()),
+                    false => find(card, folder, *index, name, &mut self.entry).await,
+                };
+                match found {
                     Ok(()) if for_good => self.rows.1.burn(card, &mut self.entry).await,
                     Ok(()) => self.rows.1.take_in(card, &self.entry, n, now).await,
                     // Gone already: then it is as it should be.
@@ -432,6 +449,9 @@ impl<'m> Folder<'m> {
             }
             Some(Order::Empty) => self.rows.1.empty_on(card, &mut self.entry).await.map(|m| more = m),
         };
+        if matches!(done, Err(Error::Again)) {
+            return Ok(());
+        }
         if let Err(e) = done {
             self.rows.1.undone();
             self.failed = Some(is_full(&e));
@@ -660,6 +680,9 @@ impl Files for Folder<'_> {
     }
     fn card_fault(&mut self) -> Option<CardFault> {
         self.fault.take()
+    }
+    fn is_deleting(&self) -> bool {
+        self.rows.1.is_clearing()
     }
     fn delete_for_good(&mut self) -> bool {
         self.rows.1.drop_refused()

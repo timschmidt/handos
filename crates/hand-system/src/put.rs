@@ -26,7 +26,7 @@ use embedded_io_async::{Read, Write};
 use hand_apps::services::{Drawer, Moment};
 use hand_books::zip::crc32;
 use hand_fs::unicode::eq_ignore_case;
-use hand_fs::{BlockDevice, DirEntry, Error, File, OpenMode, Volume};
+use hand_fs::{BlockDevice, DirEntry, Error, File, OpenMode, Removal, Volume};
 
 /// Not that of [`crate::carry`], which is emptied while this one is in use if
 /// the owner stops a copy.
@@ -165,6 +165,7 @@ impl Put {
         let at = below(makes, name).filter(|_| to.len() == path.len()).ok_or(Failed::Path)?;
         let Memory { path: room, entry, .. } = m;
         let mut replaces = None;
+        let mut removal = Removal::START;
         let mut file = None;
         while file.is_none() {
             let begin = async |card: &mut Volume<'_, _>| {
@@ -183,7 +184,11 @@ impl Put {
                     replaces = Some(now);
                 }
                 if card.exists(makes).await? {
-                    card.remove_tree(makes, room, entry).await?;
+                    let done = card.remove_tree_step(&mut removal, makes, room, entry).await;
+                    if matches!(done, Err(Error::Again)) {
+                        return Ok(None);
+                    }
+                    done?;
                 }
                 for d in ["/.handos", makes] {
                     make(card, d).await?;

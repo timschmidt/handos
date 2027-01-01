@@ -500,10 +500,12 @@ impl Shelf {
         }
     }
 
-    /// The number of a part whose bytes changed, under [`PARTS`].
+    /// The number of a part whose bytes changed, under [`PARTS`]. The scores
+    /// come first: if the power goes after them, a game that is over may be
+    /// there once more, and the other way round its result would be lost.
     #[must_use]
     pub fn next_news(&self) -> Option<u8> {
-        (0..PARTS).find(|p| self.news & 1 << p != 0)
+        core::iter::once(SCORES).chain(0..PARTS).find(|p| self.news & 1 << p != 0)
     }
 
     /// The part is stored as [`Shelf::out`] gave it.
@@ -626,6 +628,21 @@ mod tests {
             }
             Session::None => panic!(),
         }
+    }
+
+    #[test]
+    fn a_result_is_stored_before_its_game_goes() {
+        let mut s = shelf();
+        s.open(Game::Tiles, 7);
+        play(&mut s);
+        s.keep();
+        assert_eq!(s.next_news(), Some(Game::Tiles as u8));
+        s.stored(Game::Tiles as u8);
+        s.restart(8);
+        assert_eq!(s.next_news(), Some(SCORES));
+        s.stored(SCORES);
+        assert_eq!(s.next_news(), Some(Game::Tiles as u8));
+        assert!(s.out(Game::Tiles as u8).is_empty());
     }
 
     #[test]

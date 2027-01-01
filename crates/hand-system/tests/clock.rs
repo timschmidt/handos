@@ -149,8 +149,11 @@ fn eight_alarms_are_the_most_and_none_moves_another() {
     u.wait(5000);
     let mut u = Unit::start(&p, Some(NOW + 20));
     assert_eq!(names(&u), ["No 0", "No 1", "No 3", "No 4", "No 5", "No 6", "No 7"]);
+    // Each is where it was, so that saving one writes no other.
+    let places = alarms(&u).iter().map(|w| Wakes::place(w.id)).collect::<Vec<_>>();
+    assert_eq!(places, [0, 1, 3, 4, 5, 6, 7]);
     make(&mut u, "9", "New");
-    assert_eq!(names(&u)[7], "New");
+    assert_eq!(names(&u)[2], "New");
 }
 
 /// The flash as `hand-settings` wants to see it.

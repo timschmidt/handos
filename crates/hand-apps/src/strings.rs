@@ -700,6 +700,8 @@ strings! {
     trash_empty_why: &'static str =
         "Deleted records and programs, and files of the card, stay here for 30 days.",
     trash_on_card: &'static str = "on the card",
+    // While a long file goes for good.
+    deleting: &'static str = "Deleting…",
     trash_note: &'static str = "After 30 days each goes for good.",
     // The last day in the trash.
     goes_today: &'static str = "today",

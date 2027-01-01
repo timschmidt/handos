@@ -76,7 +76,7 @@
 //! **Broken off anywhere,** nothing is lost: each record is written whole or
 //! not at all, and only over the version that the computer has seen. The next
 //! sync goes on from there.
-#![cfg_attr(not(test), no_std)]
+#![cfg_attr(not(any(test, feature = "testing")), no_std)]
 #![forbid(unsafe_code)]
 
 mod client;
@@ -99,13 +99,15 @@ pub use partners::{CODE, MOST, Pairing, Partner, Partners};
 
 use hand_pim::store::Room;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 use hand_pim::store;
-#[cfg(test)]
+#[cfg(feature = "testing")]
+pub mod damage;
+#[cfg(any(test, feature = "testing"))]
 #[allow(dead_code, reason = "shared with hand-pim")]
 #[path = "../../hand-pim/src/testing.rs"]
 mod flash;
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 #[allow(dead_code, reason = "shared with handsync")]
 mod testing;
 #[cfg(test)]

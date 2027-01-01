@@ -167,6 +167,13 @@ def set_trash(c):
     ui.bar(c, "Restore", "icon:trash", right=("Empty…",))
 
 
+@screen("88f-deleting", "The trash while a long file goes for good. It is out of the list at once, but its place on the card is freed little by little, and everything else goes on.", SET)
+def set_deleting(c):
+    ui.title(c, "Trash", back=True)
+    ui.empty(c, "files", "Deleting…", "")
+    ui.bar(c)
+
+
 @screen("88c-ejected", "After Eject. Everything is written and closed, and the card is left alone until one is put in or the owner wants it back.", SET)
 def set_ejected(c):
     ui.title(c, "Storage", back=True)

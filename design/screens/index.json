@@ -1393,6 +1393,13 @@
   "grey": false
  },
  {
+  "id": "88f-deleting",
+  "group": "Settings pages",
+  "note": "The trash while a long file goes for good. It is out of the list at once, but its place on the card is freed little by little, and everything else goes on.",
+  "black": 0.038,
+  "grey": false
+ },
+ {
   "id": "88g-backup-making",
   "group": "Settings pages",
   "note": "A backup is being made. The file gets its name only when it is whole, so the ones before are safe until then.",

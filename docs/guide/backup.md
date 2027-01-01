@@ -112,4 +112,6 @@ Right after deleting, a line at the bottom offers **Undo**. Later: **Settings**,
 
 Files from the card stay on the card, so deleting them frees no room until they leave the trash. Entries of the vault never go to the trash.
 
+A very large file takes a while to go for good. The page says **Deleting…** then, and everything else goes on.
+
 A file that was deleted for good can sometimes still be found on the card with special programs. HandOS does not overwrite it.

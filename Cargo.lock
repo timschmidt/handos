@@ -1314,6 +1314,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-cuts"
+version = "0.1.0"
+dependencies = [
+ "critical-section",
+ "embassy-sync",
+ "embedded-io-async",
+ "embedded-storage-async",
+ "hand-apps",
+ "hand-blue",
+ "hand-edit",
+ "hand-fs",
+ "hand-games",
+ "hand-map",
+ "hand-meshcore",
+ "hand-music",
+ "hand-net",
+ "hand-pim",
+ "hand-settings",
+ "hand-sync",
+ "hand-system",
+ "hand-trial",
+ "hand-ui",
+ "hand-update",
+ "hand-vault",
+]
+
+[[package]]
 name = "hand-dsp"
 version = "0.1.0"
 dependencies = [
@@ -1621,11 +1648,13 @@ version = "0.1.0"
 dependencies = [
  "bt-hci-transport",
  "embassy-futures",
+ "embassy-sync",
  "embassy-time",
  "embedded-io",
  "embedded-io-async",
  "embedded-nal-async",
  "embedded-storage-async",
+ "hand-apps",
  "hand-audio",
  "hand-blue",
  "hand-board",
@@ -1636,9 +1665,11 @@ dependencies = [
  "hand-hid",
  "hand-image",
  "hand-index",
+ "hand-install",
  "hand-library",
  "hand-map",
  "hand-meshcore",
+ "hand-music",
  "hand-net",
  "hand-otp",
  "hand-pim",
@@ -1649,12 +1680,15 @@ dependencies = [
  "hand-settings",
  "hand-speech",
  "hand-ssh",
+ "hand-sync",
+ "hand-system",
  "hand-tags",
  "hand-term",
  "hand-ui",
  "hand-update",
  "hand-vault",
  "hand-wg",
+ "serde_json",
  "sunset",
 ]
 

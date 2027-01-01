@@ -43,6 +43,8 @@ use crate::{Error, Kind, SECTOR, Slot, Verified};
 
 /// Bytes of a record.
 pub const RECORD_LEN: usize = 32;
+/// Where its CRC lies.
+const CHECK: usize = 28;
 /// Firmware slots, `ota_0` and `ota_1`. There is no factory image.
 pub const SLOTS: u32 = 2;
 /// The size of the partition `otadata`.
@@ -145,19 +147,27 @@ impl Write {
         Write { sector: sector as u32, record }
     }
 
-    /// Does it, with the partition `otadata` at `at`, and reads it back.
+    /// Does it, with the partition `otadata` at `at`, and reads it back. The flash has to write words of four bytes.
     pub async fn store<F: NorFlash>(&self, flash: &mut F, at: u32) -> Result<(), Error> {
         let sector = SECTOR as u32;
         let fits = SECTOR.is_multiple_of(F::ERASE_SIZE)
-            && RECORD_LEN.is_multiple_of(F::WRITE_SIZE)
+            && CHECK.is_multiple_of(F::WRITE_SIZE)
             && RECORD_LEN.is_multiple_of(F::READ_SIZE);
         let end = at.checked_add(BOOT_DATA_LEN).ok_or(Error::Setup)?;
         if !fits || !at.is_multiple_of(sector) || end as usize > flash.capacity() || self.sector >= 2 {
             return Err(Error::Setup);
         }
         let from = at + self.sector * sector;
+        // The CRC says nothing about the state. If the power goes while the sector is erased or written, a number that
+        // is right could stand beside a state that is not: a firmware that failed would count as one that works, or a
+        // new one would start without a trial. So the CRC goes first and comes last. Not every flash can write zeros
+        // over something, and then it is as it was.
+        let check = from + CHECK as u32;
+        _ = flash.write(check, &[0; RECORD_LEN - CHECK]).await;
         flash.erase(from, from + sector).await.map_err(|_| Error::Flash)?;
-        flash.write(from, &self.record).await.map_err(|_| Error::Flash)?;
+        let (record, crc) = self.record.split_at(CHECK);
+        flash.write(from, record).await.map_err(|_| Error::Flash)?;
+        flash.write(check, crc).await.map_err(|_| Error::Flash)?;
         let mut back = [0; RECORD_LEN];
         flash.read(from, &mut back).await.map_err(|_| Error::Flash)?;
         if back == self.record { Ok(()) } else { Err(Error::Verify) }

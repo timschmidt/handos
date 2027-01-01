@@ -835,6 +835,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if let Some(p) = rune.shelf.get_mut(id) {
             // It does not start because it was fetched out of the trash.
             p.take_wakes(organiser.utc());
+            if core::mem::take(&mut p.waits) {
+                // The owner did not want it then, and does now.
+                rune.shelf.keep(organiser, id);
+            }
         }
         done
     }
@@ -1032,9 +1036,8 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         p.head = Program { in_launcher: false, standing: Standing::New, name: p.head.name, ..old.head };
         p.list_uses();
         let from = rune.text(id)?;
-        // First an empty one, then its text: both do not fit into memory at
-        // once.
-        let new = rune.shelf.add(organiser, p, [""].into_iter())?;
+        // First its head, then its text: both do not fit into memory at once.
+        let new = rune.shelf.add_head(organiser, p, from.len as usize)?;
         if !rune.shelf.copy(organiser, &from, What::Text, new) {
             rune.shelf.remove(organiser, new);
             return None;
@@ -1193,9 +1196,10 @@ impl<F: NorFlash, R: Rest> Programs for Joined<'_, F, R> {
         if self.rune.open == id {
             self.rune.open = 0;
         }
-        // One that comes back out of the trash was decided on.
-        self.alter(id, |p| p.waits = false);
-        if !keep {
+        if keep {
+            self.alter(id, |p| p.waits = false);
+        } else {
+            // As it is: if the power went between two steps, it would have been kept.
             self.trash_program(id);
         }
         true

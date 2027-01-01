@@ -147,7 +147,9 @@ impl Hosts {
         let Some(slot) = (0..HOSTS as u8).find(|s| !used(s)).or(self.trashed.map(|t| t.slot)) else { return false };
         // With all places taken, the deleted one is gone for good.
         self.trashed.take_if(|t| t.slot == slot);
-        let order = self.list.iter().flatten().map(|h| h.order).max().map_or(0, |o| o.saturating_add(1));
+        // Behind the deleted one too: with equal numbers a restart would change their places.
+        let order =
+            self.list.iter().flatten().chain(&self.trashed).map(|h| h.order).max().map_or(0, |o| o.saturating_add(1));
         self.insert(Saved { slot, order, form: *form, known: None, exchange: None });
         self.changed |= 1 << slot;
         true
@@ -247,6 +249,19 @@ mod tests {
         assert!(h.set(15, &form("new")));
         h.restore();
         assert_eq!((h.len(), h.get(15).unwrap().form.name.as_str()), (16, "new"));
+    }
+
+    /// Found by cutting the power: the flash holds no more than the numbers, and a restart put two hosts with the same
+    /// one the other way round.
+    #[test]
+    fn a_host_that_comes_back_shares_its_number_with_none() {
+        let mut h = Hosts::default();
+        (0..3).for_each(|i| assert!(h.set(i, &form("a"))));
+        h.trash(2);
+        assert!(h.set(2, &form("new")));
+        h.restore();
+        let orders: Vec<u16> = (0..4).map(|i| h.get(i).unwrap().order).collect();
+        assert!(orders.is_sorted_by(|a, b| a < b), "{orders:?}");
     }
 
     #[test]
