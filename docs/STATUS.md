@@ -18,6 +18,7 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - The names on a map are larger too, so fewer have room: in the test map one of a wood goes away until one zooms in.
   - What has no room stays small: the binary digits of the calculator, names below small pictures, a long second line.
   - Not tried on the unit, nor by somebody with weak eyes.
+  - Flash and memory of this, the closer look at pictures, the picture on the lock screen, recordings in notes and the screen reader together: 43 KB more flash, 864 bytes of PSRAM, 48 bytes less for the main stack. With `cellular` only 144 bytes of PSRAM were left before, so **that firmware does not link until 720 bytes are saved somewhere**.
 - **A note can hold recordings.** Guide: [Notes](guide/organiser.md#notes). **Record voice** on the page of a note begins one, and the note gets a line that names its file, `[REC-20261231-140500.flac]`. With the caret there the bar has **Play**; while it is recorded, **Stop**.
   - The line is plain text, so it goes along to a computer, can be moved, and nothing new is stored. A recording that the recorder has begun can be added the same way. Before one for a private note it asks, as the card is not encrypted. A full note says so before anything is recorded.
   - Tested in the simulator with its made-up microphone and the real recorder and player: by keys and by touch, two in one note, after a restart, and one whose file is gone.
