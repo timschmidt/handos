@@ -46,7 +46,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 242] = [
+pub static SCENES: [(&str, Scene); 246] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -120,7 +120,7 @@ pub static SCENES: [(&str, Scene); 242] = [
     ("11b-setup-name", |s| s.open(Id::Setup, 3)),
     ("12-battery", |s| {
         s.open(Id::Settings, 0);
-        s.tap(100, 170);
+        s.tap(100, 203);
     }),
     ("12b-use-by-app", |s| {
         let day = [
@@ -206,6 +206,17 @@ pub static SCENES: [(&str, Scene); 242] = [
     ("17k-vpn-refused", |s| {
         s.sys.comms.vpn_file = VpnFile::Refused("Line 7 is not understood.".into());
         s.open(Id::VpnOpened, 0);
+    }),
+    ("17l-vpn-peer", |s| {
+        s.sys.comms.make_vpn(VpnWay::Up);
+        s.open(Id::VpnEdit, 0);
+        s.tap(180, 36);
+    }),
+    ("17m-vpn-new", |s| s.open(Id::VpnEdit, 0)),
+    ("17n-vpn-files", |s| s.open(Id::VpnFiles, 0)),
+    ("17o-vpn-no-files", |s| {
+        s.sys.comms.vpn_files = &[];
+        s.open(Id::VpnFiles, 0);
     }),
     ("18-alarm", |s| {
         s.home();

@@ -244,7 +244,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.care.set_card(there);
         self.updates.set_card();
         self.rune.set_card(self.words);
-        self.vpn.set_card(self.words);
+        self.vpn.set_card(there, self.words);
         self.folder.set_card(there);
         self.reader.set_card(there);
         self.gallery.set_card(there);
@@ -279,6 +279,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         if self.care.is_closed() {
             return Work::Idle;
         }
+        let done = self.vpn.search.step(card, self.folder.scratch()).await;
+        if done != Work::Idle {
+            return done;
+        }
         let Turns { next, front, was_front } = self.turns;
         let first = front.filter(|_| !was_front);
         for i in 0..=USERS.len() {
@@ -297,7 +301,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             }
         }
         self.turns.was_front = false;
-        Work::Idle
+        if self.vpn.search.is_looking() { Work::More } else { Work::Idle }
     }
 
     /// What the owner would lose if the card went now.
@@ -1145,8 +1149,10 @@ forward!(rest: Device {
     = fn setting(&self, page: usize) -> Str<32> {
         const SECURITY: usize = 5;
         const STORAGE: usize = 6;
+        const VPN: usize = 13;
         let known = self.rest.setting(page);
         match page {
+            VPN => hand_apps::services::Vpn::vpn(self).map_or(self.words.not_set, |v| self.words.vpn_ways[v.way as usize]).into(),
             SECURITY if known.is_empty() => self.info(Info::Lock).as_str().into(),
             STORAGE if known.is_empty() => {
                 let (w, kb) = (self.words, |n: u32| size(u64::from(n) * 1000));

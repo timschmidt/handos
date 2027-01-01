@@ -144,7 +144,7 @@ const CONSOLE: [&str; 18] = [
 const HISTORY: [u8; 25] =
     [38, 34, 30, 28, 27, 26, 24, 22, 40, 62, 84, 98, 97, 95, 94, 93, 90, 88, 86, 85, 84, 82, 78, 74, 72];
 
-const PAGES: [&str; 13] = [
+const PAGES: [&str; 14] = [
     "",
     "30 fps, normal",
     "",
@@ -158,6 +158,7 @@ const PAGES: [&str; 13] = [
     "Up to date",
     "HandOS 0.1.0",
     "2 paired",
+    "",
 ];
 
 impl Default for Fake {
@@ -358,6 +359,10 @@ impl Device for Fake {
             2 => text!("Volume {} %", self.volume),
             4 if self.on_usb() => text!("{} %, on USB", self.battery.percent),
             4 => text!("{} %, {} days left", self.battery.percent, self.battery.hours_left / 24),
+            13 => match self.comms.vpn {
+                Some(v) => crate::strings::EN.vpn_ways[v.way as usize].into(),
+                None => "Not set".into(),
+            },
             i => PAGES.get(i).copied().unwrap_or("").into(),
         }
     }

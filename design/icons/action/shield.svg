@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="shield" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<title>shield</title>
+<polygon points="8,1 13,3 13,8 11,12 8,15 5,12 3,8 3,3" fill="currentColor" stroke="currentColor" stroke-width="1"/>
+<circle cx="8" cy="6.5" r="1.5" fill="#fff" stroke="#fff" stroke-width="1"/>
+<rect x="7.5" y="7.5" width="1.0" height="3.0" rx="0" fill="#fff" stroke="#fff" stroke-width="1"/>
+</svg>

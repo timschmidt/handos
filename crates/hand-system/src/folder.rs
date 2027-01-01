@@ -553,7 +553,7 @@ const ROOM: usize = 64;
 
 /// A name as long as the list has room for. If something is left out it is in
 /// the middle: the ending says what opens the file.
-fn short(name: &str) -> Str<ROOM> {
+pub(crate) fn short(name: &str) -> Str<ROOM> {
     let dot = name.rfind('.').filter(|d| name.len() > ROOM && name.len() - d <= 8);
     let Some((start, end)) = dot.and_then(|d| name.split_at_checked(d)) else { return name.into() };
     let mut s = Str::<ROOM>::from(start);

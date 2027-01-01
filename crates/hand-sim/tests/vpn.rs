@@ -320,19 +320,114 @@ fn locked_it_keeps_everything_in() {
     assert!(!wifi(&mut s).take_seen().inside.is_empty());
 }
 
+/// From Settings, without any other app: what OpenWrt calls Interface, and Peer.
+fn enter(s: &mut Sim<Real>, private: &str) {
+    play(s, "open settings; tap 100 73");
+    assert_eq!(s.stage.shell.screen(), Id::Vpn);
+    s.stage.tap(40, 303);
+    assert_eq!(s.stage.shell.screen(), Id::VpnEdit);
+    for field in [private, "10.9.0.2/24", "10.9.0.1", ""] {
+        s.stage.type_text(field);
+        s.stage.keys(&[Key::Down]);
+    }
+    s.stage.tap(180, 36);
+    let peer = text(&public_key(&THEIRS));
+    for (y, field) in [(69, &*peer), (100, &text(&SHARED)), (131, ""), (162, "vpn.example.org"), (193, "")] {
+        s.stage.tap(150, y);
+        s.stage.type_text(field);
+    }
+    s.stage.tap(30, 303);
+    assert_eq!(s.stage.shell.screen(), Id::Vpn);
+}
+
+/// The server's owner has made the keys of both sides.
+#[test]
+fn entered_by_hand_with_a_key_from_there() {
+    let mut s = boot(&Disk::new(), &server(), 1);
+    enter(&mut s, &text(&PRIVATE));
+    let v = s.stage.sys.vpn().expect("a tunnel");
+    assert_eq!((v.on, v.key.as_str()), (true, text(&public_key(&PRIVATE)).as_str()), "the server knows it already");
+    join(&mut s, "Station");
+    until(&mut s, "tunnel", |s| way(s) == VpnWay::Up);
+    // Changed, without the keys being typed again.
+    play(&mut s, "open vpn; tap 40 303; tap 30 303");
+    assert_eq!(s.stage.sys.vpn().unwrap().key, v.key);
+    until(&mut s, "tunnel again", |s| way(s) == VpnWay::Up);
+}
+
+/// From Settings to a file on the card, as OpenWrt writes it under "Generate
+/// configuration", and back to Settings.
+#[test]
+fn a_file_is_found_in_settings() {
+    let mut s = boot(&Disk::new(), &server(), 1);
+    play(&mut s, "open settings; tap 100 73; tap 200 303; wait 300");
+    assert_eq!(s.stage.shell.screen(), Id::VpnFiles);
+    assert_eq!((s.stage.sys.vpn_search(), s.stage.sys.vpn_found(0)), (VpnSearch::Done, None));
+    let file = format!(
+        "[Interface]\nPrivateKey = {}\nAddress = 10.9.0.2/32\n# ListenPort not defined\nDNS = 10.9.0.1\n\n\
+         [Peer]\nPublicKey = {}\nPresharedKey = {}\nAllowedIPs = 0.0.0.0/0, ::/0\n\
+         Endpoint = vpn.example.org:51820\nPersistentKeepAlive = 25",
+        text(&PRIVATE),
+        text(&public_key(&THEIRS)),
+        text(&SHARED)
+    );
+    for (path, bytes) in [
+        ("/Keys/Router.CONF", &*file),
+        ("/Keys/Deep/hidden.conf", &file),
+        ("/Keys/notes.txt", "no"),
+        ("/.trash.conf", "no"),
+        ("/other.conf", "no"),
+    ] {
+        assert!(s.helpers.lay(path, bytes.as_bytes()), "{path}");
+    }
+    play(&mut s, "key back; tap 200 303; wait 500");
+    let all: Vec<_> = (0..).map_while(|i| s.stage.sys.vpn_found(i)).collect();
+    let names: Vec<_> = all.iter().map(|f| (f.folder.as_str(), f.name.as_str())).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    let i = names.iter().position(|n| *n == ("Keys", "Router.CONF")).expect("the file");
+    s.stage.keys(&vec![Key::Down; i]);
+    s.stage.keys(&[Key::Enter]);
+    assert_eq!(s.stage.shell.screen(), Id::VpnOpened);
+    until(&mut s, "file", |s| matches!(s.stage.sys.vpn_file(), VpnFile::Ready(v) if v.every && v.shared));
+    // Not this one: the list again.
+    s.stage.tap(210, 303);
+    assert_eq!(s.stage.shell.screen(), Id::VpnFiles);
+    s.wait(500);
+    s.stage.keys(&vec![Key::Down; i]);
+    s.stage.keys(&[Key::Enter]);
+    until(&mut s, "file again", |s| matches!(s.stage.sys.vpn_file(), VpnFile::Ready(_)));
+    s.stage.keys(&[Key::Enter, Key::Enter]);
+    s.wait(300);
+    assert_eq!(s.stage.shell.screen(), Id::Vpn);
+    assert_eq!(s.helpers.contents("/Keys/Router.CONF"), None, "the keys do not stay on the card");
+    play(&mut s, "key back");
+    assert_eq!(s.stage.shell.screen(), Id::Settings);
+    join(&mut s, "Station");
+    until(&mut s, "tunnel", |s| way(s) == VpnWay::Up);
+}
+
+/// More than the list can show, and a card that is taken out and put in.
+#[test]
+fn the_list_of_files_follows_the_card() {
+    let mut s = boot(&Disk::new(), &server(), 1);
+    for i in 0..9 {
+        assert!(s.helpers.lay(&format!("/{i}.conf"), b"no"));
+    }
+    play(&mut s, "open vpnfiles; wait 500");
+    assert_eq!(s.stage.sys.vpn_search(), VpnSearch::Full);
+    assert!(s.stage.sys.vpn_found(5).is_some() && s.stage.sys.vpn_found(6).is_none());
+    let card = s.helpers.eject(&mut s.stage.sys).unwrap();
+    s.wait(100);
+    assert_eq!((s.stage.sys.vpn_search(), s.stage.sys.vpn_found(0)), (VpnSearch::NoCard, None));
+    assert!(!s.stage.sys.open_vpn_found(0));
+    drop(card);
+}
+
 /// By hand: the key is made here, and shown for the server.
 #[test]
 fn entered_by_hand() {
     let mut s = boot(&Disk::new(), &server(), 1);
-    play(&mut s, "open vpn");
-    s.stage.tap(40, 303);
-    assert_eq!(s.stage.shell.screen(), Id::VpnEdit);
-    let peer = text(&public_key(&THEIRS));
-    for field in ["vpn.example.org", &peer, &text(&SHARED), "10.9.0.2/24", "10.9.0.1", ""] {
-        s.stage.type_text(field);
-        s.stage.keys(&[Key::Down]);
-    }
-    s.stage.tap(30, 303);
+    enter(&mut s, "");
     let v = s.stage.sys.vpn().expect("a tunnel");
     assert_eq!((s.stage.shell.screen(), v.on, v.every, v.shared), (Id::Vpn, false, true, true));
     let ours = *read_key(&v.key).unwrap();
@@ -344,7 +439,7 @@ fn entered_by_hand() {
     // The shared key is not shown, and stays if nothing is typed there.
     play(&mut s, "open vpn; tap 40 303");
     let f = s.stage.sys.vpn_form();
-    assert_eq!((f.peer.as_str(), f.shared.as_str(), f.nets.as_str()), (peer.as_str(), "", ""));
+    assert_eq!((f.peer.as_str(), f.shared.as_str(), f.nets.as_str()), (text(&public_key(&THEIRS)).as_str(), "", ""));
     s.stage.tap(30, 303);
     assert!(s.stage.sys.vpn().unwrap().shared);
     until(&mut s, "tunnel again", |s| way(s) == VpnWay::Up);

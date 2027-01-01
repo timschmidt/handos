@@ -15,7 +15,7 @@ pub const RECORD: usize = 1 + 3 * 32 + 5 + 8 + 2 + 2 + 2 + 1 + HOST + 1 + 5 * NE
 /// What `wg-quick` takes for an ordinary network, and the most that we carry.
 pub const MTU: u16 = 1420;
 /// Below this IPv4 itself does not work everywhere.
-const LEAST_MTU: u16 = 576;
+pub const LEAST_MTU: u16 = 576;
 
 /// Why a file is not a tunnel. With the number of a line, from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,7 +155,9 @@ pub fn read_net(s: &str) -> Option<Net> {
     Some(Net { ip: read_ip(ip)?, bits })
 }
 
-fn is_six(s: &str) -> bool {
+/// An address or a network of IPv6.
+#[must_use]
+pub fn is_six(s: &str) -> bool {
     let ip = s.split('/').next().unwrap_or(s);
     ip.trim().parse::<core::net::Ipv6Addr>().is_ok()
 }

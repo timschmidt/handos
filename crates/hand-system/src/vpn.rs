@@ -21,20 +21,24 @@ use core::net::Ipv4Addr;
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::Notice;
-use hand_apps::services::{Files as _, Trouble, Vpn as Service, VpnFault, VpnFile, VpnForm, VpnState, VpnWay};
+use hand_apps::services::{
+    Files as _, Trouble, Vpn as Service, VpnFault, VpnFile, VpnForm, VpnFound, VpnSearch, VpnState, VpnWay,
+};
 use hand_apps::strings::Strings;
 use hand_fs::{BlockDevice, OpenMode, Volume};
 use hand_ui::{Str, text};
 use hand_vault::Random;
 use hand_vault::keys::{OVERHEAD, Sealer};
-use hand_wg::conf::{Error, RECORD, read_ip, read_key, read_net, write_key};
+use hand_wg::conf::{Error, KEY_TEXT, LEAST_MTU, MTU, RECORD, is_six, read_ip, read_key, read_net, write_key};
 use hand_wg::tunnel::Stamps;
 use hand_wg::{Conf, Net};
 use zeroize::{Zeroize, Zeroizing};
 
 pub mod line;
+mod search;
 
 use line::{Line, Told, Way, Wish};
+use search::Search;
 
 /// In the store of the networks, behind them.
 const HEAD: u16 = 0x100;
@@ -108,6 +112,7 @@ pub(crate) struct Vpn {
     place: Option<(Path, u32, Str<64>)>,
     file: VpnFile,
     opened: Option<Conf>,
+    pub(crate) search: Search,
 }
 
 /// How the file and the page write it.
@@ -144,7 +149,7 @@ fn nets_text(conf: &Conf) -> Str<128> {
 }
 
 fn form(conf: &Conf) -> VpnForm {
-    let mut dns: Str<32> = Str::new();
+    let mut dns: Str<64> = Str::new();
     for d in conf.dns.iter().filter(|d| **d != [0; 4]) {
         dns.push_str(if dns.is_empty() { "" } else { ", " });
         dns.push_str(&text!("{}", Ipv4Addr::from(*d)) as &Str<16>);
@@ -155,10 +160,12 @@ fn form(conf: &Conf) -> VpnForm {
         port: number(conf.port, USUAL_PORT),
         peer: key_text(&conf.peer).as_str().into(),
         shared: Str::new(),
+        own: Str::new(),
         address: text!("{}/{}", Ipv4Addr::from(conf.address.ip), conf.address.bits),
         dns,
         nets: nets_text(conf),
         keep: number(conf.keepalive, 0),
+        mtu: number(conf.mtu, MTU),
     }
 }
 
@@ -169,34 +176,58 @@ fn parts(list: &str) -> impl Iterator<Item = &str> {
     list.split([',', ' ']).filter(|p| !p.is_empty())
 }
 
+/// A key that somebody has typed: also without the sign at its end, which says
+/// nothing and is not on the keyboard.
+fn typed_key(text: &str) -> Option<Zeroizing<[u8; 32]>> {
+    let mut whole: Str<48> = text.trim().into();
+    if whole.len() == KEY_TEXT - 1 {
+        whole.push_str("=");
+    }
+    let key = read_key(&whole);
+    whole.clear();
+    key
+}
+
 /// Puts into `conf` what was entered.
 fn enter(conf: &mut Conf, f: &VpnForm) -> Result<(), VpnFault> {
-    let host = f.host.trim();
-    conf.port = if f.port.is_empty() { USUAL_PORT } else { f.port.parse().unwrap_or(0) };
-    if !conf.set_host(host) || conf.port == 0 {
-        return Err(VpnFault::Host);
+    // The server's owner may have listed IPv6 as well. There is none here, so it
+    // is left out, as in a file.
+    let four = |text| parts(text).filter(|p| !is_six(p));
+    if !f.own.trim().is_empty() {
+        conf.private = *typed_key(&f.own).ok_or(VpnFault::Own)?;
     }
-    conf.peer = *read_key(&f.peer).ok_or(VpnFault::Peer)?;
-    if !f.shared.trim().is_empty() {
-        conf.shared = *read_key(&f.shared).ok_or(VpnFault::Shared)?;
-    }
-    conf.address = read_net(&f.address).filter(|n| n.ip != [0; 4]).ok_or(VpnFault::Address)?;
+    conf.address = four(&f.address).next().and_then(read_net).filter(|n| n.ip != [0; 4]).ok_or(VpnFault::Address)?;
     let mut dns = [[0; 4]; 2];
-    for (i, d) in parts(&f.dns).enumerate() {
+    for (i, d) in four(&f.dns).enumerate() {
         *dns.get_mut(i).ok_or(VpnFault::Dns)? = read_ip(d).ok_or(VpnFault::Dns)?;
     }
     conf.dns = dns;
+    conf.mtu = if f.mtu.is_empty() { MTU } else { f.mtu.parse().unwrap_or(0) };
+    if !(LEAST_MTU..=MTU).contains(&conf.mtu) {
+        return Err(VpnFault::Mtu);
+    }
+    conf.peer = *typed_key(&f.peer).ok_or(VpnFault::Peer)?;
+    if !f.shared.trim().is_empty() {
+        conf.shared = *typed_key(&f.shared).ok_or(VpnFault::Shared)?;
+    }
     // The list may have been longer than what was shown of it.
     if f.nets != nets_text(conf) || conf.nets().next().is_none() {
         conf.allowed = Conf::default().allowed;
-        for n in parts(&f.nets) {
+        for n in four(&f.nets) {
             if !read_net(n).is_some_and(|n| conf.add_net(n)) {
                 return Err(VpnFault::Nets);
             }
         }
         if conf.nets().next().is_none() {
+            if parts(&f.nets).next().is_some() {
+                return Err(VpnFault::Nets);
+            }
             conf.add_net(Net::ALL);
         }
+    }
+    conf.port = if f.port.is_empty() { USUAL_PORT } else { f.port.parse().unwrap_or(0) };
+    if !conf.set_host(f.host.trim()) || conf.port == 0 {
+        return Err(VpnFault::Host);
     }
     conf.keepalive = f.keep.parse().unwrap_or(0);
     Ok(())
@@ -360,9 +391,15 @@ impl Vpn {
         })
     }
 
+    fn read(&mut self, folder: Path, index: u32, name: Str<64>) {
+        (self.place, self.errand) = (Some((folder, index, name)), Some(Errand::Read));
+        (self.file, self.opened) = (VpnFile::Reading, None);
+    }
+
     /// There is another card, or none.
-    pub(crate) fn set_card(&mut self, words: &'static Strings) {
+    pub(crate) fn set_card(&mut self, there: bool, words: &'static Strings) {
         self.place = None;
+        self.search.set_card(there);
         if self.errand.take() == Some(Errand::Read) {
             self.file = VpnFile::Refused(words.card_troubles[Trouble::Gone as usize].into());
         }
@@ -482,8 +519,8 @@ impl<F: NorFlash, R: Rest> Service for Joined<'_, F, R> {
         }
         self.vpn.store(&conf, self.nets.drawer(), (sealer, dice))?;
         if new {
-            // The server has to know our key first.
-            self.vpn.head.on = false;
+            // The server has to know our key first. It does if it came from there.
+            self.vpn.head.on = !f.own.trim().is_empty();
             self.vpn.keep_head(self.nets.drawer());
         }
         Ok(())
@@ -502,9 +539,26 @@ impl<F: NorFlash, R: Rest> Service for Joined<'_, F, R> {
     fn open_vpn_file(&mut self, i: usize) -> bool {
         let Some(row) = self.folder.file(i).filter(|r| !r.folder) else { return false };
         let Some((folder, index)) = self.folder.place(i) else { return false };
-        let v = &mut self.vpn;
-        (v.place, v.errand) = (Some((folder.into(), index, row.name)), Some(Errand::Read));
-        (v.file, v.opened) = (VpnFile::Reading, None);
+        self.vpn.read(folder.into(), index, row.name);
+        true
+    }
+
+    fn look_for_vpns(&mut self) {
+        self.vpn.search = Search::new(self.folder.has_card());
+    }
+
+    fn vpn_search(&self) -> VpnSearch {
+        self.vpn.search.state
+    }
+
+    fn vpn_found(&self, i: usize) -> Option<VpnFound> {
+        self.vpn.search.get(i).map(|f| f.0)
+    }
+
+    fn open_vpn_found(&mut self, i: usize) -> bool {
+        let Some((found, index)) = self.vpn.search.get(i) else { return false };
+        let Some(folder) = search::path(&found.folder) else { return false };
+        self.vpn.read(folder, index, found.name);
         true
     }
 
@@ -616,6 +670,37 @@ mod tests {
         assert_eq!((conf.shared, form(&conf)), ([0x62; 32], more));
         enter(&mut conf, &more).unwrap();
         assert_eq!(conf.shared, [0x62; 32]);
+        // Nor is our own.
+        enter(&mut conf, &VpnForm { own: KEY.into(), mtu: "1380".into(), ..filled() }).unwrap();
+        assert_eq!((conf.private, conf.mtu), ([0x62; 32], 1380));
+        assert_eq!(form(&conf), VpnForm { mtu: "1380".into(), ..filled() });
+        enter(&mut conf, &filled()).unwrap();
+        assert_eq!((conf.private, conf.mtu), ([0x62; 32], MTU));
+        // The sign at the end of a key may be missing.
+        enter(&mut conf, &VpnForm { peer: KEY[..43].into(), ..filled() }).unwrap();
+        assert_eq!(form(&conf), filled());
+    }
+
+    /// The page of OpenWrt offers both kinds of addresses.
+    #[test]
+    fn ipv6_in_a_form_is_left_out() {
+        let mut conf = Conf::default();
+        let f = VpnForm {
+            address: "fd00::2/128, 10.0.0.2/32".into(),
+            dns: "192.168.1.1, fd00::1".into(),
+            nets: "0.0.0.0/0, ::/0".into(),
+            ..filled()
+        };
+        enter(&mut conf, &f).unwrap();
+        assert!(conf.is_all());
+        let less = VpnForm { address: "10.0.0.2/32".into(), dns: "192.168.1.1".into(), ..filled() };
+        assert_eq!(form(&conf), less);
+        for (f, fault) in [
+            (VpnForm { nets: "::/0".into(), ..filled() }, VpnFault::Nets),
+            (VpnForm { address: "fd00::2/128".into(), ..filled() }, VpnFault::Address),
+        ] {
+            assert_eq!(enter(&mut Conf::default(), &f), Err(fault), "{f:?}");
+        }
     }
 
     #[test]
@@ -627,6 +712,8 @@ mod tests {
             (VpnForm { port: "99999".into(), ..f() }, VpnFault::Host),
             (VpnForm { peer: KEY[1..].into(), ..f() }, VpnFault::Peer),
             (VpnForm { shared: "abc".into(), ..f() }, VpnFault::Shared),
+            (VpnForm { own: "abc".into(), ..f() }, VpnFault::Own),
+            (VpnForm { mtu: "1500".into(), ..f() }, VpnFault::Mtu),
             (VpnForm { address: "".into(), ..f() }, VpnFault::Address),
             (VpnForm { address: "10.0.0.2/33".into(), ..f() }, VpnFault::Address),
             (VpnForm { dns: "10.0.0.1 10.0.0.2 10.0.0.3".into(), ..f() }, VpnFault::Dns),

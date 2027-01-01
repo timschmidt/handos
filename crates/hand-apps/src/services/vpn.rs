@@ -54,11 +54,15 @@ pub struct VpnForm {
     pub peer: Str<48>,
     /// Never told, only taken. Empty: as it was.
     pub shared: Str<48>,
-    pub address: Str<20>,
-    pub dns: Str<32>,
+    /// Our own secret one, likewise. Empty, and there was none: made here.
+    pub own: Str<48>,
+    pub address: Str<64>,
+    pub dns: Str<64>,
     /// The networks behind it. Empty: all.
     pub nets: Str<128>,
     pub keep: Str<5>,
+    /// Bytes. Empty: the usual.
+    pub mtu: Str<5>,
 }
 
 /// What is wrong with it. The numbers are places in `Strings::vpn_faults`.
@@ -73,6 +77,8 @@ pub enum VpnFault {
     Nets,
     /// The flash does not take it.
     NotKept,
+    Own,
+    Mtu,
 }
 
 /// A file from the card that the owner has opened.
@@ -85,6 +91,26 @@ pub enum VpnFile {
     Refused(Str<96>),
     /// `key` is empty.
     Ready(VpnState),
+}
+
+/// How far looking for such files on the card is.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum VpnSearch {
+    /// There is no card.
+    #[default]
+    NoCard,
+    Looking,
+    Done,
+    /// There are more than the list has room for.
+    Full,
+}
+
+/// A `.conf` file on the card.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct VpnFound {
+    pub name: Str<64>,
+    /// Empty if it is in none.
+    pub folder: Str<64>,
 }
 
 pub trait Vpn {
@@ -100,6 +126,12 @@ pub trait Vpn {
     fn forget_vpn(&mut self);
     /// Reads file `i` of the folder shown. False if it is not on the card.
     fn open_vpn_file(&mut self, i: usize) -> bool;
+    /// Looks for `.conf` files on the card, also one folder deep.
+    fn look_for_vpns(&mut self);
+    fn vpn_search(&self) -> VpnSearch;
+    fn vpn_found(&self, i: usize) -> Option<VpnFound>;
+    /// Reads the one at this place in that list. False if it is not there.
+    fn open_vpn_found(&mut self, i: usize) -> bool;
     fn vpn_file(&self) -> VpnFile;
     /// Takes what the file says in place of what there is, and switches it on.
     ///

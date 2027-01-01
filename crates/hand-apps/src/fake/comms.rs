@@ -29,6 +29,8 @@ pub struct Comms {
     pub post: PostState,
     pub vpn: Option<VpnState>,
     pub vpn_file: VpnFile,
+    /// Name and folder of each `.conf` file on the card.
+    pub vpn_files: &'static [(&'static str, &'static str)],
     /// The mesh only listens.
     pub listens: bool,
     /// No node was heard.
@@ -154,6 +156,7 @@ impl Comms {
             post: PostState { open: true, port: 4242, strangers: true, name: "Alex".into(), ..PostState::default() },
             vpn: None,
             vpn_file: VpnFile::Nothing,
+            vpn_files: &[("home.conf", ""), ("phone-7.conf", "VPN")],
             listens: false,
             nobody: false,
             letter: Letter(Str::new()),
@@ -465,6 +468,16 @@ impl Vpn for Fake {
     fn open_vpn_file(&mut self, _: usize) -> bool {
         self.comms.vpn_file = VpnFile::Ready(Comms::vpn_in_file());
         true
+    }
+    fn look_for_vpns(&mut self) {}
+    fn vpn_search(&self) -> VpnSearch {
+        VpnSearch::Done
+    }
+    fn vpn_found(&self, i: usize) -> Option<VpnFound> {
+        self.comms.vpn_files.get(i).map(|(name, folder)| VpnFound { name: (*name).into(), folder: (*folder).into() })
+    }
+    fn open_vpn_found(&mut self, i: usize) -> bool {
+        i < self.comms.vpn_files.len() && self.open_vpn_file(i)
     }
     fn vpn_file(&self) -> VpnFile {
         self.comms.vpn_file

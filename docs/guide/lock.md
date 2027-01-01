@@ -57,7 +57,7 @@ Whoever can listen on a line can keep what they hear, though they cannot read it
 | the sync with your computer, and the pairing | yes |
 | the terminal (SSH) | yes, if the server can do it too; the device asks you when it cannot |
 | https: maps, and what your apps fetch | yes, if the server can do it too |
-| the VPN | yes, if it has a [shared key](vpn.md#the-shared-key-and-quantum-computers); otherwise no |
+| the VPN | yes, if it has a [preshared key](vpn.md#the-preshared-key-and-quantum-computers); otherwise no |
 | messages by Reticulum, and what MeshCore sends | no. Others have laid down how these work, and we cannot change it alone |
 | Wi-Fi itself, between the device and the router | hardly a question of such computers: whoever learns the password of the network can read much of it today |
 

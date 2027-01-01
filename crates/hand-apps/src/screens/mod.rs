@@ -133,7 +133,9 @@ screens! {
     WifiJoin: radios::WifiJoin,
     Vpn: vpn::Vpn,
     VpnEdit: vpn::VpnEdit,
-    /// A file of the card that the owner has opened.
+    /// The files on the card that may be one.
+    VpnFiles: vpn::VpnFiles,
+    /// A file of the card that the owner has opened. Argument: 1 if from that list.
     VpnOpened: vpn::VpnOpened,
     Bluetooth: keyboards::Bluetooth,
     /// Sheet: how far pairing is.

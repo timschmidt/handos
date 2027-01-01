@@ -66,7 +66,7 @@
   "id": "09-settings",
   "group": "System",
   "note": "Settings. One flat list, eight rows a page; each row shows its present value.",
-  "black": 0.186,
+  "black": 0.184,
   "grey": false
  },
  {
@@ -164,7 +164,7 @@
   "id": "15-night",
   "group": "System",
   "note": "Night. The same screens inverted, chosen by hand or by the light sensor. Costs more panel wear, so it is not the default.",
-  "black": 0.814,
+  "black": 0.816,
   "grey": false
  },
  {
@@ -205,15 +205,15 @@
  {
   "id": "17e-vpn",
   "group": "System",
-  "note": "The tunnel, over WireGuard. The switch at the top holds it; the second keeps everything from going beside it. A tap on the key copies it.",
-  "black": 0.181,
+  "note": "The tunnel, over WireGuard. The switch at the top holds it; the second keeps everything from going beside it. A tap on the key copies it. The words are those of OpenWrt, for whoever has its page beside this one.",
+  "black": 0.196,
   "grey": false
  },
  {
   "id": "17f-vpn-down",
   "group": "System",
   "note": "The server does not answer. The page says why nothing works, and what helps.",
-  "black": 0.192,
+  "black": 0.207,
   "grey": false
  },
  {
@@ -226,15 +226,15 @@
  {
   "id": "17h-vpn-form",
   "group": "System",
-  "note": "Entered by hand. The key of this device is made here, and the shared one is never shown again.",
-  "black": 0.089,
+  "note": "Entered by hand, or changed: this side of it. Two tabs with the words of OpenWrt. A key that is kept is never shown again.",
+  "black": 0.118,
   "grey": false
  },
  {
   "id": "17i-vpn-file",
   "group": "System",
-  "note": "A .conf file, opened in Files: what it says, before it is used.",
-  "black": 0.068,
+  "note": "A .conf file of the card: what it says, before it is used.",
+  "black": 0.072,
   "grey": false
  },
  {
@@ -249,6 +249,34 @@
   "group": "System",
   "note": "A file that is no tunnel, and the line that is wrong.",
   "black": 0.052,
+  "grey": false
+ },
+ {
+  "id": "17l-vpn-peer",
+  "group": "System",
+  "note": "The other side. Empty fields show what is usual.",
+  "black": 0.125,
+  "grey": false
+ },
+ {
+  "id": "17m-vpn-new",
+  "group": "System",
+  "note": "A new one. Whoever has no private key needs none: the device makes it.",
+  "black": 0.123,
+  "grey": false
+ },
+ {
+  "id": "17n-vpn-files",
+  "group": "System",
+  "note": "From card: the .conf files that lie in no folder, or one folder deep.",
+  "black": 0.143,
+  "grey": false
+ },
+ {
+  "id": "17o-vpn-no-files",
+  "group": "System",
+  "note": "There is no such file, and where it would be found.",
+  "black": 0.059,
   "grey": false
  },
  {
@@ -1424,7 +1452,7 @@
   "id": "l01-settings",
   "group": "Large text",
   "note": "Large text: six rows a page. The second line has the size of a normal first one.",
-  "black": 0.215,
+  "black": 0.213,
   "grey": false
  },
  {

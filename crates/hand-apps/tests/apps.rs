@@ -1062,7 +1062,7 @@ fn a_picture_is_deleted_and_restored() {
 fn settings_keep_what_is_chosen_and_security_asks() {
     let mut s = Stage::new();
     s.open(Id::Settings, 0);
-    s.tap(100, 40 + 5 * 33);
+    s.tap(100, 40 + 6 * 33);
     assert_eq!(s.shell.screen(), Id::Pin);
     s.type_text("270924");
     s.keys(&[Key::Enter]);
@@ -2664,6 +2664,8 @@ fn a_tunnel_is_entered_switched_and_forgotten() {
     assert_eq!(s.shell.screen(), Id::VpnEdit);
     s.tap(30, 303);
     assert_eq!((s.shell.screen(), s.sys.vpn()), (Id::VpnEdit, None));
+    // The tab that has the missing field is open now.
+    s.tap(150, 162);
     s.type_text("vpn.example.org");
     s.tap(30, 303);
     assert_eq!(s.shell.screen(), Id::Vpn);
@@ -2680,6 +2682,28 @@ fn a_tunnel_is_entered_switched_and_forgotten() {
     assert!(s.sys.vpn().is_some(), "Enter means no");
     s.keys(&[Key::Command('T'), Key::Right, Key::Enter]);
     assert_eq!(s.sys.vpn(), None);
+}
+
+#[test]
+fn a_tunnel_is_set_up_from_settings() {
+    let mut s = Stage::new();
+    s.open(Id::Settings, 0);
+    s.tap(100, 73);
+    assert_eq!(s.shell.screen(), Id::Vpn);
+    s.tap(200, 303);
+    assert_eq!(s.shell.screen(), Id::VpnFiles);
+    s.tap(100, 73);
+    assert_eq!(s.shell.screen(), Id::VpnOpened);
+    s.keys(&[Key::Enter, Key::Enter]);
+    assert_eq!(s.shell.screen(), Id::Vpn);
+    assert!(s.sys.vpn().unwrap().on);
+    // Another file in place of it.
+    s.keys(&[Key::Command('O')]);
+    assert_eq!(s.shell.screen(), Id::VpnFiles);
+    s.tap(9, 9);
+    assert_eq!(s.shell.screen(), Id::Vpn);
+    s.tap(9, 9);
+    assert_eq!(s.shell.screen(), Id::Settings);
 }
 
 #[test]
