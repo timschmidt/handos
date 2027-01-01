@@ -4,7 +4,7 @@
     python3 crates/hand-ui/assets/generate.py          write the files
     python3 crates/hand-ui/assets/generate.py --check  fail if they are stale
 
-Needs what design/tools/build.py needs, plus fontTools. The results are
+Needs what design/tools/build.py needs. The results are
 checked in, so a normal build runs no Python. The formats are described in
 src/font.rs and src/image.rs."""
 import pathlib
@@ -14,7 +14,6 @@ import sys
 sys.dont_write_bytecode = True
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "design/tools"))
-from fontTools.ttLib import TTFont  # noqa: E402
 from PIL import Image, ImageDraw  # noqa: E402
 
 import icons as I  # noqa: E402
@@ -66,11 +65,7 @@ def pack(codes, cap, cell_w, cell_h, table, data):
 
 def outline(face, want):
     ft = px.F[face]
-    if isinstance(ft, px.Book):
-        have = {c for c in want if ft.has(chr(c))}
-    else:
-        have = TTFont(ft.f.path).getBestCmap()
-    codes = sorted(c for c in set(want) if c in have)
+    codes = sorted(c for c in set(want) if ft.has(chr(c)))
     table, data, seen = b"", b"", {}
     for c in codes:
         m = 8  # glyphs may start left of the pen

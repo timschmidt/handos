@@ -1193,7 +1193,7 @@
   "id": "70d-library-views",
   "group": "Media",
   "note": "The library's four views, from the trigger at the bottom right.",
-  "black": 0.079,
+  "black": 0.08,
   "grey": false
  },
  {
@@ -1228,7 +1228,7 @@
   "id": "70i-looking",
   "group": "Media",
   "note": "The first look over the card. Music plays on meanwhile, and the device can be used.",
-  "black": 0.062,
+  "black": 0.063,
   "grey": false
  },
  {
@@ -1760,7 +1760,7 @@
   "id": "l02-menu",
   "group": "Large text",
   "note": "Large text: a menu. Its items share the room between the bars, 32 px at most.",
-  "black": 0.16,
+  "black": 0.165,
   "grey": false
  },
  {
@@ -1788,7 +1788,7 @@
   "id": "l06-conversation",
   "group": "Large text",
   "note": "Large text: a conversation. The newest message stands above the field, the oldest go out at the top.",
-  "black": 0.279,
+  "black": 0.275,
   "grey": false
  },
  {

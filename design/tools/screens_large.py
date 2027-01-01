@@ -64,7 +64,7 @@ def two_lines(y, h):
     free = max(11, h - F["large"].cap - F["ui"].cap)
     first = y + free // 4
     second = first + F["large"].cap + free * 4 // 11
-    return first + 2, second + 1
+    return first + (F["large"].cap - F["ui"].cap) // 2, second + (F["ui"].cap - F["small"].cap) // 2
 
 
 def row(c, y, text, sub=None, value=None, icon=None, sel=False, h=ROWL, chev=False, bold=False, toggle=None, corner=None, w=W):
@@ -126,7 +126,7 @@ def menu(c):
             ink = Wh if key == "S" else B
             if key == "S":
                 c.rect(x + 3, yy, w - 6, ih)
-            c.text(x + 10, yy + (ih - 13 + 1) // 2, lab, "large", ink)
+            c.text(x + 10, yy + (ih - F["large"].cap + 1) // 2, lab, "large", ink)
             ui.keycap(c, x + w - 24, yy + (ih - 14 + 1) // 2, key, ink)
             yy += ih
 
@@ -144,7 +144,7 @@ def dialog(c):
     c.frame(x, y, w, h, 2, r=5, fill=Wh)
     c.rrect(x, y, w, TITLE, 5)
     c.rect(x, y + 12, w, 10)
-    c.text(x + w // 2, y + 4, "Delete note", "head", Wh, "c")
+    c.text(x + w // 2, y + 5, "Delete note", "head", Wh, "c")
     c.icon(act("alert"), x + 12, y + 32)
     for i, ln in enumerate(lines):
         c.text(x + 36, y + 33 + 21 * i, ln, "large")
@@ -153,7 +153,7 @@ def dialog(c):
         bw = max(56, F["large"].width(lab) + 20)
         bx -= bw
         ui.button(c, bx, y + h - 36, bw, default=default)
-        c.text(bx + (bw - F["large"].width(lab)) // 2, y + h - 36 + (26 - 13) // 2, lab, "large")
+        c.text(bx + (bw - F["large"].width(lab)) // 2, y + h - 36 + (26 - F["large"].cap) // 2, lab, "large")
         bx -= 10
 
 
@@ -176,7 +176,7 @@ def note_edit(c):
     lines = wrap_note(story.NOTES[0][0])
     for i in range((BOT - TOP - 10 - 17) // 26 + 1):
         y = TOP + 10 + 26 * i
-        c.dots(8, y + 17, 224)
+        c.dots(8, y + 16, 224)
         if i < len(lines):
             c.text(8, y, lines[i], "head" if i == 0 else "large")
     ui.bar(c, "Done", "icon:find", right=("pop:Workshop",))
@@ -194,7 +194,7 @@ def conversation(c):
     y = 248 - 1
     for s, mine, note in reversed(talk):
         ls = wrap(s, "large", 184)
-        w, h = max(F["large"].width(q) for q in ls) + 16, 20 * (len(ls) - 1) + 13 + 15
+        w, h = max(F["large"].width(q) for q in ls) + 16, 20 * (len(ls) - 1) + F["large"].cap + 15
         y -= h + 6 + 16
         x = W - 8 - w if mine else 8
         c.frame(x, y, w, h, 1, r=6, fill=B if mine else Wh)
@@ -206,8 +206,8 @@ def conversation(c):
     A.answer_below(c, "")
     ui.field(c, 6, 255, 192, "", True, 26)
     c.rect(12, 257, 6, 21, Wh)
-    end = c.text(13, 255 + (26 - 13) // 2, "Back before dark?", "large")
-    c.rect(end + 1, 255 + (26 - 13) // 2 - 3, 2, 19)
+    end = c.text(13, 255 + (26 - F["large"].cap) // 2, "Back before dark?", "large")
+    c.rect(end + 1, 255 + (26 - F["large"].cap) // 2 - 3, 2, 18)
 
 
 @screen("l07-sound", "Large text: a page with a fixed number of rows. They keep their height; a value or a line that has no room for larger letters keeps its size.", LARGE)

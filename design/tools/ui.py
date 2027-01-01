@@ -56,7 +56,7 @@ def system_line(c, status=True):
     which it covers."""
     c.rect(0, 0, W, TITLE)
     c.icon(I.png(I.HAND_SMALL, 16), 6, 3, Wh)
-    c.text(27, 3 if LARGE else 5, "HandOS", "head" if LARGE else "uib", Wh)
+    c.text(27, 4 if LARGE else 5, "HandOS", "head" if LARGE else "uib", Wh)
     if status:
         icons, kw = getattr(c, "status", (STATE, {}))
         status_row(c, W - 4, 5, icons, ink=Wh, **kw)

@@ -22,25 +22,37 @@ B, Wh = 0, 255
 FD = "/usr/share/fonts/"
 
 
+def plot(d, glyph, x, y, fill):
+    """One glyph of `ft`, with its pen at x on the line y."""
+    rows, left, up, _ = glyph
+    for j, row in enumerate(rows):
+        for i, bit in enumerate(row):
+            if bit:
+                d.point((x + left + i, y - up + j), fill=fill)
+
+
 class TTF:
     """An outline font hinted to 1 bit, one integer advance per glyph."""
 
     def __init__(self, path, size, track=0):
-        self.f = ImageFont.truetype(FD + path, size, layout_engine=ImageFont.Layout.BASIC)
+        self.f = ft.Font(FD + path, size)
+        # Every page is laid out by these widths.
+        self.by = ImageFont.truetype(FD + path, size, layout_engine=ImageFont.Layout.BASIC)
         self.track = track
-        l, t, r, b = self.f.getbbox("H")
-        self.top, self.cap = t, b - t
+        self.cap = self.f.glyph("H")[2]
+
+    def has(self, c):
+        return self.f.has(c)
 
     def adv(self, c):
-        return max(1, round(self.f.getlength(c, mode="1"))) + self.track
+        return max(1, round(self.by.getlength(c, mode="1"))) + self.track
 
     def width(self, s):
         return sum(self.adv(c) for c in s)
 
     def draw(self, d, x, y, s, fill):
-        d.fontmode = "1"
         for c in s:
-            d.text((x, y - self.top), c, font=self.f, fill=fill)
+            plot(d, self.f.glyph(c), x, y + self.cap, fill)
             x += self.adv(c)
         return x
 
@@ -68,12 +80,9 @@ class Book:
 
     def draw(self, d, x, y, s, fill):
         for c in s:
-            rows, left, up, adv = self.glyph(c)
-            for j, row in enumerate(rows):
-                for i, bit in enumerate(row):
-                    if bit:
-                        d.point((x + left + i, y + self.cap - up + j), fill=fill)
-            x += adv
+            glyph = self.glyph(c)
+            plot(d, glyph, x, y + self.cap, fill)
+            x += glyph[3]
         return x
 
 

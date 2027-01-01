@@ -555,7 +555,7 @@ fn a_page_of_a_program_follows_the_size() {
             (all, top)
         });
         assert_eq!(seen[0].0, seen[1].0);
-        assert_eq!((seen[0].1, seen[1].1), (9, 13));
+        assert_eq!((seen[0].1, seen[1].1), (9, 12));
     }
 }
 
