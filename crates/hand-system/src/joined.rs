@@ -1716,6 +1716,9 @@ forward!(dictaphone: Recorder {
         let place = self.dictaphone.place(i);
         place.is_some_and(|(folder, index, name)| self.music.play_entry(folder, index, &name, true))
     }
+    fn play_recording(&mut self, file: &str) -> bool {
+        self.music.play_path(&text!("{}/{file}", hand_recorder::name::FOLDER) as &Str<96>, true)
+    }
     fn record(&mut self) {
         // It would be heard in the recording, which also takes its memory. Its place is kept.
         if self.music.track().is_some_and(|t| !t.paused) {

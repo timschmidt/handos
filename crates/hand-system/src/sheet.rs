@@ -6,6 +6,10 @@ use zeroize::Zeroize;
 
 /// Most texts that one record has: a contact's.
 pub(crate) const TEXTS: usize = 7;
+/// Bytes that texts do not grow into: the record has more than them, such as
+/// its dates and the name that other programs know it by. What could not be
+/// stored must not be typed.
+const SPARE: usize = 512;
 
 /// Several texts, one behind the other in one buffer, so that a note can
 /// have all of it and an event's three texts share it. As a [`TextBuf`] it
@@ -68,6 +72,9 @@ impl TextBuf for Sheet<'_> {
             return false;
         }
         let (mut len, gone) = (self.ends[TEXTS - 1], r.len());
+        if with.len() > gone && len - gone + with.len() > self.bytes.len() - SPARE.min(self.bytes.len() / 4) {
+            return false;
+        }
         let ok = hand_ui::splice(self.bytes, &mut len, own.start + r.start..own.start + r.end, with);
         if ok {
             for end in &mut self.ends[self.picked..] {
@@ -109,7 +116,7 @@ mod tests {
                 t.replace_range(a..b, with);
             } else if sound {
                 // Full: start again.
-                assert!(plain.iter().map(String::len).sum::<usize>() + with.len() > 200);
+                assert!(plain.iter().map(String::len).sum::<usize>() + with.len() > 150);
                 plain = core::array::from_fn(|_| String::new());
                 assert!(s.fill([""; TEXTS]));
             }

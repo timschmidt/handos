@@ -45,7 +45,7 @@
   "id": "05-menu",
   "group": "System",
   "note": "Menu. Tap the title tab or press sym. Every item has a letter: sym then the letter does it without opening the menu.",
-  "black": 0.142,
+  "black": 0.147,
   "grey": false
  },
  {
@@ -438,6 +438,13 @@
   "group": "Organiser",
   "note": "Finding in a note. Enter goes to the next place and round to the beginning; Backspace in the empty line ends it.",
   "black": 0.112,
+  "grey": false
+ },
+ {
+  "id": "27c-voice-note",
+  "group": "Organiser",
+  "note": "A recording in a note is a line that names its file. With the caret there the bar has Play, and while it is recorded, Stop.",
+  "black": 0.083,
   "grey": false
  },
  {
@@ -1473,7 +1480,7 @@
   "id": "l02-menu",
   "group": "Large text",
   "note": "Large text: a menu. Its items share the room between the bars, 32 px at most.",
-  "black": 0.163,
+  "black": 0.161,
   "grey": false
  },
  {

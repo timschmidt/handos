@@ -131,7 +131,7 @@ impl Ui<'_> {
 }
 
 /// Most items in one menu.
-pub const MENU_MAX: usize = 8;
+pub const MENU_MAX: usize = 10;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Item {
@@ -154,7 +154,7 @@ pub enum Place {
     Corner,
 }
 
-/// A menu's items: at most eight, in up to three groups. More are dropped.
+/// A menu's items: at most ten, in up to four groups. More are dropped.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Menu {
     items: [Item; MENU_MAX],

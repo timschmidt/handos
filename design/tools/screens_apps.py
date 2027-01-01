@@ -296,6 +296,23 @@ def note_find(c):
     find_line(c, "mhz")
 
 
+@screen("27c-voice-note", "A recording in a note is a line that names its file. With the caret there the bar has Play, and while it is recorded, Stop.", PIM)
+def note_voice(c):
+    lines = ["Voice note 24 Dec 10:41", "[REC-20261224-104100.flac]", "Ask for the long bolts"]
+    ui.title(c, lines[0], back=True)
+    for i in range(12):
+        y = TOP + 22 + i * 21
+        if y < BOT:
+            c.dots(8, y, 224)
+        if i < len(lines):
+            c.text(8, y - 12, lines[i], "uib" if i == 0 else "ui")
+    # Below it the caret stood behind the last word.
+    f, below = F["ui"], F["ui"].width(lines[2])
+    at = min(range(len(lines[1])), key=lambda i: abs(f.width(lines[1][:i]) - below))
+    c.rect(7 + f.width(lines[1][:at]), TOP + 22 + 21 - 15, 2, 15)
+    ui.bar(c, "Done", "icon:find", right=("icon:play|Play",))
+
+
 # -- Communication -------------------------------------------------------------
 @screen("30-messages", "Messages. One inbox for mesh and, on the 4G model drawn here, SMS; the icon says how each one travels.", COM)
 def messages(c, only_heard=None):

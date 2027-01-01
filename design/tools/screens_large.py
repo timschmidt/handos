@@ -82,10 +82,10 @@ def settings(c):
 def menu(c):
     note_edit(c)
     groups = [[("New note", "N"), ("Duplicate", "D"), ("Delete note…", "T")], [("Find in note", "F"), ("Send by mesh…", "S"), ("Copy all", "C")],
-              [("Category…", "K"), ("Private", "P")]]
-    extra = 5 * 2 + 8
-    ih = min(32, (BOT - TITLE - extra) // 8)
-    x, y, w, h = 6, TITLE - 2, max(164, max(F["large"].width(a) for g in groups for a, _ in g) + 44), 8 * ih + extra
+              [("Category…", "K"), ("Private", "P")], [("Record voice", "R")]]
+    extra = 5 * 3 + 8
+    ih = min(32, (BOT - TITLE - extra) // 9)
+    x, y, w, h = 6, TITLE - 2, max(164, max(F["large"].width(a) for g in groups for a, _ in g) + 44), 9 * ih + extra
     ui.scrim(c)
     c.rect(x + 2, y + 2, w, h)
     c.frame(x, y, w, h, 2, r=4, fill=Wh)

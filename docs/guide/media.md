@@ -67,7 +67,7 @@ For talks and thoughts, with marks for the places that matter. It pauses music t
 
 ![The recorder](../../design/screens/71-recorder.png)
 
-Recordings lie in the folder `Recordings` of the card. The marks lie beside each in a small text file, and go along when you move, copy, rename or delete the recording in Files.
+Recordings lie in the folder `Recordings` of the card. The marks lie beside each in a small text file, and go along when you move, copy, rename or delete the recording in Files. A recording can also belong to [a note](organiser.md#notes).
 
 ## Games
 

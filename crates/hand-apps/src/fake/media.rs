@@ -140,7 +140,8 @@ impl Media {
             *l = (6 + wave(i, 14, 30) + wave(i * 5, 9, 14)) as u8;
         }
         let (name, format) = ("Hut meeting 24 Dec".into(), "FLAC 16 kHz".into());
-        self.recording = Some(Recording { name, format, seconds: 258, paused: false, levels, marks: 2 });
+        let file = "REC-20261224-104100.flac".into();
+        self.recording = Some(Recording { name, file, format, seconds: 258, paused: false, levels, marks: 2 });
     }
 }
 
@@ -285,6 +286,13 @@ impl Recorder for Fake {
         self.media.play();
         if let (Some(t), Some(r)) = (&mut self.media.track, TAKES.get(i)) {
             (t.title, t.length, t.at) = (r.0.into(), r.1, 0);
+        }
+        true
+    }
+    fn play_recording(&mut self, file: &str) -> bool {
+        self.media.play();
+        if let Some(t) = &mut self.media.track {
+            (t.title, t.length, t.at) = (file.into(), 258, 0);
         }
         true
     }

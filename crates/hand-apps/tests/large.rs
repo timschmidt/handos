@@ -222,8 +222,14 @@ fn large_text_hides_nothing() {
         }
         for t in wanted.difference(&found) {
             // The rest of the page of a book is on its next one, and the setting
-            // itself says something else now.
-            if !matches!((name, t.as_str()), ("72-reader" | "72c-find-in-book", _) | ("84-display", "Normal")) {
+            // itself says something else now. The name of a recording is broken
+            // over two lines.
+            if !matches!(
+                (name, t.as_str()),
+                ("72-reader" | "72c-find-in-book", _)
+                    | ("84-display", "Normal")
+                    | ("27c-voice-note", "[REC-20261224-104100.flac]")
+            ) {
                 bad.push(format!("{name}: gone: {t}"));
             }
         }

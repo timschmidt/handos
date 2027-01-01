@@ -146,6 +146,8 @@ pub const LEVELS: usize = 56;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Recording {
     pub name: Str<48>,
+    /// The name of its file, empty until there is one.
+    pub file: Str<40>,
     /// "FLAC 16 kHz"
     pub format: Str<24>,
     pub seconds: u32,
@@ -181,6 +183,9 @@ pub trait Recorder {
     fn take(&self, i: usize) -> Option<Take>;
     /// False if it cannot be played.
     fn play_take(&mut self, i: usize) -> bool;
+    /// The same by the name of its file, which may be gone: then the player
+    /// says so.
+    fn play_recording(&mut self, file: &str) -> bool;
     /// See [`Files::trash_file`](super::Files::trash_file).
     fn trash_take(&mut self, i: usize) -> Option<u32>;
 }

@@ -1,16 +1,21 @@
 //! `26-notes` and `27-note-edit`.
-
+//!
+//! A recording belongs to a note by a line in its text that names its file:
+//! "[REC-20261231-140500.flac]". So it goes wherever the text goes, to a
+//! computer and back too, and can be written, moved and deleted like the rest.
 use super::Id;
 use super::categories;
 use super::launcher::LookUp;
 use super::parts::{Finder, FinderEvent, find_after};
 use super::pin::what;
+use super::recorder;
 use crate::screen::{Cx, Gone, Message, Nav, Question, Resume, Screen};
-use crate::services::{Lock, LockStyle, Record};
+use crate::services::{Feature, Lock, LockStyle, Record};
+use core::ops::Range;
 use hand_ui::font::{UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
-    Button, CONTENT, Edit, ListEvent, ListState, Menu, Page, Row, Str, TEXT_ROOM, Ui, draw_row, icons, text,
+    Button, CONTENT, Edit, ListEvent, ListState, Menu, Page, Row, Str, TEXT_ROOM, TextBuf, Ui, draw_row, icons, text,
 };
 
 /// Commands of both screens.
@@ -24,11 +29,17 @@ mod command {
     pub const CATEGORY: u16 = 6;
     pub const PRIVATE: u16 = 7;
     pub const SHOW: u16 = 8;
+    pub const VOICE: u16 = 9;
+    pub const PLAY: u16 = 10;
 }
 
 /// The question whether to set a PIN first. No note has this number, and the
 /// one above it is the shell's own question.
 const NO_LOCK: u32 = u32::MAX - 1;
+/// Whether to record although the note is private.
+const ALOUD: u32 = u32::MAX - 2;
+/// The note has to have room for so many bytes before a recording begins.
+const VOICE_ROOM: usize = 96;
 
 /// Answers of the two lists of categories start here.
 const FILTER: u16 = 32;
@@ -212,6 +223,42 @@ pub struct NoteEdit {
     id: u32,
     edit: Edit,
     finder: Option<Finder>,
+    /// The recording that runs is to get its line, once its file has a name.
+    awaits: bool,
+    voice: Voice,
+}
+
+/// What the note has to do with recordings at the moment.
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+enum Voice {
+    #[default]
+    None,
+    /// The caret stands in the line of one.
+    Here,
+    /// The one that runs is in this note.
+    Runs,
+}
+
+/// The line of `text` in which the byte `at` is.
+fn line_at(text: &str, at: usize) -> Range<usize> {
+    let at = text.floor_char_boundary(at);
+    let from = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    from..text[at..].find('\n').map_or(text.len(), |i| at + i)
+}
+
+/// The file that a line names, if it is the line of a recording.
+fn file_in(line: &str) -> Option<&str> {
+    let file = line.trim().strip_prefix('[')?.strip_suffix(']')?;
+    let (stem, kind) = file.rsplit_once('.')?;
+    let sounds = ["flac", "wav"].iter().any(|k| kind.eq_ignore_ascii_case(k));
+    (sounds && !stem.is_empty() && !file.contains(['/', '\\', '[', ']'])).then_some(file)
+}
+
+/// Whether so much would still fit.
+fn has_room(t: &mut dyn TextBuf) -> bool {
+    let end = t.text().len();
+    let fits = t.splice(end..end, core::str::from_utf8(&[b' '; VOICE_ROOM]).unwrap_or(""));
+    fits && t.splice(end..end + VOICE_ROOM, "")
 }
 
 static LOOK: Page = Page { font: &UI, title: &UI_BOLD, lead: 21, ruled: true };
@@ -220,6 +267,80 @@ impl NoteEdit {
     fn title(&self, cx: &mut Cx<'_>) -> Str<48> {
         let t = cx.sys.note_text(self.id).map_or(Str::new(), |t| t.text().lines().next().unwrap_or("").into());
         if t.is_empty() { cx.s.empty_note.into() } else { t }
+    }
+}
+
+/// Recordings in the note.
+impl NoteEdit {
+    fn record(&mut self, cx: &mut Cx<'_>) {
+        if !cx.sys.note_text(self.id).is_some_and(has_room) {
+            return cx.toast(cx.s.text_full);
+        }
+        self.awaits = recorder::record(cx);
+    }
+
+    /// The button and the command: begins, stops, or takes in what was begun
+    /// elsewhere.
+    fn press_voice(&mut self, cx: &mut Cx<'_>) {
+        let s = cx.s;
+        match (self.voice, cx.sys.recording()) {
+            (Voice::Runs, _) => cx.sys.stop_recording(),
+            (_, Some(_)) => self.awaits = true,
+            // It would be easy to take it for as private as the note.
+            _ if cx.sys.note_head(self.id).is_some_and(|n| n.private) => cx.ask(Question {
+                id: ALOUD,
+                head: s.voice_private_head,
+                body: s.voice_private_why.into(),
+                icon: Some(&icons::ALERT),
+                yes: s.record,
+            }),
+            _ => self.record(cx),
+        }
+    }
+
+    fn play(&self, cx: &mut Cx<'_>) -> Nav {
+        let caret = self.edit.caret();
+        let file = |t: &str| file_in(&t[line_at(t, caret)]).map(Str::<64>::from);
+        match cx.sys.note_text(self.id).and_then(|t| file(t.text())) {
+            Some(f) => recorder::play(cx, |cx| cx.sys.play_recording(&f)),
+            None => Nav::Stay,
+        }
+    }
+
+    /// Writes the line of the recording that runs, below that of the caret, and
+    /// sees what the buttons are for.
+    fn look_for_voice(&mut self, cx: &mut Cx<'_>) {
+        let (s, running) = (cx.s, cx.sys.recording());
+        let file = running.map(|r| r.file).filter(|f| !f.is_empty());
+        self.awaits &= running.is_some();
+        let now = cx.sys.now().moment();
+        let when: Str<32> =
+            if cx.sys.knows_time() { text!(" {} {}", s.day_month(now.day), cx.clock(now.minute)) } else { Str::new() };
+        // None while a private note is shut: it waits until that is over.
+        let Some(t) = cx.sys.note_text(self.id) else { return };
+        if let Some(f) = file.filter(|_| core::mem::take(&mut self.awaits))
+            && !t.text().contains(f.as_str())
+        {
+            let line = line_at(t.text(), self.edit.caret());
+            let (empty, blank) = (t.text().trim().is_empty(), t.text()[line.clone()].trim().is_empty());
+            let words: Str<VOICE_ROOM> = match () {
+                () if empty => text!("{}{when}\n[{f}]\n", s.voice_note),
+                () if blank => text!("[{f}]\n"),
+                () => text!("\n[{f}]\n"),
+            };
+            self.edit.set(line.end, false);
+            if !self.edit.insert(t, &words) {
+                cx.toast(s.text_full);
+                return;
+            }
+        }
+        let Some(t) = cx.sys.note_text(self.id) else { return };
+        let text = t.text();
+        self.voice = match file {
+            Some(f) if text.contains(f.as_str()) => Voice::Runs,
+            _ if file_in(&text[line_at(text, self.edit.caret())]).is_some() => Voice::Here,
+            _ => Voice::None,
+        };
     }
 }
 
@@ -255,6 +376,7 @@ impl Screen for NoteEdit {
     }
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        self.look_for_voice(cx);
         let title = self.title(cx);
         ui.title_back(&title);
         if self.finder.is_none() {
@@ -273,8 +395,22 @@ impl Screen for NoteEdit {
             return Nav::Back;
         }
         let find = bar.left(Button::only(&icons::FIND, cx.s.find));
-        if bar.pop(&categories::name(cx, Record::Note, category, cx.s.none)) {
-            categories::choose(cx, Record::Note, CATEGORY, cx.s.none, category);
+        // While there is something to hear or to stop, that is more urgent than
+        // the category, which the menu has too.
+        let voice = match self.voice {
+            Voice::None => {
+                if bar.pop(&categories::name(cx, Record::Note, category, cx.s.none)) {
+                    categories::choose(cx, Record::Note, CATEGORY, cx.s.none, category);
+                }
+                false
+            }
+            Voice::Here => bar.right(Button::new(cx.s.play).icon(&icons::PLAY)),
+            Voice::Runs => bar.right(Button::new(cx.s.stop).icon(&icons::STOP)),
+        };
+        if voice && self.voice == Voice::Here {
+            return self.play(cx);
+        } else if voice {
+            self.press_voice(cx);
         }
         if find {
             self.finder = Some(Finder::default());
@@ -285,12 +421,37 @@ impl Screen for NoteEdit {
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         menu(cx, m, true);
+        if self.voice == Voice::Here {
+            m.group().item(cx.s.play_recording, 'L', command::PLAY);
+        }
+        if cx.sys.built(Feature::App(Id::Recorder)) {
+            if self.voice != Voice::Here {
+                m.group();
+            }
+            match self.voice {
+                Voice::Runs => m.item(cx.s.stop_recording, 'R', command::VOICE),
+                _ if cx.sys.recording().is_some() => m.item(cx.s.add_recording, 'R', command::VOICE),
+                _ => m.item(cx.s.record_voice, 'R', command::VOICE),
+            };
+        }
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         if m == Message::Command(command::FIND) {
             self.finder = Some(Finder::default());
             return Nav::Stay;
+        }
+        match m {
+            Message::Command(command::VOICE) => {
+                self.press_voice(cx);
+                return Nav::Stay;
+            }
+            Message::Command(command::PLAY) => return self.play(cx),
+            Message::Confirmed(ALOUD) => {
+                self.record(cx);
+                return Nav::Stay;
+            }
+            _ => {}
         }
         let title = self.title(cx);
         let nav = act(cx, Some(self.id), &title, m);
@@ -307,10 +468,10 @@ impl Screen for NoteEdit {
     }
 
     fn save(&self) -> Resume {
-        Resume([self.edit.caret() as u32, 0, 0, 0, 0, 0])
+        Resume([self.edit.caret() as u32, self.awaits.into(), 0, 0, 0, 0])
     }
 
     fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
-        self.edit = Edit::at(r.0[0] as usize);
+        (self.edit, self.awaits) = (Edit::at(r.0[0] as usize), r.0[1] != 0);
     }
 }

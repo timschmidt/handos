@@ -1,7 +1,9 @@
 //! The music on the simulator's card, through the screens and the real player.
 
 use hand_apps::Id;
-use hand_apps::services::{Collection, Device, Files, Level, MusicFault, Part, Player, PlayerKey, Recorder, Shelf};
+use hand_apps::services::{
+    Collection, Device, Files, Level, MusicFault, Notes, Part, Player, PlayerKey, Recorder, Shelf,
+};
 use hand_sim::card::Card;
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_sim::script;
@@ -130,6 +132,106 @@ fn files_and_recordings_play_from_their_screens() {
     // What is inside the device is not music.
     s.stage.sys.use_card(false);
     assert!(!s.stage.sys.play_file(0));
+}
+
+/// The text of the note that is open.
+fn note(s: &mut Sim<Real>) -> String {
+    let id = s.stage.sys.note(0).unwrap().id;
+    s.stage.sys.note_text(id).unwrap().text().to_string()
+}
+
+/// A recording is begun, ended and heard from the note that it belongs to, by
+/// keys and by touch, and is there after a restart.
+#[test]
+fn a_recording_belongs_to_a_note() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    play(&mut s, "open notes; tap 20 303; wait 100; press sym r; wait 200");
+    assert_eq!(s.stage.shell.screen(), Id::NoteEdit);
+    let file = s.stage.sys.recording().unwrap().file;
+    assert_eq!(note(&mut s), format!("Voice note 24 Dec 10:41\n[{file}]\n"));
+    // One writes on meanwhile, and goes elsewhere and back.
+    play(&mut s, "type by the pier; wait 2500; open calendar; wait 500; open notes; key enter; wait 100");
+    assert_eq!(s.stage.shell.screen(), Id::NoteEdit);
+    assert!(s.stage.sys.recording().is_some());
+    play(&mut s, "tap 215 303; wait 300");
+    assert_eq!(s.stage.sys.recording(), None);
+    assert_eq!(note(&mut s), format!("Voice note 24 Dec 10:41\n[{file}]\nby the pier"));
+
+    // The second one comes below the line of the caret, and breaks none.
+    play(&mut s, "key left; key left; press sym r; wait 1500; press sym r; wait 300");
+    assert_eq!(s.stage.sys.recording(), None);
+    let text = note(&mut s);
+    let second = text.lines().nth(3).unwrap().trim_matches(['[', ']']).to_string();
+    assert_eq!(text, format!("Voice note 24 Dec 10:41\n[{file}]\nby the pier\n[{second}]\n"));
+    assert!(second != file.as_str() && second.ends_with(".flac"), "{second}");
+
+    // One taps on a line and then on Play.
+    let card = s.helpers.eject(&mut s.stage.sys).unwrap();
+    s.wait(3000);
+    let mut s = boot(&disk);
+    s.helpers.insert(&mut s.stage.sys, Some(card)).unwrap();
+    play(&mut s, "open notes; wait 300; key enter; tap 60 62; wait 100; tap 215 303");
+    assert_eq!(s.stage.shell.screen(), Id::Music);
+    until(&mut s, "the recording", |s| file.starts_with(&title(s)) && !title(s).is_empty());
+    let t = s.stage.sys.track().unwrap();
+    assert!(!t.paused && t.of == 1 && (2..=5).contains(&t.length), "{t:?}");
+    // Or goes there by keys.
+    play(&mut s, "key back; key down; key down; press sym l; wait 500");
+    until(&mut s, "the second", |s| second.starts_with(&title(s)));
+    assert_eq!(note(&mut s), text);
+
+    // One that was deleted plays no other.
+    while s.stage.sys.takes() == 0 {
+        s.stage.sys.look_for_takes();
+        s.wait(200);
+    }
+    while s.stage.sys.takes() > 0 {
+        s.stage.sys.trash_take(0);
+        s.wait(200);
+    }
+    play(&mut s, "key back; press sym l; wait 500");
+    assert!(s.stage.says("The file is no longer on the card"));
+}
+
+/// A lecture that the recorder records already gets its line too, in a full
+/// note nothing is recorded, and a private one asks before.
+#[test]
+fn a_note_takes_a_recording_in_and_asks_if_it_is_private() {
+    let disk = Disk::new();
+    let mut s = boot(&disk);
+    s.stage.sys.record();
+    play(&mut s, "wait 300; open notes; tap 20 303; type Lecture; press sym r; wait 200");
+    let file = s.stage.sys.recording().unwrap().file;
+    assert_eq!(note(&mut s), format!("Lecture\n[{file}]\n"));
+    play(&mut s, "press sym r; wait 300");
+    assert_eq!(s.stage.sys.recording(), None);
+
+    // As much as can be typed can also be stored.
+    let id = s.stage.sys.add_note();
+    let t = s.stage.sys.note_text(id).unwrap();
+    while t.splice(0..0, "full ") {}
+    while t.splice(0..0, "x") {}
+    let full = t.text().len();
+    assert!(full > 32 << 10, "{full}");
+    s.stage.open(Id::NoteEdit, id);
+    play(&mut s, "press sym r; wait 300");
+    assert_eq!(s.stage.sys.recording(), None);
+    assert!(s.stage.says("No room for more text"));
+    s.wait(5000);
+    let mut s = boot(&disk);
+    assert_eq!(s.stage.sys.note_text(id).unwrap().text().len(), full);
+
+    let id = s.stage.sys.add_note();
+    s.stage.sys.note_text(id).unwrap().splice(0..0, "Diary");
+    assert!(s.stage.sys.set_private(id, true));
+    s.stage.open(Id::NoteEdit, id);
+    play(&mut s, "press sym r; wait 300");
+    assert_eq!(s.stage.sys.recording(), None);
+    assert!(s.stage.says("Whoever has the card can"));
+    play(&mut s, "key right; key enter; wait 300");
+    let file = s.stage.sys.recording().unwrap().file;
+    assert_eq!(s.stage.sys.note_text(id).unwrap().text(), format!("Diary\n[{file}]\n"));
 }
 
 #[test]

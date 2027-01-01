@@ -4,6 +4,12 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **A note can hold recordings.** Guide: [Notes](guide/organiser.md#notes). **Record voice** on the page of a note begins one, and the note gets a line that names its file, `[REC-20261231-140500.flac]`. With the caret there the bar has **Play**; while it is recorded, **Stop**.
+  - The line is plain text, so it goes along to a computer, can be moved, and nothing new is stored. A recording that the recorder has begun can be added the same way. Before one for a private note it asks, as the card is not encrypted. A full note says so before anything is recorded.
+  - Tested in the simulator with its made-up microphone and the real recorder and player: by keys and by touch, two in one note, after a restart, and one whose file is gone.
+  - Found on the way: a note that was typed until nothing more went in could not be stored, "Not saved: the store fails", and the last words were lost. Texts now end half a kilobyte earlier.
+  - The list of the recorder does not say to which note a recording belongs. No Opus: there is no encoder for it here, so PLAN.md names what there is, FLAC, ADPCM and WAV.
+  - Nothing was recorded on the unit, as before.
 - **Pictures can be looked at closely, and one can lie on the lock screen.** Guide: [Books, pictures and sound](guide/media.md#pictures).
   - Two fingers or `O` and `I` go up to 16 times nearer, a finger or the arrows move the picture, `R` turns it by a quarter. The file is read again for each place, with the 16 KB and the 256 KB that the first look takes, so its size does not matter; until that is done the old dots are shown larger.
   - **On lock screen…** asks first, as everybody can see that screen without a PIN. The picture, 240 by 160 dots, is kept in the flash beside the settings, so it is there without the card. A switch in Security takes it away and wipes it.

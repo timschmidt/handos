@@ -11,21 +11,28 @@ use hand_ui::{
     BAR_TOP, Button, CONTENT, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_row, icons, text,
 };
 
-/// Plays a recording, where it can be paused and wound.
+/// Plays a recording of the list, where it can be paused and wound.
 fn play_take(cx: &mut Cx<'_>, i: usize) -> Nav {
+    play(cx, |cx| cx.sys.play_take(i))
+}
+
+/// The same with what `begin` begins to play.
+pub(super) fn play(cx: &mut Cx<'_>, begin: impl FnOnce(&mut Cx<'_>) -> bool) -> Nav {
     if !cx.sys.has(Part::Music) {
         cx.toast(if cx.sys.has(Part::Audio) { cx.s.no_player } else { cx.s.no_sound });
         return Nav::Stay;
     }
-    if cx.sys.play_take(i) {
+    if begin(cx) {
         return Nav::Go(Id::Music, 0);
     }
     cx.toast(cx.s.music_faults[MusicFault::Gone as usize]);
     Nav::Stay
 }
 
-fn record(cx: &mut Cx<'_>) {
-    if cx.sys.has(Part::Card) {
+/// Begins to record. False if there is no card for it.
+pub(super) fn record(cx: &mut Cx<'_>) -> bool {
+    let card = cx.sys.has(Part::Card);
+    if card {
         if cx.sys.track().is_some_and(|t| !t.paused) {
             cx.toast(cx.s.music_paused);
         }
@@ -33,6 +40,7 @@ fn record(cx: &mut Cx<'_>) {
     } else {
         cx.toast(cx.s.no_card);
     }
+    card
 }
 
 #[derive(Default)]
@@ -161,7 +169,7 @@ impl Screen for Recorder {
                 let id = cx.sys.trash_take(i);
                 cx.toast_file(cx.s.take_deleted, id);
             }
-            Message::Command(2) => record(cx),
+            Message::Command(2) => _ = record(cx),
             _ => {}
         }
         Nav::Stay

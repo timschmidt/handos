@@ -219,7 +219,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **Calculator.** Scientific, tape, units, hex and binary. *Done when* it matches a high-precision reference over generated input.
 - **Reader.** EPUB, text, Markdown; bookmarks; remembers place. *Done when* a page turns within 100 ms and a 10 MB book opens within 2 s.
 - **Pictures.** JPEG, PNG, BMP, GIF, QOI; zoom by fingers and keys, pan, turn; one for the lock page. *Built,* without the greys: see "Display".
-- **Recorder.** Opus or WAV, markers, attach to a note. *Done when* one hour records without a gap while the screen is used.
+- **Recorder.** FLAC, ADPCM or WAV (no Opus: none of our libraries has an encoder; ADPCM takes 8 KB a second), markers, a line in a note. *Done when* one hour records without a gap while the screen is used.
 - **Music** (audio model). Orpheus player, library and codecs. *Done when* FLAC plays without gaps during map dragging and Wi-Fi traffic. If quad PSRAM is too slow, codec state moves to internal memory.
 - **Games.** 4096, Solitaire, Blocks, Bricks, Salvo, re-laid for this screen. One is in memory, and each is kept where it was left. *Done when* all five can be played by keys alone and by touch alone, a restart, the lock or an alarm loses no game, and an hour of play makes at most some 150 records in the flash.
 - **Sensors and hardware test.** Motion, steps, light, radio levels, GPS detail, battery; a guided test of every part with a saved result.

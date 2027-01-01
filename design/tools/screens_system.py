@@ -132,7 +132,7 @@ def menu(c):
     A.note_edit(c)
     ui.menu(c, [[("New note", "N"), ("Duplicate", "D"), ("Delete note…", "T")],
                 [("Find in note", "F"), ("Send by mesh…", "S"), ("Copy all", "C")],
-                [("Category…", "K"), ("Private", "P")]], sel=4)
+                [("Category…", "K"), ("Private", "P")], [("Record voice", "R")]], sel=4)
 
 
 @screen("06-dialog", "A question. The safe answer has the focus; Enter takes it, Back is the same as Cancel.")

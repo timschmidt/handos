@@ -46,7 +46,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 248] = [
+pub static SCENES: [(&str, Scene); 249] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -332,6 +332,15 @@ pub static SCENES: [(&str, Scene); 248] = [
         s.keys(&[Key::Command('F')]);
         s.type_text("mhz");
         s.keys(&[Key::Enter]);
+        // The caret has stopped blinking.
+        s.now += 6000;
+    }),
+    ("27c-voice-note", |s| {
+        s.open(Id::Notes, 0);
+        s.tap(20, 303);
+        s.keys(&[Key::Command('R')]);
+        s.type_text("Ask for the long bolts");
+        s.keys(&[Key::Command('R'), Key::Up]);
         // The caret has stopped blinking.
         s.now += 6000;
     }),
