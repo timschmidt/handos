@@ -21,6 +21,9 @@ pub struct Part {
     pub usize: Option<u32>,
     /// Written compressed bytes instead of compressing `data`.
     pub raw: Option<Vec<u8>>,
+    /// More bytes in the local header's extra field (some tools align
+    /// with them).
+    pub pad: u16,
 }
 
 impl Part {
@@ -34,6 +37,7 @@ impl Part {
             crc: None,
             usize: None,
             raw: None,
+            pad: 0,
         }
     }
 }
@@ -68,10 +72,12 @@ pub fn zip(parts: &[Part], comment: &[u8]) -> Vec<u8> {
         h.extend_from_slice(&(body.len() as u32).to_le_bytes());
         h.extend_from_slice(&usize.to_le_bytes());
         h.extend_from_slice(&(p.name.len() as u16).to_le_bytes());
-        h.extend_from_slice(&4u16.to_le_bytes());
+        h.extend_from_slice(&(4 + p.pad).to_le_bytes());
         z.extend_from_slice(&h);
         z.extend_from_slice(p.name.as_bytes());
-        z.extend_from_slice(b"\xFE\xCA\0\0");
+        z.extend_from_slice(b"\xFE\xCA");
+        z.extend_from_slice(&p.pad.to_le_bytes());
+        z.resize(z.len() + usize::from(p.pad), 0);
         z.extend_from_slice(&body);
         cd.extend_from_slice(b"PK\x01\x02");
         cd.extend_from_slice(&[0x14, 0x03]);

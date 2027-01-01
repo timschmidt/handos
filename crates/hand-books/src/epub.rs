@@ -76,6 +76,13 @@ const SCAN: u32 = 16;
 const SKIP: u32 = 64;
 /// Records or offsets one step writes at most.
 const WRITES: u32 = 8;
+/// Bytes of an entry that its first piece has at least (or all): a part's
+/// encoding is judged from them, unpacked. The code lengths of a block alone
+/// take up to 290.
+const FIRST: usize = 384;
+/// Times that something which the card did not give is asked for again, each
+/// in a step of its own.
+pub(crate) const AGAIN: u8 = 3;
 
 /// The job's scratch tables and the book's contents file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -107,6 +114,9 @@ pub enum Fail {
     MultiDisk,
     /// No package document (or it cannot be read).
     NoPackage,
+    /// The card did not take a record of the work or did not give it back:
+    /// nothing is known to be wrong with the book.
+    Card,
     /// A package document without a spine.
     Empty,
 }
@@ -255,6 +265,11 @@ pub struct Epub {
     run_next: Option<u32>,
     note: Option<&'static str>,
     writes: u32,
+    /// Reads that failed one after the other; a record that is lost for good.
+    fails: u8,
+    lost_record: bool,
+    /// The package document broke off: parts may be missing.
+    package_cut: bool,
     text_len: u32,
     /// Parts that could not be read (or not wholly).
     pub damaged: u16,
@@ -330,6 +345,9 @@ impl Epub {
             run_next: None,
             note: None,
             writes: 0,
+            fails: 0,
+            lost_record: false,
+            package_cut: false,
             text_len: 0,
             damaged: 0,
             rest: None,
@@ -411,6 +429,35 @@ impl Epub {
         self.st = St::Failed(f);
     }
 
+    /// Up to a buffer of the book from `at`. `None`: the card gave nothing
+    /// where the file has bytes, and the next step is to ask again. After
+    /// [`AGAIN`] such steps it is 0, as behind the file's end.
+    async fn fetch<S: Store>(&mut self, s: &mut S, at: u32, n: u32) -> Option<usize> {
+        let n = n.min(self.len - at.min(self.len)).min(BUF as u32) as usize;
+        let got = s.read(at, &mut self.buf[..n]).await;
+        if got == 0 && n > 0 && self.fails < AGAIN {
+            self.fails += 1;
+            return None;
+        }
+        self.fails = 0;
+        Some(got)
+    }
+
+    /// A record from its table. False if the card did not give it: the next
+    /// step is to ask again, until [`Fail::Card`] ends it.
+    async fn get<S: Store>(&mut self, s: &mut S, t: Table, at: u32, buf: &mut [u8]) -> bool {
+        let ok = s.get(t, at, buf).await;
+        self.lost_record |= !ok && self.fails >= AGAIN;
+        self.fails = if ok { 0 } else { self.fails + 1 };
+        ok
+    }
+
+    /// A record to its table. If the card does not take it, the job is given
+    /// up: [`Fail::Card`].
+    async fn put<S: Store>(&mut self, s: &mut S, t: Table, at: u32, data: &[u8]) {
+        self.lost_record |= !s.put(t, at, data).await;
+    }
+
     fn find(&mut self, look: Look, hash: u64) {
         self.want = hash;
         self.walk = CdWalk::new(self.end.bias);
@@ -429,7 +476,12 @@ impl Epub {
             St::End { at } => self.end_step(s, at).await,
             St::Find { look, pos } => self.find_step(s, look, pos).await,
             St::Local { look } => self.local_step(s, look).await,
-            St::Data { look } => return self.data_step(s, look, scratch, out).await,
+            St::Data { look } => {
+                let r = self.data_step(s, look, scratch, out).await;
+                if !self.lost_record {
+                    return r;
+                }
+            }
             St::Spine => self.spine_step(s).await,
             St::Manifest { idref, i } => self.manifest_step(s, idref, i).await,
             St::Targets { i, matched, skipped, mode, from } => {
@@ -439,18 +491,16 @@ impl Epub {
             St::Finish => self.finish(s, out).await,
             St::Fixup { i, last } => self.fixup(s, i, last).await,
         }
-        match self.st {
-            St::Done => Step::Done,
-            St::Failed(f) => Step::Failed(f),
-            _ => Step::Busy,
+        if self.lost_record {
+            self.fail(Fail::Card);
         }
+        self.state()
     }
 
     // ----- the archive ---------------------------------------------------
 
     async fn end_step<S: Store>(&mut self, s: &mut S, at: u32) {
-        let n = (self.len - at.min(self.len)).min(BUF as u32) as usize;
-        let n = s.read(at, &mut self.buf[..n]).await;
+        let Some(n) = self.fetch(s, at, BUF as u32).await else { return };
         match find_end(&self.buf[..n], at, self.len) {
             Some(Ok(e)) => {
                 self.end = e;
@@ -472,13 +522,15 @@ impl Epub {
 
     async fn find_step<S: Store>(&mut self, s: &mut S, look: Look, pos: u32) {
         let cd_end = self.end.cd_at.saturating_add(self.end.cd_size).min(self.len);
-        if pos >= cd_end || self.walk.bad {
+        if self.walk.bad {
+            return self.no_directory(look);
+        }
+        if pos >= cd_end {
             return self.missing(look);
         }
-        let n = (cd_end - pos).min(BUF as u32) as usize;
-        let n = s.read(pos, &mut self.buf[..n]).await;
+        let Some(n) = self.fetch(s, pos, cd_end - pos).await else { return };
         if n == 0 {
-            return self.missing(look);
+            return self.no_directory(look);
         }
         let mut at = 0;
         while at < n {
@@ -512,6 +564,12 @@ impl Epub {
         }
     }
 
+    /// The directory cannot be read as far as the entry: a part has a note in
+    /// its place.
+    fn no_directory(&mut self, look: Look) {
+        if look == Look::Part { self.unreadable(look, "[damaged]") } else { self.missing(look) }
+    }
+
     /// The entry is not in the archive.
     fn missing(&mut self, look: Look) {
         match look {
@@ -535,8 +593,7 @@ impl Epub {
 
     async fn local_step<S: Store>(&mut self, s: &mut S, look: Look) {
         let at = self.ent.local;
-        let n = (self.len - at.min(self.len)).min(BUF as u32) as usize;
-        let n = s.read(at, &mut self.buf[..n]).await;
+        let Some(n) = self.fetch(s, at, BUF as u32).await else { return };
         let cap = if look == Look::Part { PART_CAP } else { DOC_CAP };
         let why = if !self.ent.readable() {
             Some(if self.ent.encrypted() { "[encrypted]" } else { "[unsupported]" })
@@ -549,7 +606,12 @@ impl Epub {
         let (Some(off), None) = (off, why) else {
             return self.unreadable(look, why.unwrap_or("[damaged]"));
         };
-        let first = n.saturating_sub(off).min(self.ent.csize as usize);
+        // A long name or extra field leaves too little of the entry in this
+        // piece: it is read again, from its start.
+        let mut first = n.saturating_sub(off).min(self.ent.csize as usize);
+        if first < FIRST && first < self.ent.csize as usize {
+            first = 0;
+        }
         self.buf_at = off.min(n);
         self.buf_n = self.buf_at + first;
         self.next = at.saturating_add((off + first) as u32);
@@ -613,8 +675,7 @@ impl Epub {
                 return self.state();
             }
             if self.buf_at == self.buf_n && self.left > 0 {
-                let n = self.left.min(BUF as u32) as usize;
-                let got = s.read(self.next, &mut self.buf[..n]).await;
+                let Some(got) = self.fetch(s, self.next, self.left).await else { return Step::Busy };
                 self.buf_at = 0;
                 self.buf_n = got;
                 self.next = self.next.saturating_add(got as u32);
@@ -806,7 +867,8 @@ impl Epub {
     }
 
     async fn put_toc<S: Store>(&mut self, s: &mut S, e: &crate::norm::TocEntry) {
-        if self.toc_n < MAX_TOC && s.put(Table::Toc, self.toc_n * TOC_ENTRY as u32, &encode_toc(e)).await {
+        if self.toc_n < MAX_TOC {
+            self.put(s, Table::Toc, self.toc_n * TOC_ENTRY as u32, &encode_toc(e)).await;
             self.toc_n += 1;
         }
         self.writes += 1;
@@ -814,7 +876,7 @@ impl Epub {
 
     /// Contents entry `i` points at `offset`.
     async fn resolve<S: Store>(&mut self, s: &mut S, i: u32, offset: u32) {
-        let _ = s.put(Table::Toc, i * TOC_ENTRY as u32, &offset.to_le_bytes()).await;
+        self.put(s, Table::Toc, i * TOC_ENTRY as u32, &offset.to_le_bytes()).await;
         self.writes += 1;
     }
 
@@ -830,14 +892,12 @@ impl Epub {
                 r[..4].copy_from_slice(&id.to_le_bytes());
                 r[4..12].copy_from_slice(&path.to_le_bytes());
                 r[12] = kind;
-                if s.put(Table::Manifest, self.man_n * MAN_REC as u32, &r).await {
-                    self.man_n += 1;
-                }
+                self.put(s, Table::Manifest, self.man_n * MAN_REC as u32, &r).await;
+                self.man_n += 1;
             }
             Out::Spine { idref } if self.spine_n < MAX_ITEMS => {
-                if s.put(Table::Spine, self.spine_n * SPINE_REC as u32, &idref.to_le_bytes()).await {
-                    self.spine_n += 1;
-                }
+                self.put(s, Table::Spine, self.spine_n * SPINE_REC as u32, &idref.to_le_bytes()).await;
+                self.spine_n += 1;
             }
             Out::Toc { entry, target } if self.toc_n < MAX_TOC => {
                 let mut r = [0u8; TGT_REC];
@@ -845,12 +905,12 @@ impl Epub {
                 r[8..12].copy_from_slice(&target.frag.unwrap_or(0).to_le_bytes());
                 r[12] = u8::from(target.frag.is_some());
                 let i = self.toc_n;
+                self.put(s, Table::Targets, i * TGT_REC as u32, &r).await;
                 // Those of an earlier conversion have their offsets already.
-                if s.put(Table::Targets, i * TGT_REC as u32, &r).await
-                    && (self.rest.is_some() || s.put(Table::Toc, i * TOC_ENTRY as u32, &encode_toc(&entry)).await)
-                {
-                    self.toc_n += 1;
+                if self.rest.is_none() {
+                    self.put(s, Table::Toc, i * TOC_ENTRY as u32, &encode_toc(&entry)).await;
                 }
+                self.toc_n += 1;
             }
             _ => {}
         }
@@ -893,6 +953,7 @@ impl Epub {
             }
             Look::Package | Look::AnyPackage => {
                 self.meta = *d.meta();
+                self.package_cut = bad;
                 self.has_nav = d.found();
                 self.has_ncx = d.has_ncx();
                 if self.meta_only {
@@ -942,8 +1003,7 @@ impl Epub {
             return;
         }
         let mut r = [0u8; SPINE_REC];
-        if !s.get(Table::Spine, self.k * SPINE_REC as u32, &mut r).await {
-            self.st = St::Finish;
+        if !self.get(s, Table::Spine, self.k * SPINE_REC as u32, &mut r).await {
             return;
         }
         self.st = St::Manifest { idref: u32::from_le_bytes(r), i: 0 };
@@ -952,7 +1012,10 @@ impl Epub {
     async fn manifest_step<S: Store>(&mut self, s: &mut S, idref: u32, mut i: u32) {
         let mut r = [0u8; MAN_REC];
         for _ in 0..SCAN {
-            if i >= self.man_n || !s.get(Table::Manifest, i * MAN_REC as u32, &mut r).await {
+            if i < self.man_n && !self.get(s, Table::Manifest, i * MAN_REC as u32, &mut r).await {
+                break;
+            }
+            if i >= self.man_n {
                 // Not in the manifest.
                 self.k += 1;
                 self.st = St::Spine;
@@ -1006,7 +1069,10 @@ impl Epub {
         let mut r = [0u8; TGT_REC];
         for _ in 0..SCAN {
             let wrap = mode == Mode::Load && !matched && from > 0;
-            if i >= self.toc_n || !s.get(Table::Targets, i * TGT_REC as u32, &mut r).await {
+            if i < self.toc_n && !self.get(s, Table::Targets, i * TGT_REC as u32, &mut r).await {
+                break;
+            }
+            if i >= self.toc_n {
                 if matched {
                     self.tgt_at = i;
                 }
@@ -1093,6 +1159,10 @@ impl Epub {
             return;
         }
         let Stage::Text(c) = &mut self.stage else { return };
+        if self.package_cut {
+            self.damaged = self.damaged.saturating_add(1);
+            c.note("[damaged]", out);
+        }
         c.finish(out);
         self.text_len = c.offset();
         if let Some(e) = c.take_toc() {
@@ -1109,13 +1179,14 @@ impl Epub {
                 self.st = St::Done;
                 return;
             }
-            if s.get(Table::Toc, i * TOC_ENTRY as u32, &mut b).await {
-                let off = u32::from_le_bytes(b);
-                if off == UNRESOLVED || off > self.text_len {
-                    self.resolve(s, i, last).await;
-                } else {
-                    last = off;
-                }
+            if !self.get(s, Table::Toc, i * TOC_ENTRY as u32, &mut b).await {
+                break;
+            }
+            let off = u32::from_le_bytes(b);
+            if off == UNRESOLVED || off > self.text_len {
+                self.resolve(s, i, last).await;
+            } else {
+                last = off;
             }
             i += 1;
         }
