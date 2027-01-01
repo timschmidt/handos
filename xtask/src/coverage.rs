@@ -56,7 +56,8 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
     let cargo = || {
         let mut c = Command::new("cargo");
         // The host is named, so that programs of the build and macros are built without it.
-        c.args(["test", "--locked", "--all-features", "--lib", "--bins", "--tests", "--target", &host]);
+        // Of crates and programs too, where they have any.
+        c.args(["test", "--locked", "--all-features", "--tests", "--target", &host]);
         c.args(["--jobs", &jobs.unwrap_or(4).to_string()]);
         match &crates[..] {
             [] => _ = c.arg("--workspace"),
@@ -223,7 +224,7 @@ fn what_several_programs_ran() {
     assert_eq!(files.len(), 1);
     let f = &files["crates/hand-pim/src/a.rs"];
     assert_eq!((f.missed(), f.regions.len()), (1, 2));
-    assert_eq!(f.functions[&[1, 1, 9, 2]], true);
+    assert!(f.functions[&[1, 1, 9, 2]]);
     add(&mut files, &export(3), root, &["hand-fs".into()]);
     assert_eq!(files.len(), 1);
 }

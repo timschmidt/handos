@@ -361,7 +361,7 @@ impl Part for Keyboards {
             all[0] = Some(Found { address, name: name.as_str().into(), signal: -50 });
             assert!(line.news.try_send(BlueNews::Seen(all)).is_ok());
             blue(sys, &line);
-            let row = (0..sys.keyboards()).filter_map(|i| sys.keyboard(i)).find(|k| !k.paired && &*k.name == name);
+            let row = (0..sys.keyboards()).filter_map(|i| sys.keyboard(i)).find(|k| !k.paired && *k.name == *name);
             sys.pair_keyboard(row.expect("it was found").id);
             blue(sys, &line);
             assert!(line.news.try_send(BlueNews::Passkey(1234)).is_ok());
