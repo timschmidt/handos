@@ -13,7 +13,7 @@
 use crate::Work;
 use crate::far::{self, Far};
 use crate::hosts::{Hosts, Place, Saved};
-use crate::inside::{Ask, Inside, Lines, Next};
+use crate::inside::{Ask, Inside, Lines, Next, Tell};
 use crate::snippets::Snippets;
 use crate::ssh::{Answer, Hop, Line, Target};
 use core::fmt::{self, Write as _};
@@ -168,7 +168,7 @@ pub struct Remote<'m> {
     /// It was locked just now, if only by a lock that takes no code.
     pub(crate) has_to_stop: bool,
     /// It was asked how the device is.
-    pub(crate) asks_status: bool,
+    pub(crate) asks: Option<Tell>,
     plain: [Option<Host>; PLAIN],
     /// Of the one connection that is for files.
     pub(crate) far: Far<'m>,
@@ -201,7 +201,7 @@ impl<'m> Remote<'m> {
             card: false,
             is_locked: false,
             has_to_stop: false,
-            asks_status: false,
+            asks: None,
             plain: [None; PLAIN],
             far: Far::default(),
         }
@@ -268,7 +268,7 @@ impl<'m> Remote<'m> {
             Some(Wish::Close) => {
                 line.wish(Wish::Close);
                 inside.forget();
-                self.asks_status = false;
+                self.asks = None;
                 return true;
             }
             _ => {}
@@ -283,7 +283,7 @@ impl<'m> Remote<'m> {
             }
             return me.has_picture(true, ms);
         }
-        while me.waiting > 0 && !self.asks_status {
+        while me.waiting > 0 && self.asks.is_none() {
             let mut buf = [0; 64];
             let n = me.waiting.min(buf.len());
             buf[..n].copy_from_slice(&me.out[..n]);
@@ -297,7 +297,7 @@ impl<'m> Remote<'m> {
                     me.set_link(Link::Closed(Str::new()));
                     return true;
                 }
-                Next::Ask(Ask::Status) => self.asks_status = true,
+                Next::Ask(Ask::Tell(what)) => self.asks = Some(what),
                 Next::Ask(Ask::Stop) => line.wish(Wish::Close),
                 Next::Ask(Ask::Probe(probe, at, command)) => match offline {
                     Some(why) => inside.answered(why, &mut me.say()),
@@ -318,9 +318,9 @@ impl<'m> Remote<'m> {
         me.has_picture(true, ms)
     }
 
-    /// The answer to [`asks_status`](Self::asks_status).
-    pub(crate) fn tell_status(&mut self, text: &str) {
-        self.asks_status = false;
+    /// The answer to [`asks`](Self::asks).
+    pub(crate) fn tell(&mut self, text: &str) {
+        self.asks = None;
         if let Some(k) = self.inside_open() {
             _ = self.all[k].say().write_str(text);
             self.inside.answered("", &mut self.all[k].say());

@@ -16,6 +16,7 @@ use crate::keeper::{Keeper, strength};
 use crate::kept::{self, Drawer, HostStore, Loss};
 use crate::keyboards::{self, Keyboards};
 use crate::lend::{self, Lend};
+use crate::inside::Tell;
 use crate::listing::NextList;
 use crate::map::Map;
 use crate::nets::{self, Nets};
@@ -887,16 +888,41 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         for (k, line) in lines.iter().enumerate() {
             news |= console.exchange(k, line, offline, |key| keeper.key_seed(organiser, key), seen, *ms);
         }
-        if self.console.asks_status {
-            let text = self.status_text();
-            self.console.tell_status(&text);
+        if let Some(what) = self.console.asks {
+            let text = match what {
+                Tell::Status => self.status_text(),
+                Tell::Radios => self.radios_text(),
+                Tell::Faults => self.faults_text(),
+            };
+            self.console.tell(&text);
             news = true;
         }
         self.console.exchange_files(card, self.words) | news
     }
 
+    /// What the radios do, for the shell of the device: those that are built in.
+    fn radios_text(&self) -> Str<800> {
+        let mut out = Str::new();
+        for r in Radio::ALL {
+            let (name, r) = (self.words.radio(r), self.radio(r));
+            if r.on.is_some() {
+                _ = writeln!(out, "{name:<11}{}", r.detail);
+            }
+        }
+        out
+    }
+
+    /// What has failed, for the shell of the device. It is what the page about
+    /// it says, and no word of what the owner has written.
+    fn faults_text(&self) -> Str<800> {
+        match self.rest.crash() {
+            Some(c) => care::crash_text(&c),
+            None => text!("{}\n", self.words.inside_no_fault),
+        }
+    }
+
     /// How the device is, for its shell.
-    fn status_text(&self) -> Str<400> {
+    fn status_text(&self) -> Str<800> {
         let mut out = Str::new();
         let [battery, card, free, wifi, now, since] = self.words.inside_status;
         _ = writeln!(out, "HandOS {}", self.rest.version());

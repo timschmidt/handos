@@ -103,6 +103,9 @@ fn the_card_is_read_and_nothing_else_is_done() {
     assert_eq!(run(&mut s, "cat photo.bin"), ["This is not a text"]);
     assert_eq!(run(&mut s, "cat /Papers"), ["No such file"]);
     assert_eq!(run(&mut s, "cat"), ["No such file"]);
+    let all = run(&mut s, "radio");
+    assert!(all.iter().any(|r| r.starts_with("Wi-Fi      ")) && all.len() <= 5, "{all:#?}");
+    assert_eq!(run(&mut s, "log"), ["Nothing has failed since the last start."]);
     assert_eq!(run(&mut s, "rm evil.txt"), ["No such command. See help."]);
     assert_eq!(run(&mut s, "cd .."), [""; 0]);
     assert_eq!(run(&mut s, "pwd"), ["/"]);

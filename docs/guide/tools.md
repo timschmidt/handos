@@ -169,6 +169,8 @@ There are no files of such a host, and it cannot be a jump host itself.
 |---|---|
 | `ls`, `cd`, `pwd`, `cat` | the files on the card. `cat` shows texts only. |
 | `status` | version, battery, card, Wi-Fi, time |
+| `radio` | what Wi-Fi, Bluetooth, LoRa and GPS are doing |
+| `log` | what has failed, if the device restarted after a fault. The same as on the page about it. |
 | `dns example.org` | the address of a name |
 | `tcp example.org 22` | whether somebody answers there, how fast, and what they say first |
 | `http example.org/page` | what a web server says about a page, without encryption (no `https`) |

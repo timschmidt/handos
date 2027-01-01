@@ -1,7 +1,7 @@
 //! Every word the screens show. A language is one [`Strings`] value, so a
 //! missing translation does not compile.
 
-use crate::services::{DateTime, Day, Moment, Repeat, Spot, Unit, Until, place_in_month, weekday};
+use crate::services::{DateTime, Day, Moment, Radio, Repeat, Spot, Unit, Until, place_in_month, weekday};
 use core::fmt::Write;
 use hand_ui::Str;
 
@@ -1591,6 +1591,8 @@ strings! {
          pwd             where we are\n\
          cat FILE        show a text\n\
          status          how the device is\n\
+         radio           what the radios do\n\
+         log             what has failed\n\
          dns NAME        its address\n\
          tcp HOST PORT   does it answer?\n\
          http ADDRESS    ask a web server\n\
@@ -1604,6 +1606,7 @@ strings! {
     inside_no_text: &'static str = "This is not a text",
     inside_card_silent: &'static str = "The card does not answer",
     inside_no_name: &'static str = "Nobody knows this name",
+    inside_no_fault: &'static str = "Nothing has failed since the last start.",
     // In front of the time that it took.
     inside_open: &'static str = "Open after ",
     // In front of what the device says about each: battery, card, free on it,
@@ -2405,6 +2408,17 @@ fn pick(list: &[&'static str], i: u8) -> &'static str {
 }
 
 impl Strings {
+    #[must_use]
+    pub fn radio(&self, r: Radio) -> &'static str {
+        match r {
+            Radio::Wifi => self.wifi,
+            Radio::Bluetooth => self.bluetooth,
+            Radio::Mesh => self.lora_mesh,
+            Radio::Cellular => self.cellular,
+            Radio::Gps => self.gps,
+        }
+    }
+
     /// "Thursday 24 December"
     #[must_use]
     pub fn long_date(&self, t: &DateTime) -> Str<40> {

@@ -173,7 +173,7 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - 16 KB more PSRAM: 32 KB stay free beside the reserve, 16 with `bluetooth`, 7 with `cellular`. 160 bytes of internal memory, so `main` has 28,448 with `bluetooth`.
   - It was 173 KB of flash at first. An empty terminal of 55 KB lay in the image, as a `const` in an array is a value to copy from. `check_size.py` finds such a thing now.
 - **A shell on the device itself,** in the list of hosts as **This device**. Guide: [The shell of the device](guide/tools.md#the-shell-of-the-device).
-  - `ls`, `cd`, `pwd`, `cat`, `status`, `dns`, `tcp`, `http`. It only reads, so it asks nothing. A lock stops what runs.
+  - `ls`, `cd`, `pwd`, `cat`, `status`, `radio`, `log`, `dns`, `tcp`, `http`. It only reads, so it asks nothing. A lock stops what runs.
   - The card is read in pieces between the interface's other work. The network goes the way of an SSH connection, and so through the VPN if there is one: no socket and no thread more, 4 KB of PSRAM. What files and servers say cannot order the terminal to do anything.
   - In the simulator with real sockets: a silent server, one that sends control characters, a name that nobody knows, no card, Ctrl-C and the lock in the middle of a long file.
   - The web version had a made-up shell of its own. It has this one now, without a network.

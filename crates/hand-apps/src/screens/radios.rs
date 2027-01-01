@@ -67,14 +67,7 @@ impl Screen for Radios {
         ui.c.fill(area.take_top(2), Ink::Black);
         for r in Radio::ALL {
             let st = cx.sys.radio(r);
-            let name = match r {
-                Radio::Wifi => s.wifi,
-                Radio::Bluetooth => s.bluetooth,
-                Radio::Mesh => s.lora_mesh,
-                Radio::Cellular => s.cellular,
-                Radio::Gps => s.gps,
-            };
-            let mut row = Row::new(name).second(&st.detail);
+            let mut row = Row::new(s.radio(r)).second(&st.detail);
             let page = page_of(cx, r).filter(|_| st.on.is_some());
             if let Some(on) = st.on {
                 row = row.toggle(on);
