@@ -4,6 +4,11 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2027-01-01
 
+- **The letters of books and the lexicon of speech lie beside Rune in flash now,** and the firmware has room again: 94 KB in the build with the console and in a release, which leaves 333 KB of its slot.
+  - The image has a list of such pieces, each with a name and a checksum: see [RUNE-ABI](RUNE-ABI.md), version 3.4. It grew by 98 KB to 2,487,124 bytes, 95 % of its place.
+  - Without them nothing stops. While the image is missing, damaged, older or just being written, books have the letters of the interface, the voice goes by its rules, and both take the pieces up again once they are there. An update waits until the voice and the reader have let go, for five seconds at most; if one of them does not, nothing is written.
+  - The texts of the licences stay in the firmware. They take 18 KB packed, and the place is wanted for languages; besides, they can be read with a damaged image this way.
+  - Checked on the PC: a book in normal and large text with and without the pieces, an update in the middle of a page and of a spoken text, damaged sums, names and lengths, lists that lead outside, an image of version 3.3. Nothing of it was seen on a unit yet.
 - **The firmware fits again.** With all new parts together it was 161 KB larger than its slot; now a release leaves 239 KB free, and the build with the console some 170.
   - A check that fails is one instruction now, which the processor refuses, where it was a call with a text (`panic=immediate-abort`, 167 KB). The fault leads to the same end as before: the address of every caller, the restart, the page of the crash. Gone is the text of a panic, which only the console had; what failed is told by the place.
   - A function marked `inline` is copied into its callers only where it is small (70 KB), and nineteen crates more are built for size (37 KB). What draws pixels, decodes sound and reckons ciphers is built for speed as before. On the unit nothing measurable got slower. The same code was built both ways, and the same round of taps was run on each. All times are for drawing.

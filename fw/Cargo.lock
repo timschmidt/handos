@@ -2197,6 +2197,7 @@ dependencies = [
  "hand-rune-abi",
  "hand-samples",
  "hand-settings",
+ "hand-speech",
  "hand-ssh",
  "hand-stream",
  "hand-sync",

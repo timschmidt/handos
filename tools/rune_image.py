@@ -3,8 +3,10 @@
 
   rune_image.py OBJCOPY handos-rune OUT.bin
 
-It fills in the length at byte 20 and puts the SHA-256 behind the end, as
-fw/src/rune.rs expects them. tools/install.py --rune writes the file over USB,
+Behind the image it puts the pieces: data of HandOS that the firmware has no
+room for and can do without for a while (docs/RUNE-ABI.md). It fills in the
+length at byte 20 and puts the SHA-256 behind the end, as fw/src/rune.rs
+expects them. tools/install.py --rune writes the file over USB,
 unsigned: only a firmware in development starts it. `cargo xtask sign update
 --rune` puts it into a signed update.
 """
@@ -12,10 +14,39 @@ import hashlib
 import struct
 import subprocess
 import sys
+import zlib
+from pathlib import Path
 
 # The partition's last four sectors are not for the image: crates/hand-update,
 # src/device.rs, keeps there which image it is.
 ROOM = 0x280000 - 4 * 4096
+
+ROOT = Path(__file__).resolve().parent.parent
+# What the firmware asks for by name: crates/hand-system/src/pieces.rs.
+PIECES = {
+    "read": "crates/hand-ui/assets/read.hfnt",
+    "read-bold": "crates/hand-ui/assets/read-bold.hfnt",
+    "read-large": "crates/hand-ui/assets/read-large.hfnt",
+    "read-large-bold": "crates/hand-ui/assets/read-large-bold.hfnt",
+    "lexicon": "crates/hand-speech/src/lexicon.bin",
+}
+LINE = struct.Struct("<16s3I")
+LIST_AT = 44
+
+
+def with_pieces(image, pieces):
+    """The image with the list of the pieces and the pieces behind it."""
+    image = bytearray(image)
+    struct.pack_into("<2I", image, LIST_AT, len(image), len(pieces))
+    at = len(image) + len(pieces) * LINE.size
+    lines, rest = bytearray(), bytearray()
+    for name, data in pieces.items():
+        if len(name.encode()) > 16 or not data:
+            sys.exit(f"{name}: not a piece")
+        rest += bytes(-len(rest) % 4)
+        lines += LINE.pack(name.encode(), at + len(rest), len(data), zlib.crc32(data))
+        rest += data
+    return image + lines + rest + bytes(-len(rest) % 4)
 
 
 def main(objcopy, elf, out):
@@ -32,6 +63,10 @@ def main(objcopy, elf, out):
     from_, long = struct.unpack_from("<2I", image, 36)
     if version & 0xFFFF >= 3 and image[from_ : from_ + 2] != b"+f":
         sys.exit("the image does not say where the motion sensor's program is")
+    if version & 0xFFFF < 4 or struct.unpack_from("<2I", image, LIST_AT) != (0, 0):
+        sys.exit("the image has no place for the list of pieces")
+    linked = len(image)
+    image = with_pieces(image, {name: (ROOT / file).read_bytes() for name, file in PIECES.items()})
     struct.pack_into("<I", image, 20, len(image))
     image += hashlib.sha256(image).digest()
     if len(image) > ROOM:
@@ -43,6 +78,7 @@ def main(objcopy, elf, out):
     print(f"its own variables {ram} bytes, stack {stack}, heap at least {heap}, starts at {entry:#x}")
     print(f"the reference {size} bytes at {at:#x}")
     print(f"the motion sensor's program {long} bytes at {from_:#x}")
+    print(f"{len(PIECES)} pieces for HandOS, {len(image) - linked - 32} bytes at {linked:#x}")
 
 
 if __name__ == "__main__":

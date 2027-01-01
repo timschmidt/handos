@@ -236,7 +236,7 @@ fn a_book_is_read_to_the_end_and_back() {
         assert_eq!(page(&s), here);
         // No line is wider than the page.
         for l in (0..).map_while(|i| s.stage.sys.book_line(i)) {
-            let font = if l.bold { &hand_ui::font::READ_BOLD } else { &hand_ui::font::READ };
+            let font = hand_ui::font::LITERATA.of(l.bold, false);
             assert!(l.x >= 12 && i32::from(l.x) + font.width(l.text.trim_end()) <= 229, "{l:?}");
         }
         // Large text: the page begins with the same word, and has fewer.
@@ -247,7 +247,7 @@ fn a_book_is_read_to_the_end_and_back() {
         assert_eq!(large.split(' ').next(), here.split(' ').next());
         assert!(count(&large) < count(&here), "{large} {here}");
         for l in (0..).map_while(|i| s.stage.sys.book_line(i)) {
-            let font = if l.bold { &hand_ui::font::HEAD } else { &hand_ui::font::LARGE };
+            let font = hand_ui::font::LITERATA.of(l.bold, true);
             assert!(l.x >= 12 && i32::from(l.x) + font.width(l.text.trim_end()) <= 229, "{l:?}");
         }
         // It is still so after a restart, and the bookmark is where it was.
@@ -264,6 +264,41 @@ fn a_book_is_read_to_the_end_and_back() {
         s.wait(300);
         assert_eq!(page(&s), here);
     }
+}
+
+/// An update writes the flash where the letters of books lie. Whoever
+/// reads then goes on in the letters of the interface, at the same place, and
+/// afterwards as before.
+#[test]
+fn a_book_stays_open_while_its_letters_are_gone() {
+    use hand_system::pieces::Pieces;
+    let mut card = Card::empty();
+    let text: String = (0..3000).map(|i| format!("w{i}{}", if i % 50 == 49 { "\n\n" } else { " " })).collect();
+    put(&mut card, "/Books/numbers.txt", text.as_bytes()).unwrap();
+    let mut s = boot_on(&Disk::new(), card);
+    play(&mut s, "open books; wait 3000; key enter; wait 20000; key right; key right; wait 300");
+    let here = page(&s);
+    let word = |page: &str| page.split([' ', '|']).next().unwrap().to_owned();
+    let narrow = |s: &Sim<Real>, faces: &hand_ui::font::Faces| {
+        let all: Vec<_> = (0..).map_while(|i| s.stage.sys.book_line(i)).collect();
+        assert!(all.len() > 5);
+        all.iter().all(|l| i32::from(l.x) + faces.of(l.bold, false).width(l.text.trim_end()) <= 229)
+    };
+    s.stage.sys.set_pieces(&Pieces::NONE);
+    s.wait(3000);
+    let plain = page(&s);
+    assert_eq!((s.stage.sys.book_state(), word(&plain)), (BookState::Ready, word(&here)));
+    assert!(plain != here && narrow(&s, &hand_ui::font::PLAIN), "{plain}");
+    // It can be read, to its end.
+    while s.stage.sys.turn(1) {
+        s.wait(100);
+        assert!(narrow(&s, &hand_ui::font::PLAIN));
+    }
+    assert!(page(&s).contains("w2999"));
+    let end = word(&page(&s));
+    s.stage.sys.set_pieces(&Pieces::built_in());
+    s.wait(3000);
+    assert!(word(&page(&s)) == end && narrow(&s, &hand_ui::font::LITERATA));
 }
 
 #[test]

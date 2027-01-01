@@ -11,7 +11,7 @@ use core::cell::RefCell;
 use core::sync::atomic::{AtomicU8, AtomicU16, Ordering::Relaxed};
 use embassy_sync::blocking_mutex::{Mutex, raw::RawMutex};
 use embassy_sync::signal::Signal;
-use hand_speech::{Speed, mix};
+use hand_speech::{Speed, lexicon::Lexicon, mix};
 
 /// The longest file that an app can have.
 pub const LONGEST: usize = 34 << 10;
@@ -69,6 +69,9 @@ struct State {
     /// More samples follow.
     speaks: bool,
     gaps: u32,
+    lexicon: Option<Lexicon<'static>>,
+    /// The voice reads in it.
+    lent: bool,
 }
 
 /// See the [module's](self) description. One thread asks, one speaks and one
@@ -107,6 +110,8 @@ impl<M: RawMutex> Line<M> {
                 cut: None,
                 speaks: false,
                 gaps: 0,
+                lexicon: None,
+                lent: false,
             })),
             bytes: [const { AtomicU8::new(0) }; LONGEST],
             ring: [const { AtomicU16::new(0) }; RING],
@@ -167,6 +172,18 @@ impl<M: RawMutex> Line<M> {
         }
     }
 
+    /// The words that the rules get wrong, for the texts from now on. `None`
+    /// takes them away, also in the middle of a text: nobody reads them any
+    /// more once [`Line::has_lexicon_out`] says so.
+    pub fn set_lexicon(&self, lexicon: Option<Lexicon<'static>>) {
+        self.with(|s| s.lexicon = lexicon);
+    }
+
+    /// The voice still reads in a lexicon.
+    pub fn has_lexicon_out(&self) -> bool {
+        self.with(|s| s.lent)
+    }
+
     fn ask(&self, what: What, bytes: &[u8], gain: f32) {
         let before = self.with(|s| {
             s.turn = s.turn.wrapping_add(1) | 1;
@@ -185,6 +202,22 @@ impl<M: RawMutex> Line<M> {
     }
 
     // ------------------------------------------------------ the voice
+
+    /// An empty one if there is none. To be given back.
+    pub(crate) fn borrow_lexicon(&self) -> Lexicon<'static> {
+        self.with(|s| {
+            s.lent = s.lexicon.is_some();
+            s.lexicon.unwrap_or(Lexicon::empty())
+        })
+    }
+
+    pub(crate) fn wants_lexicon_back(&self) -> bool {
+        self.with(|s| s.lent && s.lexicon.is_none())
+    }
+
+    pub(crate) fn return_lexicon(&self) {
+        self.with(|s| s.lent = false);
+    }
 
     /// What is asked for now, unless it is still this turn. The bytes are
     /// copied into `to` and wiped here.

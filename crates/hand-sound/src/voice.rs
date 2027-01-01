@@ -5,6 +5,7 @@ use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_audio::wav::{ARENA, WavDecoder};
 use hand_audio::{ContainerInfo, Decoder, PcmBlock, Step};
 use hand_dsp::resample::Resampler;
+use hand_speech::lexicon::Lexicon;
 use hand_speech::{Config, Options, Speaker, Speed, Stop, mix};
 use hand_stream::SliceSource;
 
@@ -27,7 +28,8 @@ struct Aligned([u8; ARENA]);
 fn speaker() -> Speaker {
     // A line of the screen is a pause.
     let config = Config { rate: mix::RATE, channels: 1, ..Config::default() };
-    Speaker::new(config, Options { spell: false, lines: true })
+    // It comes with each text: see `Line::set_lexicon`.
+    Speaker::with_lexicon(config, Options { spell: false, lines: true }, Lexicon::empty())
 }
 
 impl Default for Voice {
@@ -82,8 +84,25 @@ impl Voice {
         self.speaker.stop(Stop::Now);
         while !self.speaker.is_idle() && self.speaker.render(&mut out, |_, _| {}) > 0 {}
         self.speaker.set_speed(speed);
+        self.speaker.converter().set_lexicon(to.line.borrow_lexicon());
+        self.say(len, to).await;
+        self.return_lexicon(to.line);
+    }
+
+    /// Nothing reads it from here on.
+    fn return_lexicon<M: RawMutex>(&mut self, line: &Line<M>) {
+        self.speaker.converter().set_lexicon(Lexicon::empty());
+        line.return_lexicon();
+    }
+
+    async fn say<M: RawMutex, W: AsyncFn()>(&mut self, len: usize, to: &To<'_, M, W>) {
+        let mut out = [0; PIECE];
         let mut at = 0;
         loop {
+            // The rest of the text goes by the rules.
+            if to.line.wants_lexicon_back() {
+                self.return_lexicon(to.line);
+            }
             let fed = self.speaker.feed(&self.own[at..len]);
             at += fed;
             if at == len {
@@ -254,9 +273,11 @@ mod tests {
     #[test]
     fn a_text_is_spoken_like_the_speaker_does() {
         let (b, mut v) = (Bench::new(), Box::new(Voice::new()));
+        b.line.set_lexicon(Some(Lexicon::builtin()));
         b.line.say("Volume, sixty percent", 40, 1.);
         b.run(&mut v, |_| {});
         let all = b.mono();
+        assert!(!b.line.has_lexicon_out());
         // The same words, straight from the speaker at the converter's rate.
         let config = Config { rate: RATE, channels: 1, ..Config::default() };
         let mut s = Speaker::new(config, Options { spell: false, lines: true });
@@ -275,6 +296,30 @@ mod tests {
         // Nothing of it is left.
         assert!(v.own.iter().all(|x| *x == 0));
         assert!(b.line.take_job(0, &mut [0; LONGEST]).is_some_and(|j| j.2 == 21));
+    }
+
+    /// An update writes where the lexicon lies. It gets it back in the middle of
+    /// a text, and the rest is spoken by the rules.
+    #[test]
+    fn the_lexicon_can_be_taken_back() {
+        let text = "Women in the colonel's office. ".repeat(6);
+        let speak = |before: bool, taken: bool| {
+            let (b, mut v) = (Bench::new(), Box::new(Voice::new()));
+            b.line.set_lexicon(before.then(Lexicon::builtin));
+            b.line.say(&text, 40, 1.);
+            b.run(&mut v, |n| {
+                assert_eq!(b.line.has_lexicon_out(), before && (!taken || n < 41), "{n}");
+                if taken && n == 40 {
+                    b.line.set_lexicon(None);
+                }
+            });
+            assert!(!b.line.has_lexicon_out());
+            b.mono()
+        };
+        let (all, none, some) = (speak(true, false), speak(false, false), speak(true, true));
+        assert!(length(&none) > 32_000 && length(&some) > 32_000);
+        assert!(all != none && some != all && some != none);
+        assert!(some[..20_000] == all[..20_000]);
     }
 
     #[test]

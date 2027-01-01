@@ -156,7 +156,7 @@ impl Converter {
         Converter::with_lexicon(opts, speed, Lexicon::builtin())
     }
 
-    /// A converter over another lexicon (tests).
+    /// A converter over another lexicon.
     pub fn with_lexicon(opts: Options, speed: Speed, lex: Lexicon<'static>) -> Converter {
         Converter {
             norm: Normaliser::new(opts),
@@ -185,6 +185,12 @@ impl Converter {
     pub fn reset(&mut self) {
         let (opts, speed, lex) = (self.norm.options(), self.speed, self.lex);
         *self = Converter::with_lexicon(opts, speed, lex);
+    }
+
+    /// Another lexicon for the words that follow. After that nothing reads the
+    /// old one.
+    pub fn set_lexicon(&mut self, lex: Lexicon<'static>) {
+        self.lex = lex;
     }
 
     /// The speed for the durations from now on.

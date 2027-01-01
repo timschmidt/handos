@@ -79,6 +79,7 @@ pub mod online;
 pub mod organiser;
 mod outgoing;
 pub mod part;
+pub mod pieces;
 pub mod port;
 pub mod post;
 mod proof;

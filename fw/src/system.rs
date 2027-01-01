@@ -388,6 +388,9 @@ pub fn start() -> System {
         rest,
         words,
     );
+    if parts::has(parts::RUNE) {
+        apps::give(&mut all, &crate::rune::pieces());
+    }
     all.updates = Updates::new(update::TRUST);
     if let Some(files) = ssh::FILES.try_get() {
         all.console.set_files(files);

@@ -5,7 +5,7 @@ use super::parts::{Finder, FinderEvent, choose, over, restore_list, save_list};
 use super::pictures::ASKED;
 use crate::screen::{Cx, Gone, Message, Nav, Resume, Screen};
 use crate::services::{BookState, Hunt, Listing};
-use hand_ui::font::{READ, READ_BOLD, SMALL, UI, UI_BOLD};
+use hand_ui::font::{SMALL, UI, UI_BOLD};
 use hand_ui::{
     BAR_TOP, Button, CONTENT, Dir, Gesture, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_progress,
     draw_row, icons, text,
@@ -190,13 +190,14 @@ impl Screen for Page {
                 cx.toast(if by < 0 { s.first_page } else { s.last_page });
             }
         }
+        let (faces, large) = (cx.sys.book_faces(), ui.c.is_large());
         for l in (0..).map_while(|i| cx.sys.book_line(i)) {
-            let font = ui.c.face(if l.bold { &READ_BOLD } else { &READ });
+            let font = faces.of(l.bold, large);
             let (x, y) = (i32::from(l.x), CONTENT.y + i32::from(l.y));
             let x = if l.centred { 120 - font.width(&l.text) / 2 } else { x };
             let ink = if l.found { Ink::White } else { Ink::Black };
             if l.found {
-                ui.c.fill(Rect::new(x - 1, y - 3, font.width(&l.text) + 2, ui.c.face(&READ).cap + 8), Ink::Black);
+                ui.c.fill(Rect::new(x - 1, y - 3, font.width(&l.text) + 2, faces.of(false, large).cap + 8), Ink::Black);
             }
             ui.c.text(x, y, &l.text, font, ink);
         }

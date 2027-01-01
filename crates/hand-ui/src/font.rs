@@ -16,8 +16,9 @@
 //! Characters are drawn one by one: there is no kerning, no joining of
 //! combining marks and no right-to-left text.
 
-/// A face. All faces are `static`, and one that nothing uses is not linked.
-#[derive(Debug)]
+/// A face. One that nothing uses is not linked; those of books the firmware
+/// finds elsewhere, see [`Faces`].
+#[derive(Clone, Copy, Debug)]
 pub struct Font {
     /// Height of the capitals; for fixed cells the height of the cell.
     pub cap: i32,
@@ -75,6 +76,20 @@ impl Font {
         Self { cap: file[3] as i32, cell, missing: u16_at(file, 10), ranges, table, bits }
     }
 
+    /// The same for a file that comes from somewhere else: `None` if its parts
+    /// do not lie inside.
+    #[must_use]
+    pub fn open(file: &'static [u8]) -> Option<Self> {
+        let &[b'H', b'F', 1, cap, w, h, ..] = file else { return None };
+        let count = |at| file.get(at..)?.first_chunk().map(|b| usize::from(u16::from_le_bytes(*b)));
+        let (ranges, rest) = file.get(12..)?.split_at_checked(6 * count(6)?)?;
+        let (table, bits) = rest.split_at_checked(if w == 0 { 7 * count(8)? } else { 0 })?;
+        let missing = count(10)? as u16;
+        let font = Self { cap: cap.into(), cell: (w.into(), h.into()), missing, ranges, table, bits };
+        // The pen has to move.
+        (font.glyph('?').advance > 0).then_some(font)
+    }
+
     fn index(&self, c: char) -> Option<u16> {
         let c = u16::try_from(c as u32).ok()?;
         let (mut lo, mut hi) = (0, self.ranges.len() / 6);
@@ -127,7 +142,7 @@ impl Font {
     }
 
     /// The face that takes its place with large text. Those for figures and
-    /// code stay.
+    /// code stay, and [`Faces`] knows those of books.
     #[must_use]
     pub fn larger(&'static self) -> &'static Font {
         let steps = [
@@ -135,8 +150,6 @@ impl Font {
             (&UI_BOLD, &HEAD),
             (&SMALL, &UI),
             (&SMALL_BOLD, &UI_BOLD),
-            (&READ, &READ_LARGE),
-            (&READ_BOLD, &READ_LARGE_BOLD),
             (&TERM5, &TERM6),
             (&TERM6, &TERM8),
         ];
@@ -225,18 +238,6 @@ face!(
     /// DejaVu Sans Condensed 17: the interface with large text.
     LARGE, "large");
 face!(
-    /// Literata 16: the reader.
-    READ, "read");
-face!(
-    /// Literata Bold 17: the reader's headings.
-    READ_BOLD, "read-bold");
-face!(
-    /// Literata 20: the reader with large text.
-    READ_LARGE, "read-large");
-face!(
-    /// Literata Bold 21: its headings with large text.
-    READ_LARGE_BOLD, "read-large-bold");
-face!(
     /// Fira Sans Medium 26: secondary figures, and ASCII.
     NUM26, "num26");
 face!(
@@ -255,9 +256,90 @@ face!(
     /// Spleen 8 × 16.
     TERM8, "term8");
 
+/// What a book is set in: text and bold, and both for large text.
+///
+/// The firmware has no room for [`LITERATA`]. It lies beside Rune in flash, and
+/// may be missing there; then a book has the letters of the interface.
+#[derive(Clone, Copy, Debug)]
+pub struct Faces {
+    all: [Font; 4],
+    /// Another one for each other set of faces or widths, for normal and for
+    /// large text. Where the pages of a book end is kept under this number.
+    pub numbers: [u16; 2],
+}
+
+/// The letters of the interface, which are always there.
+pub static PLAIN: Faces = Faces { all: [UI, UI_BOLD, LARGE, HEAD], numbers: [5, 6] };
+
+/// Literata, in the order of [`Faces::open`].
+pub static LITERATA: Faces = Faces {
+    all: [
+        Font::new(include_bytes!("../assets/read.hfnt")),
+        Font::new(include_bytes!("../assets/read-bold.hfnt")),
+        Font::new(include_bytes!("../assets/read-large.hfnt")),
+        Font::new(include_bytes!("../assets/read-large-bold.hfnt")),
+    ],
+    numbers: [3, 4],
+};
+
+impl Faces {
+    /// Four files with their sums: text, bold, large, and large and bold.
+    #[must_use]
+    pub fn open(files: [(&'static [u8], u32); 4]) -> Option<Self> {
+        let [a, b, c, d] = files.map(|f| Font::open(f.0));
+        let [s, t, u, v] = files.map(|f| f.1);
+        // Never one of those above.
+        let number = |a: u32, b: u32| {
+            let sum = a.rotate_left(1) ^ b;
+            (sum >> 16 ^ sum) as u16 | 0x8000
+        };
+        Some(Self { all: [a?, b?, c?, d?], numbers: [number(s, t), number(u, v)] })
+    }
+
+    #[must_use]
+    pub const fn of(&self, bold: bool, large: bool) -> &Font {
+        let [a, b, c, d] = &self.all;
+        match (bold, large) {
+            (false, false) => a,
+            (true, false) => b,
+            (false, true) => c,
+            (true, true) => d,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What lies beside Rune is read as the compiler reads it. Damage is
+    /// refused or shows, and nothing is read past the end.
+    #[test]
+    fn faces_from_outside() {
+        let files: [&'static [u8]; 4] = [
+            include_bytes!("../assets/read.hfnt"),
+            include_bytes!("../assets/read-bold.hfnt"),
+            include_bytes!("../assets/read-large.hfnt"),
+            include_bytes!("../assets/read-large-bold.hfnt"),
+        ];
+        let faces = Faces::open(files.map(|f| (f, 7))).unwrap();
+        for (bold, large) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (a, b) = (faces.of(bold, large), LITERATA.of(bold, large));
+            assert_eq!((a.cap, a.width("Ægir, čtyři")), (b.cap, b.width("Ægir, čtyři")));
+            assert_ne!(a.width("Ægir"), PLAIN.of(bold, large).width("Ægir"));
+        }
+        let other = Faces::open([(files[0], 8), (files[1], 7), (files[2], 7), (files[3], 7)]).unwrap();
+        assert!(other.numbers[0] != faces.numbers[0] && other.numbers[1] == faces.numbers[1]);
+        for n in 0..files[0].len() {
+            if let Some(f) = Font::open(&files[0][..n]) {
+                for c in "?aéЖ€\u{ffff}".chars() {
+                    let g = f.glyph(c);
+                    (0..g.h).for_each(|y| _ = g.row(0, y));
+                }
+            }
+        }
+        assert!(Font::open(&files[0][..300]).is_none() && Font::open(b"").is_none());
+    }
 
     static ALL: [&Font; 16] = [
         &UI,
@@ -266,10 +348,10 @@ mod tests {
         &SMALL_BOLD,
         &HEAD,
         &LARGE,
-        &READ,
-        &READ_BOLD,
-        &READ_LARGE,
-        &READ_LARGE_BOLD,
+        LITERATA.of(false, false),
+        LITERATA.of(true, false),
+        LITERATA.of(false, true),
+        LITERATA.of(true, true),
         &NUM26,
         &NUM56,
         &NUM84,
@@ -294,7 +376,7 @@ mod tests {
     /// Once some letters of a line stood a pixel higher than others.
     #[test]
     fn letters_of_books_stand_on_the_line() {
-        for f in [&READ, &READ_BOLD, &READ_LARGE, &READ_LARGE_BOLD] {
+        for f in &ALL[6..10] {
             let foot = |c: char| f.glyph(c).dy + f.glyph(c).h;
             for c in
                 "abcdehiklmnorstuvwxzABCDEGHIKLMNOPRSTUVWXZ0123456789абвгежзиклмнопстхАБВГЕЖЗИКЛМНОПСТХαδεικλνοπστυω"

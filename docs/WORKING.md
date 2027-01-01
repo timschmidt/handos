@@ -105,6 +105,7 @@ python3 tools/install.py $B/handos --rune rune.bin
     - Each of the 96 conversations keeps a copy of its last message. Only what the list shows of it gives some 18 KB; a screen reader would then read less of it.
     - The stack of the network has 96 KB. `check_stack.py` sees 35 of a way, but not what rustls calls through a table: with the keys against quantum computers https takes 65, added up by hand. First measure that on a unit, then less.
   - The three large buffers of `hand_pim::calendar::Scratch` rest between two calls. The vault opens its entries there (`Organiser::rewrite_sealed`), and a guard wipes them. Nobody else needs buffers of their own for the length of one call.
+- **Plain data that HandOS can do without for a while** goes beside Rune in flash, as a piece of its image: the faces of books, the lexicon. A line in `tools/rune_image.py` and one in `crates/hand-system/src/pieces.rs`; the rules are in [RUNE-ABI](RUNE-ABI.md).
 - **The flash slot must keep 200 KB free in a release:** the slots cannot grow after the first one. What is not built as a release has the console too, some 70 KB, and must keep 130. The gate fails below that. `check_size.py … all` tells how much each crate takes. What helps:
   - A large variable begins as zeros and is filled at the start; anything else lies in the image as a whole. `check_size.py` finds those.
   - Every crate of ours stands in `fw/Cargo.toml` and says whether its sums are checked. The checks take some 30 bytes for each sum. They stay where a crate reckons with sizes or data from outside.

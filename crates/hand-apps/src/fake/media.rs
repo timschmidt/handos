@@ -4,7 +4,7 @@ use super::Fake;
 use super::tools::wave;
 use crate::services::*;
 use hand_ui::Str;
-use hand_ui::font::{READ, READ_LARGE};
+use hand_ui::font::{Faces, LITERATA};
 
 const TODAY: Day = 20_811;
 
@@ -346,6 +346,9 @@ impl Books for Fake {
         let text = hand_about::PARTS.get(part).and_then(|p| self.media.room.text(p));
         text.map(f).is_some()
     }
+    fn book_faces(&self) -> &Faces {
+        &LITERATA
+    }
     fn book_list(&self) -> Listing {
         Listing::Ready
     }
@@ -442,7 +445,8 @@ impl Books for Fake {
             0 => Some(head(14, "4")),
             1 => Some(head(36, "The Tide Table")),
             _ => {
-                let (font, lead, most) = if large(self) { (&READ_LARGE, 24, 7) } else { (&READ, 19, 10) };
+                let (lead, most) = if large(self) { (24, 7) } else { (19, 10) };
+                let font = LITERATA.of(false, large(self));
                 let line = |l: usize| font.lines(PAGE, 216).nth(l);
                 // The line with what was found comes in three pieces.
                 let mut left = i - 2;

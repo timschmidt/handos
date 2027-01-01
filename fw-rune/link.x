@@ -22,6 +22,10 @@ SECTIONS {
     /* Since version 3.3: the same for the motion sensor's program. */
     LONG(_sensor - DATA);
     LONG(_sensor_end - _sensor);
+    /* Since version 3.4: where the list of the pieces is, and how many there
+       are. They follow the image: the tool that makes the file has both. */
+    LONG(0);
+    LONG(0);
     *(.rodata .rodata.* .srodata .srodata.*)
     _reference = .;
     KEEP(*(.reference))
