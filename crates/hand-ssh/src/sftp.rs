@@ -726,13 +726,14 @@ impl<R: Read, W: Write, T: Time> Get<'_, '_, '_, R, W, T> {
                     )
                     .await?;
                 let _ = self.asked.push_back((id, self.next, CHUNK));
-                self.next += u64::from(CHUNK);
+                // The place to begin with may be a length that the server has made up.
+                self.next = self.next.saturating_add(CHUNK.into());
             }
             let Some((id, offset, asked)) = self.asked.pop_front() else { continue };
             match s.answer(id).await? {
                 DATA => {
                     let n = s.u32().await?;
-                    if n > asked || n > s.left {
+                    if n > asked || n > s.left || self.pos.checked_add(n.into()).is_none() {
                         return Err(SftpError::Protocol);
                     }
                     if offset != self.pos {
@@ -805,11 +806,13 @@ impl<R: Read, W: Write, T: Time> Put<'_, '_, '_, R, W, T> {
             self.one_answer().await?;
         }
         let n = data.len() as u32;
+        // To go on behind the end of such a length is not possible.
+        let end = self.pos.checked_add(n.into()).ok_or(SftpError::Protocol)?;
         let handle_len = (self.handle.len() as u32).to_be_bytes();
         let parts: [&[u8]; 5] = [&handle_len, &self.handle, &self.pos.to_be_bytes(), &n.to_be_bytes(), data];
         let id = self.sftp.send(WRITE, &parts).await?;
         let _ = self.asked.push_back((id, n));
-        self.pos += u64::from(n);
+        self.pos = end;
         Ok(data.len())
     }
 

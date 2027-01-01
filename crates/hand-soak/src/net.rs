@@ -407,7 +407,7 @@ fn ssh_files(data: &[u8]) {
     }
 }
 
-struct Clock(Cell<u64>);
+pub struct Clock(pub Cell<u64>);
 
 impl hand_ssh::Time for &Clock {
     fn now(&self) -> u64 {
@@ -419,7 +419,7 @@ impl hand_ssh::Time for &Clock {
     }
 }
 
-struct Numbers(Dice);
+pub struct Numbers(pub Dice);
 
 impl hand_ssh::Random for Numbers {
     fn fill(&mut self, out: &mut [u8]) -> Result<(), hand_ssh::RandomError> {
@@ -443,6 +443,7 @@ fn ssh(data: &[u8]) -> Vec<u8> {
         for _ in 0..100 {
             match c.next().await {
                 Ok(Event::HostKey) => {
+                    _ = c.check_host_key([] as [KnownHost; 0]);
                     if c.trust_new_host().is_err() {
                         break;
                     }

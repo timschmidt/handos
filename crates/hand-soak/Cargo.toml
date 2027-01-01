@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+hand-apps = { path = "../hand-apps", default-features = false }
 hand-audio = { path = "../hand-audio" }
 hand-board = { path = "../hand-board" }
 hand-blue = { path = "../hand-blue", features = ["host"] }
@@ -19,9 +20,11 @@ hand-games = { path = "../hand-games" }
 hand-hid = { path = "../hand-hid" }
 hand-image = { path = "../hand-image" }
 hand-index = { path = "../hand-index" }
+hand-install = { path = "../hand-install", features = ["sim"] }
 hand-library = { path = "../hand-library" }
 hand-map = { path = "../hand-map" }
 hand-meshcore = { path = "../hand-meshcore" }
+hand-music = { path = "../hand-music" }
 hand-net = { path = "../hand-net" }
 hand-otp = { path = "../hand-otp" }
 hand-pim = { path = "../hand-pim" }
@@ -32,6 +35,8 @@ hand-rune-abi = { path = "../hand-rune-abi" }
 hand-settings = { path = "../hand-settings" }
 hand-speech = { path = "../hand-speech" }
 hand-ssh = { path = "../hand-ssh" }
+hand-sync = { path = "../hand-sync", features = ["testing"] }
+hand-system = { path = "../hand-system", default-features = false }
 hand-tags = { path = "../hand-tags" }
 hand-term = { path = "../hand-term" }
 hand-ui = { path = "../hand-ui" }
@@ -42,11 +47,13 @@ sunset = { path = "../hand-ssh/sunset", default-features = false, features = ["l
 
 bt-hci-transport = "0.1"
 embassy-futures = "0.1.2"
+embassy-sync = "0.8"
 embassy-time = { version = "0.5", features = ["generic-queue-64", "std"] }
 embedded-io = "0.7"
 embedded-io-async = "0.7"
 embedded-nal-async = "0.9"
 embedded-storage-async = "0.4.1"
+serde_json = "1"
 
 [lints]
 workspace = true

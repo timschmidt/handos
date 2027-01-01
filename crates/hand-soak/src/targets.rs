@@ -1,6 +1,6 @@
 //! All targets. Those with a body in a crate's `fuzz` folder share it with cargo-fuzz and with the crate's tests.
 use crate::samples::{corpus, folder, unhex};
-use crate::{Target, mesh, net, records};
+use crate::{Target, card as texts_on_card, files, json, mesh, net, others, records};
 use hand_map::format::HEADER_LEN;
 use hand_map::label::{Face, Font};
 use hand_map::{draw, format, gpx, label, make, mvt, pmtiles};
@@ -223,6 +223,10 @@ pub fn all() -> Vec<Target> {
     all.extend(net::targets());
     all.extend(mesh::targets());
     all.extend(records::targets());
+    all.extend(texts_on_card::targets());
+    all.extend(files::targets());
+    all.extend(json::targets());
+    all.extend(others::targets());
     all
 }
 

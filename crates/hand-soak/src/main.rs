@@ -7,13 +7,21 @@
 //! A case has a target, a seed and a number, and is the same every time, as long as the samples stay the same: a
 //! sample from the crate's own tests, damaged in a few places or put together from two. Most bodies are those of the
 //! fuzz targets and tests that the crates have.
+mod card;
 mod damage;
+mod files;
+mod json;
 mod memory;
 mod mesh;
 mod net;
+mod others;
 mod records;
 mod samples;
 mod targets;
+
+// For `json`.
+use json::{alloc, runtime, value, value::Value};
+extern crate self as rune;
 
 use std::io::Write;
 use std::os::unix::fs::FileExt;
@@ -134,8 +142,15 @@ fn watch() {
     std::thread::spawn(|| {
         // The case last looked at, and the work done when it was first seen.
         let mut seen = (u64::MAX, 0);
+        #[cfg(unix)]
+        let parent = std::os::unix::process::parent_id();
         loop {
             std::thread::sleep(Duration::from_millis(100));
+            // Whoever started it is gone, and may start another one for the same files.
+            #[cfg(unix)]
+            if std::os::unix::process::parent_id() != parent {
+                std::process::exit(0);
+            }
             let since = SINCE.load(Relaxed);
             let waited = clock().saturating_sub(since);
             let work = worked();

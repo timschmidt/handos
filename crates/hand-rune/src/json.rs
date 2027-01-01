@@ -170,7 +170,10 @@ impl Json<'_> {
                         Some(b'f') => '\u{c}',
                         Some(c @ (b'"' | b'\\' | b'/')) => char::from(*c),
                         Some(b'u') => self.letter()?,
-                        _ => return self.bad(),
+                        _ => {
+                            self.at -= 1;
+                            return self.bad();
+                        }
                     };
                     out.try_push(c)?;
                 }
@@ -205,7 +208,8 @@ impl Json<'_> {
     }
 }
 
-#[cfg(test)]
+// Not where `hand-soak` builds this file in.
+#[cfg(all(test, feature = "pc"))]
 mod tests {
     use super::*;
     use crate::value::{self, Kind, kind};
@@ -268,6 +272,14 @@ mod tests {
                     format!("{{\n{}\t}}", all.join(","))
                 }
             }
+        }
+    }
+
+    /// What is named as the place of the mistake is in the text, or its end.
+    #[test]
+    fn a_text_that_ends_too_early() {
+        for s in ["\"a\\", "\"\\u12", "[1", "{\"a\"", "tru", "-", "\"\\x\""] {
+            assert!(matches!(read(s), Err(Bad::Json(at)) if at <= s.len()), "{s}");
         }
     }
 
