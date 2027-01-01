@@ -243,10 +243,10 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 
 - **Emulation.** `xterm`-compatible subset with a published terminfo entry; UTF-8; alternate screen; scroll regions; colours mapped to bold, inverse and underline. Text sizes for 30, 40, 48 and, sideways, 80 columns.
 - **Input.** Strip with Esc, Tab, Ctrl and arrows; `mic` key as Ctrl; symbol sheet for `| ~ \ [ ] { } < >`; snippets.
-- **SSH.** `sunset`: Ed25519 keys and passwords, host keys remembered, strong warning on change, keep-alive, three sessions, up to 5,000 lines of scrollback.
-- **Jump hosts** ("via attic" in the packet) need port forwarding, which `sunset` lacks today. That is an upstream contribution; without it the option is removed.
+- **SSH.** `sunset`: Ed25519 keys and passwords, host keys remembered, strong warning on change, keep-alive, two sessions with some 1,100 lines of scrollback each. Three with 5,000 lines were planned; a session costs about 120 KB of PSRAM (60 for the terminal, 64 for the connection), and there is no room for a third.
+- **Jump hosts** ("via attic" in the packet): one, not several in a row. Port forwarding was added to our copy of `sunset`.
 - **Sleep.** Light sleep would drop connections. A session holds a Wi-Fi lease with modem sleep; the battery page shows its cost. Mosh is considered after 1.0.
-- **Also:** USB serial, Telnet for local equipment, SFTP get and put, and a local shell for files, network, radio and logs.
+- **Also:** SFTP get and put, and a local shell that reads the card, asks the network (`dns`, `tcp`, `http`) and says how the device is: built. It changes nothing, so it has nothing to ask. Open: USB serial, Telnet for local equipment, and radio and logs in the shell.
 - **Done when:** `vim`, `htop`, `tmux` and `less` work against current OpenSSH; the `vttest` parts we claim pass; a key press echoes on the panel within 100 ms plus network time; the parser survives fuzzing.
 
 ### Protection against quantum computers
@@ -258,7 +258,9 @@ Asked for by the owner on 2026-12-31, after openssh.org/pq.html. Whoever records
 - **PQ.4 TLS.** `X25519MLKEM768` for maps, updates, feeds and apps, as the first choice, with the older ones for servers without it. Beware of the larger first message, which some old servers do not take. Done for all that uses `hand-net` (RFC 10024), seen on the unit; nothing is tried again without it, `crates/hand-net/README.md` says why. Open: telling the owner for apps too.
 - **PQ.5 Updates, before the first release.** Built; a file with both signatures cannot be tried on the unit before there are keys. Each update has two signatures, Ed25519 and SLH-DSA-SHA2-128s, both needed; `crates/hand-update/src/signature.rs` says why this one and not ML-DSA. One file holds both secret keys, and a release can bring a new pair. Open: the owner makes the keys.
 - **PQ.6 Sync.** Built, and seen on the unit. The pairing and each session have ML-KEM-768 beside X25519, so that neither a recording nor a key stolen later opens them. What a recording from before would have given away is at the head of `crates/hand-sync/src/lib.rs`.
-- **PQ.7 SSH host and user keys.** `ssh-mldsa44-ed25519`, which OpenSSH has on since 10.6. After the others: nobody can forge a login in the past.
+- **PQ.7 SSH host and user keys.** `ssh-mldsa44-ed25519`, which OpenSSH has on since 10.6. Left out for now, and no gap today: nobody can forge a login in the past.
+  - `ml-dsa` 0.1.3 was measured on the PC, ML-DSA-44 with `opt-level = "s"`. Checking takes 90 KB of stack, signing 86, making a key 168. With its feature `alloc`: 42 KB of stack and 30 of heap, 70 and 5, 106 and 66. The thread of SSH has 64 KB, of which a change of keys takes 48 by the machine code; the heap is internal RAM, which is short.
+  - There are published ways in less than 10 KB, which make the large matrix again piece by piece. `ml-dsa` does not do that, and lattice code of our own that nobody has checked is not worth it for this.
 - **PQ.8 WireGuard.** The protocol has no such exchange. The preshared key of its `.conf` file is supported, from a file and by hand, and the guide explains it, as it is the protection that exists. The page of the VPN says whether there is one.
 - **Not in our hands:** Reticulum, MeshCore, Meshtastic, Bluetooth and WPA2 have fixed protocols without it. The guide says so where people write messages. What lies on the device and the card is encrypted with 256-bit keys, which are not concerned.
 - *Done when* a current OpenSSH client setting and a current OpenSSH server give no warning against us, the unit connects with the new exchange beside Wi-Fi, a tile map and a message, a server without it brings the warning, and the guide names what is protected and what is not.

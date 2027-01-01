@@ -8,11 +8,11 @@
 use crate::fake::{Fake, exchange::FILE as IMPORT};
 use crate::screen::Notice;
 use crate::services::{
-    Age, Agenda, AreaPlan, BackupState, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Cycle,
-    Delivery, Drawer, Errand, ExchangeState, Field, Finding, Incoming, Intake, KeyboardStep, KeyboardTrouble, Maps,
-    Modem, Moment, Offer, Outgoing, Pairing, Post, Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime,
-    Settings, Shows, Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict,
-    VpnFile, VpnWay, Wants,
+    Age, Agenda, AreaPlan, BackupState, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection,
+    Console as _, Cycle, Delivery, Drawer, Errand, ExchangeState, FarFiles, FarNews, Field, Finding, Incoming, Intake,
+    KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post, Pref, Receiving, Record,
+    Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested, Times,
+    Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -47,7 +47,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 266] = [
+pub static SCENES: [(&str, Scene); 272] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -512,6 +512,17 @@ pub static SCENES: [(&str, Scene); 266] = [
     }),
     ("44d-map-track", |s| s.open(Id::TrackShow, 0)),
     ("50-terminal", Stage::terminal),
+    ("50b-terminal-menu", |s| {
+        s.sys.connect(0);
+        s.sys.open_host_files(1);
+        s.sys.use_session(0);
+        s.terminal();
+        s.keys(&[Key::Menu]);
+    }),
+    ("50c-snippets", |s| {
+        s.terminal();
+        s.keys(&[Key::Command('P')]);
+    }),
     ("51-terminal-wide", |s| {
         s.terminal();
         s.keys(&[Key::Command('W')]);
@@ -525,6 +536,27 @@ pub static SCENES: [(&str, Scene); 266] = [
     ("53b-old-exchange", |s| {
         s.open(Id::Hosts, 0);
         s.keys(&[Key::Down, Key::Enter]);
+    }),
+    ("54-host-files", |s| {
+        s.host_files();
+        s.keys(&[Key::Down, Key::Down, Key::Down]);
+    }),
+    ("54b-host-download", |s| {
+        s.host_files();
+        s.keys(&[Key::Down, Key::Down, Key::Down, Key::Enter]);
+        s.sys.far.ferry.iter_mut().for_each(|f| f.done = 20_800_000);
+        s.settle();
+    }),
+    ("54c-host-upload", |s| {
+        s.open(Id::Files, 0);
+        s.keys(&[Key::Down, Key::Down, Key::Command('C')]);
+        s.host_files();
+    }),
+    ("54d-host-replace", |s| {
+        s.host_files();
+        s.sys.far.news = Some(FarNews::Exists("notes.txt".into()));
+        s.shell.notify(&mut s.sys, Notice::Changed, s.now);
+        s.settle();
     }),
     ("60-calculator", |s| {
         s.open(Id::Calculator, 0);
@@ -1218,6 +1250,12 @@ impl Stage {
     /// A touch that does nothing but show that touch is in use.
     fn touch_mode(&mut self) {
         self.swipe(Point::new(100, 200), Point::new(106, 209));
+    }
+
+    /// Those of the first host.
+    fn host_files(&mut self) {
+        self.sys.open_host_files(0);
+        self.open(Id::HostFiles, 0);
     }
 
     fn terminal(&mut self) {

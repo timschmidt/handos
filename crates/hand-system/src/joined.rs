@@ -141,12 +141,25 @@ pub(crate) enum User {
     Recordings,
     Walks,
     Copy,
+    /// Files on their way from and to a host.
+    Ferry,
+    /// The shell of the device.
+    Inside,
     /// Counts what is in the trash.
     Count,
 }
 
-const USERS: [User; 7] =
-    [User::Folder, User::Reader, User::Gallery, User::Recordings, User::Walks, User::Copy, User::Count];
+const USERS: [User; 9] = [
+    User::Folder,
+    User::Reader,
+    User::Gallery,
+    User::Recordings,
+    User::Walks,
+    User::Copy,
+    User::Ferry,
+    User::Inside,
+    User::Count,
+];
 
 /// Whose turn it is. A long job of one of them, such as a book of 10 MB, holds
 /// up nobody else: a track is written every ten seconds.
@@ -187,6 +200,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         rest: R,
         words: &'static Strings,
     ) -> Self {
+        let mut console = console;
+        console.set_inside(words);
         Self {
             organiser,
             map,
@@ -233,7 +248,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// One short piece of waiting work. Call it while nothing else happens,
     /// and again at once unless it is [`Work::Idle`].
     pub fn work(&mut self) -> Work {
-        if self.console.hosts.is_changed() {
+        if self.console.hosts.is_changed() || self.console.snippets.is_changed() {
             self.kept.hosts_since.get_or_insert(self.ms);
         }
         if self.map.downloads.is_changed() {
@@ -277,6 +292,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.gallery.set_card(there);
         self.dictaphone.set_card(there);
         self.map.set_card(there);
+        self.console.set_card();
     }
 
     /// Writes a report that waits for the card. True if there was one.
@@ -360,6 +376,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             Some(Held::Copy)
         } else if self.exchange.is_writing() {
             Some(Held::Export)
+        } else if self.console.far.ferry().is_some() {
+            Some(Held::Ferry)
         } else {
             self.care.takes_a_file.then_some(Held::Computer)
         }
@@ -395,7 +413,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// One short piece of what is left before the card may go: what the owner
     /// has deleted, moved or written goes onto it.
     async fn end_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
-        for user in [User::Folder, User::Reader, User::Walks] {
+        for user in [User::Folder, User::Reader, User::Walks, User::Ferry] {
             if self.card_turn(user, card).await == Work::Idle {
                 continue;
             }
@@ -457,6 +475,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
                 })
             }
             User::Copy => self.folder.copy_step(card).await,
+            User::Ferry => self.console.far.step(card).await,
+            User::Inside => self.console.inside_step(card).await,
             User::Count => self.folder.count_step(card).await,
         };
         let reads = match user {
@@ -565,6 +585,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         }
         self.talk.set_name(&self.rest.mesh_name());
         self.console.hosts = self.kept.hosts.load();
+        self.console.snippets = self.kept.hosts.load_snippets();
+        self.console.set_columns(self.rest.pref(Pref::TermColumns) as usize);
         self.reader.set_large(large(&self.rest));
         self.reader.set_whole_card(self.rest.pref(Pref::BooksAnywhere) != 0);
         self.reader.set_by_title(self.rest.pref(Pref::BooksByTitle) != 0);
@@ -702,6 +724,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         failed |= self.map.downloads.is_changed() && k.settings.save_maps(&mut self.map.downloads).is_err();
         k.hosts_since = None;
         failed |= self.console.hosts.is_changed() && k.hosts.save(&mut self.console.hosts).is_err();
+        let lines = &mut self.console.snippets;
+        failed |= lines.is_changed() && k.hosts.save_snippets(lines).is_err();
         k.failed |= failed;
         false
     }
@@ -803,18 +827,57 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         due
     }
 
-    /// Carries the terminal over SSH; see
+    /// Carries the terminals over SSH, each over its line; see
     /// [`Remote::exchange`](crate::remote::Remote::exchange). `online`: there is
     /// a network. `seen`: the terminal is on the screen. Call it after each event, also while locked, whenever
     /// [`ssh::Line::news`] says so, and at [`Joined::console_due`].
-    pub fn exchange<M: RawMutex>(&mut self, line: &ssh::Line<M>, online: bool, seen: bool) -> bool {
+    pub fn exchange<M: RawMutex>(&mut self, lines: &[&ssh::Line<M>; SESSIONS], online: bool, seen: bool) -> bool {
+        let card = self.folder.has_card() && !self.care.is_closed();
+        self.console.card = card;
+        self.console.is_locked = !self.keeper.is_open(Lock::Device);
         let Self { console, keeper, organiser, vpn, words, ms, .. } = self;
         if !keeper.is_open(Lock::Vault) {
-            line.lock(words.ssh_locked);
+            lines.iter().for_each(|l| l.lock(words.ssh_locked));
         }
         let why = if vpn.blocks() { words.vpn_down } else { words.ssh_offline };
         let offline = (!online).then_some(why);
-        console.exchange(line, offline, |key| keeper.key_seed(organiser, key), seen, *ms)
+        let mut news = false;
+        for (k, line) in lines.iter().enumerate() {
+            news |= console.exchange(k, line, offline, |key| keeper.key_seed(organiser, key), seen, *ms);
+        }
+        if self.console.asks_status {
+            let text = self.status_text();
+            self.console.tell_status(&text);
+            news = true;
+        }
+        self.console.exchange_files(card, self.words) | news
+    }
+
+    /// How the device is, for its shell.
+    fn status_text(&self) -> Str<400> {
+        let mut out = Str::new();
+        let [battery, card, free, wifi, now, since] = self.words.inside_status;
+        _ = writeln!(out, "HandOS {}", self.rest.version());
+        let b = self.rest.battery();
+        if b.is_known() {
+            let (v, mv) = (b.millivolts / 1000, b.millivolts % 1000 / 10);
+            _ = writeln!(out, "{battery}{} %, {v}.{mv:02} V, {} mA", b.percent, b.milliamps);
+        }
+        if let Some(s) = self.card_space() {
+            let size = |kb: u32| crate::inside::size(u64::from(kb) * 1024);
+            _ = writeln!(out, "{card}{}{free}{}", size(s.all), size(s.free));
+        }
+        let w = self.radio(Radio::Wifi);
+        if w.on.is_some() {
+            _ = writeln!(out, "{wifi}{}", w.detail);
+        }
+        if self.rest.knows_time() {
+            let t = self.rest.now();
+            _ = writeln!(out, "{now}{}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute);
+        }
+        let minutes = self.ms / 60_000;
+        _ = writeln!(out, "{since}{} h {} min", minutes / 60, minutes % 60);
+        out
     }
 
     /// Milliseconds since the start.
@@ -1127,8 +1190,69 @@ forward!(organiser: Finder {
     }
 });
 
+impl<F: NorFlash, R: Rest> FarFiles for Joined<'_, F, R> {
+    fn open_host_files(&mut self, i: usize) -> bool {
+        self.console.open_files(i)
+    }
+    fn is_for_files(&self) -> bool {
+        self.console.is_for_files()
+    }
+    fn host_folder(&self) -> Str<96> {
+        self.console.far.folder()
+    }
+    fn host_folder_opened(&self) -> (u32, usize) {
+        self.console.far.opened()
+    }
+    fn host_is_busy(&self) -> bool {
+        self.console.far.is_busy()
+    }
+    fn host_files(&self) -> usize {
+        self.console.far.len()
+    }
+    fn more_host_files(&self) -> bool {
+        self.console.far.has_more()
+    }
+    fn host_file(&self, i: usize) -> Option<FarRow> {
+        self.console.far.row(self.console.room(), i)
+    }
+    fn open_host_file(&mut self, id: u32) -> bool {
+        let (far, room) = self.console.files();
+        far.enter(room, id)
+    }
+    fn leave_host_folder(&mut self) -> bool {
+        self.console.far.leave()
+    }
+    fn make_host_folder(&mut self, name: &str) -> Result<(), NameFault> {
+        let (far, room) = self.console.files();
+        far.make_folder(room, name)
+    }
+    fn rename_host_file(&mut self, id: u32, name: &str) -> Result<(), NameFault> {
+        let (far, room) = self.console.files();
+        far.rename(room, id, name)
+    }
+    fn delete_host_file(&mut self, id: u32) -> bool {
+        let (far, room) = self.console.files();
+        far.delete(room, id)
+    }
+    fn send_to_host(&mut self, replace: bool) -> bool {
+        // After a question it is the same one again.
+        let source = if replace { None } else { self.folder.to_send() };
+        self.console.far.send(source, replace)
+    }
+    fn ferry(&self) -> Option<Ferry> {
+        self.console.far.ferry()
+    }
+    fn stop_ferry(&mut self) {
+        self.console.far.stop();
+    }
+    fn host_news(&mut self) -> Option<FarNews> {
+        self.console.far.take_news()
+    }
+}
+
 forward!(console: Console {
     &host_form(i: usize) -> Option<HostForm>;
+    &host_id(i: usize) -> Option<u8>;
     &host_exchange(i: usize) -> Option<Exchange>;
     set_host(i: usize, h: &HostForm) -> bool;
     trash_host(i: usize);
@@ -1138,7 +1262,10 @@ forward!(console: Console {
     mark_console(x: i32, y: i32, begin: bool);
     unmark_console();
     &copy_console(out: &mut dyn fmt::Write);
-    connect(i: usize);
+    connect(i: usize) -> bool;
+    &session(k: usize) -> Option<SessionRow>;
+    &session_in_use() -> usize;
+    use_session(k: usize);
     &link() -> Link;
     trust_key();
     replace_key(typed: &str) -> bool;
@@ -1148,14 +1275,24 @@ forward!(console: Console {
     &name() -> Str<32>;
     set_wide(wide: bool);
     &console_size() -> (usize, usize);
+    &snippet(i: usize) -> Option<Snippet>;
+    set_snippet(i: usize, line: &str) -> bool;
+    trash_snippet(i: usize);
+    restore_snippet();
     &draw_console(c: &mut Canvas<'_>, y: i32);
     type_key(k: Key);
     paste_console(text: &str) -> bool;
     scroll_console(rows: i32);
     = fn host(&self, i: usize) -> Option<Host> {
         let mut h = self.console.host(i)?;
+        let form = self.console.host_form(i);
+        if let Some(via) = form.and_then(|f| f.via) {
+            let jump = self.console.hosts.find(via).and_then(|i| self.console.host(i));
+            _ = write!(h.detail, "{}{}", self.words.by_jump, jump.map_or("?".into(), |j| j.name));
+            return Some(h);
+        }
         // How one gets in; a key by its name only while the vault is open.
-        match self.console.host_form(i).map(|f| f.key) {
+        match form.map(|f| f.key) {
             Some(Some(key)) => match self.secret_by_id(key) {
                 Some(k) => _ = write!(h.detail, "{} “{}”", self.words.by_key, k.title),
                 None => _ = write!(h.detail, "{}", self.words.by_key),
@@ -1164,6 +1301,11 @@ forward!(console: Console {
             None => {}
         }
         Some(h)
+    }
+    fn set_columns(&mut self, i: usize) {
+        self.rest.set_pref(Pref::TermColumns, i as i32);
+        self.setting_changed();
+        self.console.set_columns(i);
     }
 });
 forward!(talk: Messages {
@@ -1582,6 +1724,7 @@ forward!(keeper: Vault {
     }
     fn close(&mut self, l: Lock) {
         self.keeper.close(l);
+        self.console.has_to_stop |= l == Lock::Device;
         // Also if there is no code, so that nothing else is locked by it.
         if l == Lock::Device
             && let Some(shared) = self.organiser.shared()

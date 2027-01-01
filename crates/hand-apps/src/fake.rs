@@ -5,6 +5,7 @@
 mod backup;
 mod comms;
 pub(crate) mod exchange;
+mod far;
 pub(crate) mod games;
 mod media;
 mod nav;
@@ -76,7 +77,13 @@ pub struct Fake {
     pub typed: Str<96>,
     pub link: Link,
     host: Str<24>,
+    session: usize,
+    /// The other session.
+    beside: Option<(SessionRow, Link)>,
     wide: bool,
+    /// Without gaps.
+    snippets: [Option<Snippet>; SNIPPETS],
+    trashed_snippet: Option<(usize, Snippet)>,
     /// Rows that the terminal was scrolled back.
     pub scrolled: i32,
     /// Where the terminal's mark begins and ends.
@@ -84,6 +91,7 @@ pub struct Fake {
     /// Hosts that were changed or added.
     pub hosts: [Option<HostForm>; 8],
     trashed_host: Option<usize>,
+    pub far: far::Far,
     notes: [Option<Note>; NOTES],
     pub pim: pim::Pim,
     pub comms: comms::Comms,
@@ -293,11 +301,19 @@ impl Fake {
             typed: Str::new(),
             link: Link::Open,
             host: Str::new(),
+            session: 0,
+            beside: None,
             wide: false,
+            snippets: core::array::from_fn(|i| {
+                let all = ["tmux new -A -s main", "df -h", "tail -f logs/mesh.log", "sudo systemctl restart wx"];
+                all.get(i).map(|l| (*l).into())
+            }),
+            trashed_snippet: None,
             scrolled: 0,
             marked: None,
             hosts: HOSTS.map(|h| h.map(form)),
             trashed_host: None,
+            far: far::Far::new(),
             notes,
             pim: pim::Pim::new(),
             comms: comms::Comms::new(),
@@ -703,7 +719,9 @@ const HOSTS: [Option<Known>; 8] = [
 fn form((name, user, address, port, _): Known) -> HostForm {
     let key = (name == "attic").then_some(vault::FIRST_KEY);
     let command = Str::new();
-    HostForm { name: name.into(), address: address.into(), port, user: user.into(), key, command, old_is_fine: false }
+    let via = (name == "ridge-gw").then_some(0);
+    let (name, address, user) = (name.into(), address.into(), user.into());
+    HostForm { name, address, port, user, key, command, old_is_fine: false, via }
 }
 
 impl Fake {
@@ -730,6 +748,9 @@ impl Console for Fake {
     }
     fn host_form(&self, i: usize) -> Option<HostForm> {
         self.hosts.get(self.host_place(i)).copied().flatten()
+    }
+    fn host_id(&self, i: usize) -> Option<u8> {
+        self.host_form(i).map(|_| self.host_place(i) as u8)
     }
     fn host_exchange(&self, i: usize) -> Option<Exchange> {
         match self.host_form(i)?.name.as_str() {
@@ -765,9 +786,36 @@ impl Console for Fake {
     fn copy_console(&self, out: &mut dyn core::fmt::Write) {
         _ = out.write_str(if self.marked.is_some() { "marked" } else { "all" });
     }
-    fn connect(&mut self, i: usize) {
-        let Some(h) = self.host(i) else { return };
+    fn session(&self, k: usize) -> Option<SessionRow> {
+        if k != self.session {
+            return self.beside.map(|b| b.0);
+        }
+        let (host, is_live) = (self.host_in_use()?, !matches!(self.link, Link::Closed(_)));
+        Some(SessionRow { host, name: self.host, files: self.is_for_files(), is_live })
+    }
+    fn session_in_use(&self) -> usize {
+        self.session
+    }
+    fn use_session(&mut self, k: usize) {
+        if k != self.session && k < SESSIONS {
+            let beside = self.session(self.session).map(|r| (r, self.link));
+            (self.host, self.link, self.far.for_files) = match core::mem::replace(&mut self.beside, beside) {
+                Some((row, link)) => (row.name, link, row.files),
+                None => (Str::new(), Link::Closed(Str::new()), false),
+            };
+            self.session = k;
+        }
+    }
+    fn connect(&mut self, i: usize) -> bool {
+        let Some(h) = self.host(i) else { return false };
+        if self.session(self.session).is_some_and(|s| s.is_live) {
+            if self.beside.is_some_and(|b| b.0.is_live) {
+                return false;
+            }
+            self.use_session(1 - self.session);
+        }
         self.host = h.name;
+        self.far.is_shell();
         self.link = match h.state {
             HostState::New => {
                 Link::NewKey { kind: "ED25519".into(), print: "q7Yw2mXc0PZ5tB9dLkVhR1sGf8uNa3JeTi6WoQx4EbK".into() }
@@ -776,6 +824,7 @@ impl Console for Fake {
             _ if h.name == "nas" => Link::Password { again: false },
             _ => Link::Open,
         };
+        true
     }
     fn link(&self) -> Link {
         self.link
@@ -812,8 +861,27 @@ impl Console for Fake {
     fn set_wide(&mut self, wide: bool) {
         self.wide = wide;
     }
+    fn set_columns(&mut self, i: usize) {
+        self.set_pref(Pref::TermColumns, i as i32);
+    }
     fn console_size(&self) -> (usize, usize) {
-        if self.wide { (64, 27) } else { (40, 21) }
+        if self.wide { (64, 27) } else { [(40, 21), (30, 15), (48, 31)][self.pref(Pref::TermColumns) as usize] }
+    }
+    fn snippet(&self, i: usize) -> Option<Snippet> {
+        *self.snippets.get(i)?
+    }
+    fn set_snippet(&mut self, i: usize, line: &str) -> bool {
+        self.snippets.get_mut(i).map(|to| *to = Some(line.into())).is_some()
+    }
+    fn trash_snippet(&mut self, i: usize) {
+        self.trashed_snippet = self.snippets[i].take().map(|s| (i, s));
+        self.snippets[i..].rotate_left(1);
+    }
+    fn restore_snippet(&mut self) {
+        if let Some((i, s)) = self.trashed_snippet.take() {
+            self.snippets[i..].rotate_right(1);
+            self.snippets[i] = Some(s);
+        }
     }
     fn draw_console(&self, c: &mut Canvas<'_>, y: i32) {
         if self.wide {

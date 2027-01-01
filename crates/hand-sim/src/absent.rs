@@ -49,6 +49,9 @@ impl Carrier {
     pub fn close(&self) {
         match *self {}
     }
+    pub fn hang_up(&self, _: usize) {
+        match *self {}
+    }
     pub fn carry(&mut self, _: &mut Real<impl Outside>) -> bool {
         match *self {}
     }

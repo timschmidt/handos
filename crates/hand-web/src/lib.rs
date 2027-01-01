@@ -7,7 +7,6 @@
 //! | [`device`] | all of it together, as the page drives it, once for each of the browser's pictures |
 //! | [`glass`] | the real driver of the panel into the tests' model of the glass, and what is seen of it |
 //! | [`owner`] | who the device belongs to at first: the story of the design packet, moved to today |
-//! | [`shell`] | what the terminal reaches here |
 //! | `js` | the functions of the page |
 //!
 //! Everything but `js` also runs on a PC, where the tests are. There is one
@@ -23,4 +22,3 @@ pub mod glass;
 #[cfg(target_family = "wasm")]
 mod js;
 pub mod owner;
-pub mod shell;

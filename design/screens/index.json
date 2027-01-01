@@ -756,6 +756,20 @@
   "grey": false
  },
  {
+  "id": "50b-terminal-menu",
+  "group": "Tools",
+  "note": "The menu of the terminal. Two connections can be open, here a shell and the files of another host: S goes to the other one.",
+  "black": 0.131,
+  "grey": false
+ },
+ {
+  "id": "50c-snippets",
+  "group": "Tools",
+  "note": "Lines that are typed often. One goes into the terminal as if it was typed; Enter is up to the person.",
+  "black": 0.16,
+  "grey": false
+ },
+ {
   "id": "51-terminal-wide",
   "group": "Tools",
   "note": "Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns until that face exists.",
@@ -772,8 +786,8 @@
  {
   "id": "52b-host",
   "group": "Tools",
-  "note": "How to reach a host. The last row names how the last connection agreed on its keys, and whether that protects against quantum computers.",
-  "black": 0.108,
+  "note": "How to reach a host. Beside the port, the host that leads to it if it is not reached directly. The last row names how the last connection agreed on its keys, and whether that protects against quantum computers.",
+  "black": 0.11,
   "grey": false
  },
  {
@@ -788,6 +802,34 @@
   "group": "Tools",
   "note": "The host is known, but its SSH agrees on keys in a way that a quantum computer could undo later. Asked before any password; Enter cancels. The box keeps it from being asked again for this host.",
   "black": 0.199,
+  "grey": false
+ },
+ {
+  "id": "54-host-files",
+  "group": "Tools",
+  "note": "The files of a host, over the same SSH. As in Files, one folder at a time; the arrow marks a link.",
+  "black": 0.16,
+  "grey": false
+ },
+ {
+  "id": "54b-host-download",
+  "group": "Tools",
+  "note": "A file on its way to the card. It is not in Downloads before all of it is there. Stop keeps what has come: the same file again goes on from there.",
+  "black": 0.169,
+  "grey": false
+ },
+ {
+  "id": "54c-host-upload",
+  "group": "Tools",
+  "note": "What was picked up with Copy in Files can be put down on the host.",
+  "black": 0.171,
+  "grey": false
+ },
+ {
+  "id": "54d-host-replace",
+  "group": "Tools",
+  "note": "The host has a file of that name. Nothing is replaced without this question.",
+  "black": 0.205,
   "grey": false
  },
  {

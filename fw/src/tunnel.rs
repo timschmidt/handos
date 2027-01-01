@@ -31,10 +31,10 @@ pub fn is_open() -> bool {
 pub type Ways = tunnel::Ways<'static, Cs>;
 type Port = tunnel::Port<'static, Cs, Interface>;
 
-/// Names, one connection for what is fetched, one for the terminal,
+/// Names, one connection for what is fetched, two for the terminal,
 /// one for messages and the time; in the first stack also the tunnel's own, and
 /// the address is asked for only there.
-const SOCKETS: usize = 7;
+const SOCKETS: usize = 8;
 
 /// Makes both stacks, once. The one of the Wi-Fi waits for an address. What also
 /// comes back is the work of the tunnel, for a task.

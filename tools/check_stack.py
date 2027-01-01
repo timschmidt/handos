@@ -37,7 +37,7 @@ THREADS = (
      r"|hand_net::tls::crypto::kem_\w+$"),
     # Before Rune starts, where Rune's stack is then: the update's signatures.
     ("check", 64, 22, r"esp_rtos::thread::thread_entry::<handos::rune::known\b"),
-    ("ssh", 56, 12, r"handos::(ssh|post)::run\b|hand_system::ssh::(run|connect|session|login|talk)\b"
+    ("ssh", 64, 12, r"handos::(ssh|post)::run\b|hand_system::ssh::(run|connect|session|login|talk)\b"
      r"|hand_system::post::(connected|changed)\b"),
     ("sound", 24, 10, r"handos::sound::speak\b|<hand_sound::voice::Voice>"),
     ("music", 28, 8, r"handos::music::read\b|handos::mic::(record|write|hear)\b|<hand_music::reader::Reader<"),

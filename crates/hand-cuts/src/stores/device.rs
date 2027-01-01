@@ -9,6 +9,7 @@ use hand_apps::zones;
 use hand_blue::line::{FOUND as BOARDS, Found, News as BlueNews, Order as BlueOrder};
 use hand_blue::{Address, Bond};
 use hand_net::wifi::Offers;
+use hand_system::hosts::Place;
 use hand_system::nets::{Do, FOUND, Line, News, Order, Report, Seen, Ssid};
 use hand_system::{keyboards, vpn};
 use hand_ui::Str;
@@ -149,22 +150,38 @@ pub struct Hosts;
 impl Part for Hosts {
     type State = Vec<(Sum, Option<u8>)>;
 
-    fn act(sys: &mut System<'_>, dice: &mut Dice, now: &Self::State, _: &mut Vec<Self::State>) -> bool {
+    fn act(sys: &mut System<'_>, dice: &mut Dice, now: &Self::State, seen: &mut Vec<Self::State>) -> bool {
         let n = now.len();
         match dice.below(6) {
             0 if n > 4 => sys.trash_host(dice.below(n)),
             1 => sys.restore_host(),
             2 if n > 0 => {
-                let f = sys.host_form(dice.below(n)).expect("it is in the list");
-                sys.console.hosts.learn(&f.address, f.port, [dice.next() as u8; 32]);
+                let HostForm { address, port, via, .. } = sys.host_form(dice.below(n)).expect("it is in the list");
+                sys.console.hosts.learn(&Place { address, port, via }, [dice.next() as u8; 32]);
             }
             _ => {
                 let (port, key) = (1 + dice.below(60_000) as u16, Some(1 + dice.below(99) as u32));
                 let (name, address) = (word(dice), word(dice));
-                let f =
-                    HostForm { name, address, port, user: word(dice), key, command: word(dice), old_is_fine: false };
+                let (user, command, old_is_fine) = (word(dice), word(dice), false);
+                let via = if dice.below(2) == 0 { sys.console.hosts.id(dice.below(n.max(1))) } else { None };
+                let f = HostForm { name, address, port, user, key, command, old_is_fine, via };
                 // With all places taken this changes the last one.
-                sys.set_host(dice.below(n + 1).min(9), &f);
+                let at = dice.below(n + 1).min(9);
+                let before = Self::look(sys).expect("it can be read");
+                sys.set_host(at, &f);
+                // Those that went by a deleted host let go of it first, one by one.
+                let mut way = Self::look(sys).expect("it can be read");
+                if way.len() > before.len() {
+                    way.pop();
+                }
+                if way.len() == before.len() {
+                    let apart: Vec<usize> = (0..way.len()).filter(|i| *i != at && way[*i] != before[*i]).collect();
+                    let mut one = before;
+                    for i in apart {
+                        one[i] = way[i].clone();
+                        seen.push(one.clone());
+                    }
+                }
             }
         }
         true

@@ -12,52 +12,11 @@ use hand_apps::Id;
 use hand_apps::services::*;
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_ui::{Key, Str, Switch};
-use servers::{Folder, Server, free_port, openssh, openssh_with, output, play, rows, serve, set_pin, until};
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::net::{TcpListener, TcpStream};
-use std::path::Path;
-use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
-
-fn python(dir: &Path, port: u16, mode: &str) -> Server {
-    let mut c = Command::new("python3");
-    c.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.py"))
-        .arg(port.to_string())
-        .arg(dir.join("host"))
-        .arg(mode);
-    serve(c, port)
-}
-
-/// A line to `port` that goes dead when it is cut: it takes everything and
-/// carries nothing. Dropping that breaks it.
-fn cuttable(port: u16) -> (u16, Arc<AtomicBool>) {
-    let (listener, cut) = (TcpListener::bind("127.0.0.1:0").unwrap(), Arc::new(AtomicBool::new(false)));
-    let (own, dead) = (listener.local_addr().unwrap().port(), cut.clone());
-    std::thread::spawn(move || {
-        let near = listener.accept().unwrap().0;
-        let far = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        for (mut from, mut to) in [(near.try_clone().unwrap(), far.try_clone().unwrap()), (far, near)] {
-            let dead = dead.clone();
-            std::thread::spawn(move || {
-                let mut buf = [0; 4096];
-                while let Ok(n @ 1..) = from.read(&mut buf) {
-                    if dead.load(Ordering::Relaxed) {
-                        std::thread::sleep(Duration::from_millis(300));
-                        break;
-                    }
-                    if to.write_all(&buf[..n]).is_err() {
-                        break;
-                    }
-                }
-                _ = to.shutdown(std::net::Shutdown::Both);
-                _ = from.shutdown(std::net::Shutdown::Both);
-            });
-        }
-    });
-    (own, cut)
-}
+use servers::{
+    Folder, accept_old, cuttable, free_port, openssh, openssh_with, output, play, python, rows, set_pin, until,
+};
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::atomic::Ordering;
 
 /// The side key, which locks the device and with it the vault.
 fn lock(s: &mut Sim<Real>) {
@@ -65,12 +24,6 @@ fn lock(s: &mut Sim<Real>) {
     s.stage.settle();
     assert_eq!(s.stage.shell.screen(), Id::Lock);
     assert!(!s.stage.sys.is_open(Lock::Vault));
-}
-
-/// Goes on although the exchange of keys is an old one, as that of `python` is.
-fn accept_old(s: &mut Sim<Real>) {
-    until(s, "warning", |s| s.stage.sys.link() == Link::OldExchange && s.stage.shell.sheet() == Some(Id::HostAsks));
-    play(s, "wait 200; key right; key enter");
 }
 
 /// Logs in to the server of `python` with its password.
@@ -341,7 +294,7 @@ fn a_session_goes_on_behind_the_lock_and_nobody_sees_it() {
     s.stage.sys.disconnect();
     s.wait(500);
     assert!(rows(&s).iter().all(|r| r.is_empty()), "{:#?}", rows(&s));
-    assert!(!s.helpers.ssh().unwrap().line.is_busy());
+    assert!(!s.helpers.ssh().unwrap().lines[0].is_busy());
 }
 
 #[test]
@@ -359,7 +312,7 @@ fn a_lock_takes_the_key_out_of_a_login() {
     lock(&mut s);
     until(&mut s, "end", |s| s.stage.sys.link() == Link::Closed("The vault was locked before the login".into()));
     s.wait(200);
-    assert!(!s.helpers.ssh().unwrap().line.is_busy());
+    assert!(!s.helpers.ssh().unwrap().lines[0].is_busy());
 }
 
 #[test]

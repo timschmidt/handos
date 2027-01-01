@@ -3,9 +3,11 @@
 use crate::machine::{Outside, Real, random};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embedded_io_adapters::tokio_1::FromTokio;
+use hand_apps::services::SESSIONS;
 use hand_ssh::{Random, RandomError, Time};
+use hand_system::far;
 use hand_system::remote::Wish;
-use hand_system::ssh::{Buffers, Dial, Line, run};
+use hand_system::ssh::{Buffers, Dial, Line, both, run};
 use hand_system::wire::{Wire, carry};
 use std::pin::Pin;
 use std::time::{Duration, Instant};
@@ -27,6 +29,7 @@ impl Time for PcTime {
     }
 }
 
+#[derive(Clone, Copy)]
 struct PcRandom;
 
 impl Random for PcRandom {
@@ -50,6 +53,10 @@ impl Dial for PcDial {
         let (r, w) = self.0.insert(s).split();
         Some((FromTokio::new(r), FromTokio::new(w)))
     }
+    async fn find(&mut self, name: &str) -> Option<[u8; 4]> {
+        let mut all = tokio::time::timeout(REACH, tokio::net::lookup_host((name, 0))).await.ok()?.ok()?;
+        all.find_map(|a| if let std::net::IpAddr::V4(a) = a.ip() { Some(a.octets()) } else { None })
+    }
     fn close(&mut self) {
         self.0 = None;
     }
@@ -59,7 +66,8 @@ impl Dial for PcDial {
 /// one with the sockets. Here they go on whenever the simulator has nothing
 /// else to do.
 pub struct Carrier {
-    pub line: &'static Line<NoopRawMutex>,
+    pub lines: [&'static Line<NoopRawMutex>; SESSIONS],
+    files: &'static far::Line,
     /// There is a network, as far as the device knows.
     pub online: bool,
     runtime: Runtime,
@@ -72,40 +80,48 @@ impl Carrier {
     pub fn new() -> std::io::Result<Self> {
         let runtime = Builder::new_current_thread().enable_all().build()?;
         // One for the whole run of the program.
-        let line: &'static Line<NoopRawMutex> = Box::leak(Box::default());
-        let task = Box::pin(async move {
+        let lines: [&'static Line<NoopRawMutex>; SESSIONS] = [(); SESSIONS].map(|()| &*Box::leak(Box::default()));
+        let files: &'static far::Line = Box::leak(Box::default());
+        let one = move |line| async move {
             let (time, mut buffers) = (PcTime(Instant::now()), Box::new(Buffers::NEW));
             let (wire, mut sockets) = (Box::new(Wire::<NoopRawMutex>::new()), PcDial::default());
-            let (mut dial, mut random) = (wire.far(), PcRandom);
-            let ssh = run(line, &mut dial, &time, &mut random, &mut buffers, &hand_apps::strings::EN);
+            let (mut dial, mut dice) = (wire.far(), [PcRandom; 2]);
+            let ssh = run(line, files, &mut dial, &time, both(&mut dice), &mut buffers, &hand_apps::strings::EN);
             embassy_futures::join::join(ssh, carry(&wire, &mut sockets)).await;
-        });
-        Ok(Self { line, online: true, runtime, task })
+        };
+        let task = Box::pin(async move { _ = embassy_futures::join::join_array(lines.map(one)).await });
+        Ok(Self { lines, files, online: true, runtime, task })
     }
 
     /// The terminal wants something else.
     pub fn close(&self) {
-        self.line.wish(Wish::Close);
+        self.lines.iter().for_each(|l| l.wish(Wish::Close));
     }
 
     /// Where the connection keeps everything between two steps, but for its
-    /// buffers, and the line: for a test that looks for what stays there.
+    /// buffers, and the first line: for a test that looks for what stays there.
     #[must_use]
     pub fn places(&self) -> [std::ops::Range<usize>; 2] {
         fn place<T: ?Sized>(t: &T) -> std::ops::Range<usize> {
             let start = std::ptr::from_ref(t).cast::<u8>().addr();
             start..start + size_of_val(t)
         }
-        [place(&*self.task), place(self.line)]
+        [place(&*self.task), place(self.lines[0])]
+    }
+
+    /// Session `k` is for something else now.
+    pub fn hang_up(&self, k: usize) {
+        self.lines[k].wish(Wish::Close);
     }
 
     /// Lets the connection work for a millisecond, and brings everything both
     /// ways. True if there is something new to see.
     pub fn carry(&mut self, sys: &mut Real<impl Outside>) -> bool {
-        let mut news = sys.exchange(self.line, self.online, true);
+        sys.console.set_files(self.files);
+        let mut news = sys.exchange(&self.lines, self.online, true);
         let task = &mut self.task;
         self.runtime.block_on(async { _ = tokio::time::timeout(Duration::from_millis(1), task).await });
-        news |= sys.exchange(self.line, self.online, true);
+        news |= sys.exchange(&self.lines, self.online, true);
         news
     }
 }

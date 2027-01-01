@@ -125,6 +125,19 @@ fn forgets_the_tunnel(s: &mut Sim<Real>) {
     wifi(s).beside(300, send);
 }
 
+/// Asks for a name in the shell of the device, which is the last of the hosts,
+/// and waits for a row that holds `answer`.
+#[track_caller]
+fn asks_in_the_shell(s: &mut Sim<Real>, answer: &str) {
+    s.stage.open(Id::Hosts, 0);
+    let last = (0..).take_while(|i| s.stage.sys.host(*i).is_some()).count() - 1;
+    s.stage.keys(&vec![Key::Down; last]);
+    s.stage.keys(&[Key::Enter]);
+    s.wait(300);
+    play(s, "type dns shell.example.org; key enter");
+    until(s, answer, |s| rows(s).iter().any(|r| r.contains(answer)));
+}
+
 /// Nothing but the tunnel, and what leads to its server.
 #[track_caller]
 fn only_the_tunnel(left: &Left) {
@@ -143,6 +156,8 @@ fn without_a_tunnel_everything_goes_by_the_wifi() {
     assert_eq!(wifi(&mut s).take_seen().others.len(), 1);
     assert_eq!((left.names, left.others.values().sum::<usize>()), (vec!["time.example.org".to_string()], 1));
     assert_eq!((left.tunnel, left.inside.len()), (0, 0));
+    asks_in_the_shell(&mut s, "203.0.113.80  (");
+    assert_eq!(wifi(&mut s).take_seen().names, ["shell.example.org"]);
 }
 
 #[test]
@@ -162,6 +177,7 @@ fn nothing_leaves_while_it_is_down() {
     play(&mut s, "open hosts; key enter; wait 500");
     let Link::Closed(why) = s.stage.sys.link() else { panic!("{:?}", s.stage.sys.link()) };
     assert!(why.contains("VPN is down"), "{why}");
+    asks_in_the_shell(&mut s, "VPN is down");
     let left = wifi(&mut s).take_seen();
     only_the_tunnel(&left);
     assert!(left.tunnel > 2 && left.dhcp > 0 && left.arp > 0 && !left.names.is_empty(), "{left:?}");

@@ -309,8 +309,8 @@ pub async fn run() {
     let line = net::LINE.try_get().copied();
     let nets = net::NETS.try_get().copied();
     let vpn = tunnel::LINE.try_get().map(|l| &l.vpn);
-    // And the terminal's.
-    let shell_line = ssh::LINE.try_get().copied();
+    // And those of the terminal.
+    let shell_lines = ssh::LINES.try_get();
     let letters = post::LINE.try_get().copied();
     let mut nets_due = Instant::MAX;
     let mut shell_due = Instant::MAX;
@@ -400,8 +400,8 @@ pub async fn run() {
             }
         };
         let news_of_ssh = async {
-            match shell_line {
-                Some(l) => l.news().await,
+            match shell_lines {
+                Some(l) => ssh::news(l).await,
                 None => core::future::pending().await,
             }
         };
@@ -548,7 +548,7 @@ pub async fn run() {
             }
             // What a host says behind the lock is no reason to draw that anew.
             let seen = shell.screen() == Id::Terminal;
-            if let Some(l) = shell_line
+            if let Some(l) = shell_lines
                 && apart(|| sys.exchange(l, tunnel::is_open(), seen))
             {
                 ssh::tell(&Console::link(sys));

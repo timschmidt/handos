@@ -8,9 +8,10 @@
 //! |---|---|---|
 //! | [`organiser`] | `Full` 1316 KB | |
 //! | [`map`] | `Shelf` 81 KB, `Pictures` 200 KB, `Easel` 64 KB, `Painter` 3 KB | `Map` 13 KB |
-//! | [`remote`] | `Paper` 147 KB | `Remote` 11 KB |
+//! | [`remote`] | `Paper` 110 KB | `Remote` 25 KB |
 //! | [`fetch`] | `Line` 73 KB, and 1.7 MB while an area is cut out | `Downloads` 7 KB |
-//! | [`ssh`] | `Buffers` 29 KB | `Line` 13 KB |
+//! | [`ssh`] | `Buffers` 21 KB for each session | `Line` 10 KB for each |
+//! | [`far`] | `Line` 6 KB | in `Remote` |
 //! | [`post`] | `Buffers` 63 KB, `Line` 16 KB | |
 //! | [`vpn`] | `Line` 1 KB; `tunnel::Room` 11 KB, `Pipe` 6 KB, `Frame` 2 KB | |
 //! | [`wire`] | `Wire` 6 KB, `sockets::Buffers` 6 KB | |
@@ -56,12 +57,14 @@ pub mod drain;
 pub mod drift;
 pub mod exchange;
 mod export;
+pub mod far;
 pub mod fetch;
 pub mod folder;
 pub mod gallery;
 pub mod games;
 pub mod hosts;
 pub mod incoming;
+mod inside;
 pub mod joined;
 pub mod keeper;
 pub mod kept;
@@ -87,6 +90,7 @@ pub mod rune;
 pub mod saver;
 pub mod sealing;
 mod sheet;
+mod snippets;
 #[cfg(feature = "stack")]
 pub mod sockets;
 pub mod ssh;

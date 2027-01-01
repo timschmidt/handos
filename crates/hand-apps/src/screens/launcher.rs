@@ -2,8 +2,9 @@
 //! Rune stand behind the others, in the order in which they were made.
 
 use super::Id;
+use super::terminal::page_of_link;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{Feature, Link, Part, Program, unread};
+use crate::services::{Feature, Part, Program, unread};
 use crate::strings::Strings;
 use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD};
@@ -73,7 +74,7 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         Picture => Pictures,
         Library | Shelf | Queue => Music,
         Page | Contents => Books,
-        Terminal | HostEdit => Hosts,
+        Terminal | HostEdit | HostFiles => Hosts,
         Secret | SecretEdit => Vault,
         Game | GameRules | GameScores | GameHelp => Games,
         SettingsPage | Licences | Licence | HardwareTest | HardwareStep | Radios | Wifi | Vpn | VpnEdit | VpnFiles
@@ -358,7 +359,7 @@ impl Screen for Launcher {
                 self.last = *i;
                 match first {
                     // An open shell is what one wants to go back to.
-                    Some((Id::Hosts, _)) if cx.sys.link() == Link::Open => nav = Nav::Go(Id::Terminal, 0),
+                    Some((Id::Hosts, arg)) => nav = Nav::Go(page_of_link(cx).unwrap_or(Id::Hosts), arg),
                     Some((id, arg)) => nav = Nav::Go(id, arg),
                     None => {}
                 }

@@ -841,6 +841,22 @@ def terminal(c):
     ui.key_strip(c)
 
 
+@screen("50b-terminal-menu", "The menu of the terminal. Two connections can be open, here a shell and the files of another host: S goes to the other one.", TOOL)
+def terminal_menu(c):
+    terminal(c)
+    ui.menu(c, [[("On its side", "W"), ("Columns…", "K"), ("Copy", "C"), ("Paste", "V")],
+                [("To files of build", "S"), ("Snippets", "P"), ("Hosts", "H"), ("Disconnect", "D")]], sel=0)
+
+
+@screen("50c-snippets", "Lines that are typed often. One goes into the terminal as if it was typed; Enter is up to the person.", TOOL)
+def snippets(c):
+    ui.title(c, "Snippets", back=True)
+    for i, s in enumerate(("tmux new -A -s main", "df -h", "tail -f logs/mesh.log", "sudo systemctl restart wx")):
+        ui.row(c, TOP + i * ROW, s, sel=i == 0)
+    c.text(8, BOT - ROW // 2 + 5, "It is typed, and Enter is up to you.", "small")
+    ui.bar(c, "Insert", "New", "icon:menu")
+
+
 @screen("51-terminal-wide", "Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns until that face exists.", TOOL)
 def terminal_wide(c):
     d = Canvas(H, W)
@@ -880,7 +896,7 @@ def hosts(c, sel=0):
     ui.bar(c, "Connect", "New", right=("Keys",))
 
 
-@screen("52b-host", "How to reach a host. The last row names how the last connection agreed on its keys, and whether that protects against quantum computers.", TOOL)
+@screen("52b-host", "How to reach a host. Beside the port, the host that leads to it if it is not reached directly. The last row names how the last connection agreed on its keys, and whether that protects against quantum computers.", TOOL)
 def host(c):
     ui.title(c, "Edit host", back=True)
     texts = ("build", "build.example.org", "2222", "me", None, "")
@@ -891,6 +907,8 @@ def host(c):
             ui.popup(c, 78, y + 9, "Password")
         else:
             ui.field(c, 74, y, 60 if label == "Port" else 158, text, i == 0, 26, ph="The usual shell")
+        if label == "Port":
+            ui.popup(c, 145, y + 9, "Via: none")
     c.para(8, TOP + 198, "The password is asked for each time, also if the host does not take the key.", 224, "small", lead=13)
     ui.row(c, BOT - ROW, "Warn if not quantum-safe", "Last: not safe · curve25519-sha256", toggle=True, rule=False)
     ui.bar(c, "Done", "icon:trash")
@@ -910,6 +928,43 @@ def old_exchange(c):
     x, y, w = ui.dialog(c, "Not quantum-safe", "build needs an update. Who records this connection today may read it one day, with a quantum computer.",
                         [("Cancel", {"default": True}), ("Connect", {})], extra=ROW + 6)
     ui.row(c, y + 2, "Do not warn for this host", x0=x + 4, w=w - 8, check=False, rule=False)
+
+
+FAR = [("logs", "folder", ""), ("maps", "folder", ""), ("site", "folder", ""), ("backup.tar", "file", "48 MB"), ("latest.log", "forward", ""), ("north-coast.hmap", "file", "21 MB"), ("notes.txt", "file", "2 kB")]
+
+
+def far(c, sel, left="Download"):
+    ui.title(c, "pi@attic")
+    c.text(8, TOP + 8, "/home/pi", "smallb")
+    c.text(232, TOP + 8, f"{len(FAR)} items", "small", align="r")
+    c.rect(0, TOP + 23, W, 1)
+    for i, (a, ic, s) in enumerate(FAR):
+        ui.row(c, TOP + 24 + i * 30, a, icon=ic, value=s or None, chev=ic == "folder", h=30, sel=i == sel)
+    ui.bar(c, left, "icon:menu")
+
+
+@screen("54-host-files", "The files of a host, over the same SSH. As in Files, one folder at a time; the arrow marks a link.", TOOL)
+def host_files(c):
+    far(c, 3)
+
+
+@screen("54b-host-download", "A file on its way to the card. It is not in Downloads before all of it is there. Stop keeps what has come: the same file again goes on from there.", TOOL)
+def host_download(c):
+    far(c, 3, "Stop")
+    carried(c, "Downloading", "backup.tar", "43 %")
+    c.rect(0, BOT - 23, 240 * 208 // 483, 3)
+
+
+@screen("54c-host-upload", "What was picked up with Copy in Files can be put down on the host.", TOOL)
+def host_upload(c):
+    far(c, 0, "Put here")
+    carried(c, "To copy:", "ferrow.hmap")
+
+
+@screen("54d-host-replace", "The host has a file of that name. Nothing is replaced without this question.", TOOL)
+def host_replace(c):
+    far(c, 0, "Open")
+    ui.dialog(c, "Replace the file?", "The host has “notes.txt” already. The old one goes for good.", [("Cancel", {"default": True}), ("Replace", {})])
 
 
 # -- Reticulum -----------------------------------------------------------------

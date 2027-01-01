@@ -11,8 +11,9 @@ use crate::bare::Rest;
 use crate::fetch::Downloads;
 use crate::finish;
 use crate::hosts::{Hosts, Saved};
+use crate::snippets::Snippets;
 use embedded_storage_async::nor_flash::NorFlash;
-use hand_apps::services::{CalcState, Day, Flag, Level, Pref, Radio, Test, Tested, Verdict, Wake, Wakes};
+use hand_apps::services::{CalcState, Day, Flag, Level, Pref, Radio, SNIPPETS, Test, Tested, Verdict, Wake, Wakes};
 use hand_apps::zones::Place;
 use hand_settings::{Nor, Store};
 
@@ -488,7 +489,10 @@ fn read_wake(b: &[u8]) -> Option<Wake> {
     Some(Wake { minute, name, days: days & 0x7f, day, on: on != 0, ..Wake::default() })
 }
 
-/// The hosts in flash.
+/// Where the snippets begin, behind the hosts.
+const SNIPPET: u16 = 0x40;
+
+/// The hosts and the snippets in flash.
 pub struct HostStore<F: NorFlash> {
     drawer: Drawer<F>,
 }
@@ -498,6 +502,30 @@ impl<F: NorFlash> HostStore<F> {
     /// Those of the flash.
     pub fn mount(flash: F) -> Result<Self, Error<F>> {
         Drawer::mount(flash).map(|drawer| Self { drawer })
+    }
+
+    pub(crate) fn load_snippets(&mut self) -> Snippets {
+        let (mut all, mut buf) = (Snippets::default(), [0; 120]);
+        for i in 0..SNIPPETS as u16 {
+            if let Some(line) = self.drawer.get(SNIPPET + i, &mut buf).and_then(|b| core::str::from_utf8(b).ok()) {
+                all.insert(line);
+            }
+        }
+        all
+    }
+
+    /// # Errors
+    /// As [`save`](Self::save).
+    pub(crate) fn save_snippets(&mut self, all: &mut Snippets) -> Result<(), Error<F>> {
+        while let Some((i, line)) = all.unsaved() {
+            let key = SNIPPET + i as u16;
+            match line {
+                Some(l) => _ = self.drawer.put(key, l.as_bytes())?,
+                None => _ = self.drawer.drop(key)?,
+            }
+            all.saved(i);
+        }
+        Ok(())
     }
 
     pub fn load(&mut self) -> Hosts {

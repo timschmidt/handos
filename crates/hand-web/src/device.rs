@@ -3,7 +3,7 @@
 //! be kept.
 
 use crate::glass::{Glass, Interface};
-use crate::{owner, shell};
+use crate::owner;
 use hand_apps::services::{Action, Battery, Device as _, Flag, Pref, Radio, Settings as _};
 use hand_apps::{Id, Narrator, Notice, strings::EN, zones};
 use hand_fs::{DirEntry, Sector, host::block_on};
@@ -308,7 +308,7 @@ fn equip(b: &mut Bare) {
     b.radios[Radio::Gps as usize] = Some(false);
     b.model = "a web page";
     b.lacks = &[Id::Recorder];
-    b.local_console = true;
+    b.battery = Battery { percent: 100, millivolts: 4170, ..Battery::default() };
     b.battery = Battery { percent: 100, millivolts: 4170, ..Battery::default() };
     b.plugged = true;
 }
@@ -336,7 +336,6 @@ impl Device {
         let mut sim = Sim::at((sys, helpers), unix);
         sim.helpers.jukebox.sound = Some(Sound::default());
         sim.helpers.is_alone = true;
-        sim.helpers.allow_local(&mut sim.stage.sys, "This page", "A few commands", Box::new(shell::start));
         sim.stage.now = sim.stage.now.max(ms);
         sim.set_clock(unix - (sim.stage.now / 1000).cast_signed());
         if zones::is_open(sim.stage.sys.pref(Pref::Zone))

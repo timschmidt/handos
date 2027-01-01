@@ -56,7 +56,9 @@ fn main() -> ExitCode {
     let start = Instant::now();
     std::thread::scope(|s| {
         for _ in 0..p.jobs {
-            s.spawn(|| {
+            // A whole system lies on the stack, more than once where it is moved.
+            let thread = std::thread::Builder::new().stack_size(64 << 20);
+            let work = || {
                 loop {
                     let Some((e, i)) = todo.lock().expect("no panic").next() else { return };
                     let (start, seed) = (Instant::now(), p.seed.wrapping_add(i));
@@ -73,7 +75,8 @@ fn main() -> ExitCode {
                         println!("{:24}{cuts:8} cuts, {ahead:7} done all the same, {twice:6} twice, {s:6.0} s", e.name);
                     }
                 }
-            });
+            };
+            thread.spawn_scoped(s, work).expect("a thread");
         }
     });
     let sums = sums.into_inner().expect("no panic");

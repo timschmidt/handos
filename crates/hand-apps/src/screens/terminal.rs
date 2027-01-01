@@ -4,8 +4,8 @@
 use super::Id;
 use super::pin::what;
 use crate::screen::{Cx, Gone, Message, Nav, Notice, Question, Reply, Resume, Screen};
-use crate::services::{HostForm, HostState, Link, Lock};
-use hand_ui::font::{SMALL, SMALL_BOLD, TERM6};
+use crate::services::{COLUMNS, Feature, HostForm, HostState, Link, Lock, SESSIONS, SessionRow};
+use hand_ui::font::{SMALL, SMALL_BOLD, TERM6, UI};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
     Button, CONTENT, Dialog, Dir, Edit, Gesture, Ink, Input, Key, ListEvent, ListState, Menu, Mode, Rect, Row, SCREEN,
@@ -23,17 +23,188 @@ fn may_connect(cx: &Cx<'_>, i: usize) -> bool {
     cx.sys.is_open(Lock::Vault) || cx.sys.host_form(i).is_none_or(|h| h.key.is_none())
 }
 
+/// Where the session in use is shown.
+fn page(cx: &Cx<'_>) -> Id {
+    if cx.sys.is_for_files() { Id::HostFiles } else { Id::Terminal }
+}
+
+/// Where to go back to, if something is open: to the session in use, or else
+/// to another one.
+pub fn page_of_link(cx: &mut Cx<'_>) -> Option<Id> {
+    if cx.sys.link() != Link::Open {
+        let k = cx.sys.session_in_use();
+        let other = (0..SESSIONS).find(|k| {
+            cx.sys.use_session(*k);
+            cx.sys.link() == Link::Open
+        });
+        if other.is_none() {
+            cx.sys.use_session(k);
+            return None;
+        }
+    }
+    Some(page(cx))
+}
+
+/// A session that is open or about to be, and not in use.
+fn other(cx: &Cx<'_>) -> Option<(usize, SessionRow)> {
+    let rest = (0..SESSIONS).filter(|k| *k != cx.sys.session_in_use());
+    rest.filter_map(|k| Some((k, cx.sys.session(k)?))).find(|s| s.1.is_live)
+}
+
+/// Opens host `i` in a session that is free, or says why not.
+fn open_host(cx: &mut Cx<'_>, i: usize, files: bool) -> bool {
+    let done = if files { cx.sys.open_host_files(i) } else { cx.sys.connect(i) };
+    if !done {
+        let all = (0..SESSIONS).filter_map(|k| cx.sys.session(k)).filter(|s| s.is_live);
+        let taken = files && all.into_iter().any(|s| s.files);
+        cx.toast(if taken { cx.s.files_taken } else { cx.s.sessions_taken });
+    }
+    done
+}
+
+/// What to do once the vault is open.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum Way {
+    Again = 1,
+    Shell,
+}
+
+/// What both pages of a session do about it and the others.
+#[derive(Default)]
+pub struct Watch {
+    /// Its end was told.
+    told: bool,
+    /// The vault is being opened for this.
+    pending: Option<Way>,
+}
+
+mod command {
+    pub const SWITCH: u16 = 100;
+    pub const SHELL: u16 = 101;
+    pub const SNIPPETS: u16 = 102;
+    pub const AGAIN: u16 = 103;
+    pub const HOSTS: u16 = 104;
+    pub const CLOSE: u16 = 105;
+}
+
+impl Watch {
+    pub fn begin(cx: &Cx<'_>) -> Self {
+        Self { told: matches!(cx.sys.link(), Link::Closed(_)), pending: None }
+    }
+
+    pub fn save(&self) -> u32 {
+        self.pending.map_or(0, |w| w as u32)
+    }
+
+    pub fn restore(cx: &mut Cx<'_>, saved: u32) -> Self {
+        let mut me = Self::begin(cx);
+        let way = [Way::Again, Way::Shell].into_iter().find(|w| *w as u32 == saved);
+        if let Some(way) = way.filter(|_| cx.sys.is_open(Lock::Vault)) {
+            me.start(cx, way);
+        }
+        me
+    }
+
+    fn start(&mut self, cx: &mut Cx<'_>, way: Way) {
+        let done = match (way, cx.sys.host_in_use()) {
+            (_, None) => false,
+            (Way::Again, _) => {
+                cx.sys.reconnect();
+                true
+            }
+            (Way::Shell, Some(i)) => open_host(cx, i, false),
+        };
+        self.told &= !done;
+    }
+
+    pub fn go(&mut self, cx: &mut Cx<'_>, way: Way) -> Nav {
+        if !cx.sys.host_in_use().is_none_or(|i| may_connect(cx, i)) {
+            self.pending = Some(way);
+            return Nav::Go(Id::Pin, what::VAULT);
+        }
+        let before = page(cx);
+        self.start(cx, way);
+        self.follow(cx, before)
+    }
+
+    /// What has become of the connection. `here`: the page that asks.
+    pub fn follow(&mut self, cx: &mut Cx<'_>, here: Id) -> Nav {
+        if page(cx) != here {
+            return Nav::Replace(page(cx), 0);
+        }
+        match cx.sys.link() {
+            Link::Closed(why) if !self.told => {
+                self.told = true;
+                cx.toast(if why.is_empty() { cx.s.link_closed } else { &why });
+            }
+            l if asks(&l) => return Nav::Go(Id::HostAsks, 0),
+            _ => {}
+        }
+        Nav::Stay
+    }
+
+    /// The last rows of the menu of both.
+    pub fn menu(cx: &Cx<'_>, m: &mut Menu) {
+        let s = cx.s;
+        m.group();
+        let other = other(cx);
+        match other {
+            Some((_, o)) if o.files => {
+                m.item(&text!("{} {}", s.to_files_of, o.name) as &Str<40>, 'S', command::SWITCH);
+            }
+            Some((_, o)) => {
+                m.item(&text!("{} {}", s.to_session, o.name) as &Str<40>, 'S', command::SWITCH);
+            }
+            None => {}
+        }
+        if cx.sys.is_for_files() {
+            if other.is_none() {
+                m.item(s.new_session, 'L', command::SHELL);
+            }
+        } else {
+            m.item(s.snippets, 'P', command::SNIPPETS);
+        }
+        m.item(s.hosts, 'H', command::HOSTS);
+        if cx.sys.link() == Link::Open {
+            m.item(s.disconnect, 'D', command::CLOSE);
+        } else {
+            m.item(s.connect_again, 'R', command::AGAIN);
+        }
+    }
+
+    /// What these rows do.
+    pub fn command(&mut self, cx: &mut Cx<'_>, id: u16) -> Nav {
+        let here = page(cx);
+        match id {
+            command::SWITCH => {
+                if let Some((k, _)) = other(cx) {
+                    cx.sys.use_session(k);
+                    *self = Self::begin(cx);
+                }
+                self.follow(cx, here)
+            }
+            command::SHELL => self.go(cx, Way::Shell),
+            command::SNIPPETS => Nav::Go(Id::Snippets, 0),
+            command::AGAIN => self.go(cx, Way::Again),
+            command::HOSTS => Nav::Replace(Id::Hosts, 0),
+            command::CLOSE => {
+                self.told = true;
+                cx.sys.disconnect();
+                Nav::Replace(Id::Hosts, 0)
+            }
+            _ => Nav::Stay,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Terminal {
     wide: bool,
     /// Pixels dragged that were not enough for a row.
     rest: i32,
-    /// The end of the connection was told.
-    told: bool,
     /// A finger is marking text.
     marking: bool,
-    /// The vault is being opened for connecting again.
-    again: bool,
+    watch: Watch,
 }
 
 impl Terminal {
@@ -66,29 +237,6 @@ impl Terminal {
         if all / DRAG != 0 {
             cx.sys.scroll_console(all / DRAG);
         }
-    }
-
-    fn connect_again(&mut self, cx: &mut Cx<'_>) -> Nav {
-        if !cx.sys.host_in_use().is_none_or(|i| may_connect(cx, i)) {
-            self.again = true;
-            return Nav::Go(Id::Pin, what::VAULT);
-        }
-        self.told = false;
-        cx.sys.reconnect();
-        self.follow(cx)
-    }
-
-    /// What has become of the connection.
-    fn follow(&mut self, cx: &mut Cx<'_>) -> Nav {
-        match cx.sys.link() {
-            Link::Closed(why) if !self.told => {
-                self.told = true;
-                cx.toast(if why.is_empty() { cx.s.link_closed } else { &why });
-            }
-            l if asks(&l) => return Nav::Go(Id::HostAsks, 0),
-            _ => {}
-        }
-        Nav::Stay
     }
 
     /// Hands on what is marked, or all that is to be seen.
@@ -148,19 +296,16 @@ impl Terminal {
 impl Screen for Terminal {
     fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
         self.turn(cx, false);
-        self.told = matches!(cx.sys.link(), Link::Closed(_));
+        self.watch = Watch::begin(cx);
     }
 
     fn save(&self) -> Resume {
-        Resume([self.wide.into(), self.again.into(), 0, 0, 0, 0])
+        Resume([self.wide.into(), self.watch.save(), 0, 0, 0, 0])
     }
 
     fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
         self.turn(cx, r.0[0] != 0);
-        if r.0[1] != 0 && cx.sys.is_open(Lock::Vault) {
-            self.told = false;
-            cx.sys.reconnect();
-        }
+        self.watch = Watch::restore(cx, r.0[1]);
     }
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
@@ -192,7 +337,7 @@ impl Screen for Terminal {
             // What is left can be read. Whoever goes on typing must not find
             // that somewhere else.
             match p.key {
-                Key::Enter if closed => return self.connect_again(cx),
+                Key::Enter if closed => return self.watch.go(cx, Way::Again),
                 Key::Backspace | Key::Escape if closed => return Nav::Back,
                 _ if link != Link::Open => {}
                 k => {
@@ -214,7 +359,7 @@ impl Screen for Terminal {
             if !closed {
                 _ = bar.left(Button::new(state).disabled(state));
             } else if bar.left(s.connect_again) {
-                return self.connect_again(cx);
+                return self.watch.go(cx, Way::Again);
             }
             if bar.right(s.hosts) {
                 return Nav::Replace(Id::Hosts, 0);
@@ -233,16 +378,12 @@ impl Screen for Terminal {
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         let s = cx.s;
         let open = matches!(cx.sys.link(), Link::Open);
-        m.item(if self.wide { s.upright } else { s.on_its_side }, 'W', 0).item(s.copy, 'C', 3).item(s.paste, 'V', 1);
+        m.item(if self.wide { s.upright } else { s.on_its_side }, 'W', 0).item(s.columns, 'K', 2);
+        m.item(s.copy, 'C', 3).item(s.paste, 'V', 1);
         if !open {
             m.off(s.link_closed);
         }
-        m.group().item(s.hosts, 'H', 4);
-        if open {
-            m.item(s.disconnect, 'D', 2);
-        } else {
-            m.item(s.connect_again, 'R', 5);
-        }
+        Watch::menu(cx, m);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -256,14 +397,21 @@ impl Screen for Terminal {
                 }
             }
             Message::Command(2) => {
-                self.told = true;
-                cx.sys.disconnect();
-                return Nav::Replace(Id::Hosts, 0);
+                let (now, mut m) = (cx.sys.console_size().0, Menu::new());
+                for (i, (word, n)) in cx.s.columns_of.iter().zip(COLUMNS).enumerate() {
+                    m.choice(word, i as u16, n == now);
+                }
+                cx.choose(m);
+            }
+            Message::Chosen(i) => {
+                self.turn(cx, false);
+                cx.sys.set_columns(i.into());
             }
             Message::Command(3) => Self::copy(cx, |cx, s| cx.copy(s)),
-            Message::Command(4) => return Nav::Replace(Id::Hosts, 0),
-            Message::Command(5) => return self.connect_again(cx),
-            Message::Notice(Notice::Changed) | Message::Reply(Reply::Done) => return self.follow(cx),
+            Message::Command(id) => return self.watch.command(cx, id),
+            Message::Notice(Notice::Changed) | Message::Reply(Reply::Done) => {
+                return self.watch.follow(cx, Id::Terminal);
+            }
             _ => {}
         }
         Nav::Stay
@@ -282,16 +430,22 @@ pub struct Hosts {
     waiting: bool,
     /// The vault is being opened for it.
     pending: bool,
+    /// What was asked for are the files of the host.
+    files: bool,
 }
 
 impl Hosts {
-    fn connect(&mut self, cx: &mut Cx<'_>) -> Nav {
+    fn connect(&mut self, cx: &mut Cx<'_>, anew: bool) -> Nav {
         let i = self.list.sel();
-        match cx.sys.host(i) {
-            None => return Nav::Stay,
-            // One goes back to where one was.
-            Some(h) if h.state == HostState::Connected => return Nav::Replace(Id::Terminal, 0),
-            Some(_) => {}
+        if cx.sys.host(i).is_none() {
+            return Nav::Stay;
+        }
+        // One goes back to where one was.
+        if !anew && let Some(k) = sessions_of(cx, i).find(|k| cx.sys.session(*k).is_some_and(|s| s.files == self.files))
+        {
+            cx.sys.use_session(k);
+            self.waiting = true;
+            return self.follow(cx);
         }
         if has_no_address(cx, i) {
             cx.toast(cx.s.no_address);
@@ -301,9 +455,12 @@ impl Hosts {
             self.pending = true;
             return Nav::Go(Id::Pin, what::VAULT);
         }
-        cx.sys.connect(i);
-        self.waiting = true;
+        self.start(cx);
         self.follow(cx)
+    }
+
+    fn start(&mut self, cx: &mut Cx<'_>) {
+        self.waiting = open_host(cx, self.list.sel(), self.files);
     }
 
     /// What the connection has come to.
@@ -315,7 +472,7 @@ impl Hosts {
             // Back leads home from there: the open terminal is the app now.
             Link::Open => {
                 self.waiting = false;
-                return Nav::Replace(Id::Terminal, 0);
+                return Nav::Replace(page(cx), 0);
             }
             Link::Closed(why) => {
                 self.waiting = false;
@@ -328,16 +485,38 @@ impl Hosts {
         Nav::Stay
     }
 
-    fn command(&self, cx: &mut Cx<'_>, id: u16) -> Nav {
+    fn command(&mut self, cx: &mut Cx<'_>, id: u16) -> Nav {
         let i = self.list.sel();
         match id {
             0 => return Nav::Go(Id::HostEdit, 0),
+            // Also of one that is not reached by SSH.
+            4 => {
+                for k in sessions_of(cx, i) {
+                    cx.sys.use_session(k);
+                    cx.sys.disconnect();
+                }
+            }
             _ if cx.sys.host_form(i).is_none() => {}
             1 => return Nav::Go(Id::HostEdit, i as u32 + 1),
+            3 => {
+                self.files = true;
+                return self.connect(cx, false);
+            }
+            5 => {
+                self.files = false;
+                return self.connect(cx, true);
+            }
             _ => ask_to_delete(cx, i),
         }
         Nav::Stay
     }
+}
+
+/// Those with host `i` that are open or about to be.
+fn sessions_of(cx: &Cx<'_>, i: usize) -> impl Iterator<Item = usize> + use<> {
+    let is_one = |k: usize| cx.sys.session(k).is_some_and(|s| s.host == i && s.is_live);
+    let all: [bool; SESSIONS] = core::array::from_fn(is_one);
+    (0..SESSIONS).filter(move |k| all[*k])
 }
 
 /// It was not typed yet.
@@ -390,21 +569,37 @@ impl Screen for Hosts {
         let mut bar = ui.bar();
         let connect = Button::new(s.connect);
         go |= bar.left(if count == 0 { connect.disabled(s.no_hosts) } else { connect });
-        if bar.left(s.new) {
+        let can_add = cx.sys.built(Feature::App(Id::HostEdit));
+        if can_add && bar.left(s.new) {
             return self.command(cx, 0);
         }
-        if bar.right(s.host_keys) {
+        if can_add && bar.right(s.host_keys) {
             // The third tab holds the keys to log in with.
             return Nav::Go(Id::Vault, 2);
         }
-        if go { self.connect(cx) } else { Nav::Stay }
+        if go {
+            self.files = false;
+            return self.connect(cx, false);
+        }
+        Nav::Stay
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         let s = cx.s;
-        m.item(s.new_host_word, 'N', 0);
+        if cx.sys.built(Feature::App(Id::HostEdit)) {
+            m.item(s.new_host_word, 'N', 0);
+        }
         if cx.sys.host_form(self.list.sel()).is_some() {
+            if cx.sys.built(Feature::App(Id::HostFiles)) {
+                m.item(s.files, 'F', 3);
+            }
+            if sessions_of(cx, self.list.sel()).next().is_some() {
+                m.item(s.new_session, 'L', 5);
+            }
             m.item(s.edit, 'E', 1).group().item(s.delete_host, 'T', 2);
+        }
+        if sessions_of(cx, self.list.sel()).next().is_some() {
+            m.item(s.disconnect, 'D', 4);
         }
     }
 
@@ -421,17 +616,24 @@ impl Screen for Hosts {
     }
 
     fn save(&self) -> Resume {
-        super::parts::save_list(&self.list, self.pending.into(), 0)
+        super::parts::save_list(&self.list, self.pending.into(), self.files.into())
     }
 
     fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
         self.list = super::parts::restore_list(r);
         // The vault was opened for this.
         if r.0[2] != 0 && cx.sys.is_open(Lock::Vault) {
-            cx.sys.connect(self.list.sel());
-            self.waiting = true;
+            self.files = r.0[3] != 0;
+            self.start(cx);
         }
     }
+}
+
+/// What is chosen on the page of a host. Below these: how to log in.
+mod choice {
+    pub const DIRECT: u16 = 99;
+    pub const HOST: u16 = 100;
+    pub const MORE: u16 = 1000;
 }
 
 /// How to reach a host. Argument: 0 for a new one, else one more than its
@@ -472,6 +674,33 @@ impl HostEdit {
     fn keys(cx: &Cx<'_>) -> impl Iterator<Item = crate::services::Secret> {
         (0..7).map_while(|i| cx.sys.secret(2, i))
     }
+
+    /// The name of the host that leads to this one.
+    fn jump(&self, cx: &Cx<'_>) -> Str<32> {
+        let Some(via) = self.form.via else { return cx.s.no_via.into() };
+        let i = (0..).map_while(|i| Some((i, cx.sys.host_id(i)?))).find(|h| h.1 == via);
+        match i.and_then(|(i, _)| cx.sys.host(i)) {
+            Some(h) => text!("{} {}", cx.s.via, h.name),
+            None => cx.s.via_gone.into(),
+        }
+    }
+
+    /// Asks which host leads to this one. Not one that needs another itself. A
+    /// menu has eight rows: `from` is the first of the hosts in it.
+    fn ask_jump(&self, cx: &mut Cx<'_>, from: u16) {
+        let mut m = Menu::new();
+        m.choice(cx.s.no_via, choice::DIRECT, self.form.via.is_none());
+        let fits = |i: &usize| Some(*i) != self.at && cx.sys.host_form(*i).is_some_and(|f| f.via.is_none());
+        let all = (0..).take_while(|i| cx.sys.host_form(*i).is_some()).filter(fits);
+        let mut rest = all.skip(from.into()).filter_map(|i| Some((cx.sys.host_id(i)?, cx.sys.host(i)?.name)));
+        for (id, name) in rest.by_ref().take(6) {
+            m.choice(&name, choice::HOST + u16::from(id), self.form.via == Some(id));
+        }
+        if rest.next().is_some() {
+            m.choice(cx.s.more_hosts, choice::MORE + from + 6, false);
+        }
+        cx.choose(m);
+    }
 }
 
 impl Screen for HostEdit {
@@ -511,10 +740,12 @@ impl Screen for HostEdit {
         for (i, label) in s.host_fields.iter().enumerate() {
             ui.c.text(8, row(i as i32).y + 9, label, &SMALL_BOLD, Ink::Black);
         }
+        let jump = self.jump(cx);
         let ([name, address, port, user, command], f) = (&mut self.edits, &mut self.form);
         let mut changed = ui.autofocus().field(row(0), name, &mut f.name, "");
         changed |= ui.field(row(1), address, &mut f.address, s.address_hint);
         changed |= ui.number_field(Rect { w: 60, ..row(2) }, port, &mut self.port, "22");
+        let jump = ui.popup(145, row(2).y + 9, UI.fit(&jump, 224 - 145).0);
         changed |= ui.field(row(3), user, &mut f.user, "");
         let login: Str<48> = match f.key {
             None => s.password.into(),
@@ -535,6 +766,9 @@ impl Screen for HostEdit {
         }
         if changed {
             self.store(cx);
+        }
+        if jump {
+            self.ask_jump(cx, 0);
         }
         if choose {
             if !cx.sys.is_open(Lock::Vault) {
@@ -570,6 +804,11 @@ impl Screen for HostEdit {
             (Message::Confirmed(_), Some(i)) => {
                 delete_host(cx, i);
                 return Nav::Back;
+            }
+            (Message::Chosen(from @ choice::MORE..), _) => self.ask_jump(cx, from - choice::MORE),
+            (Message::Chosen(i @ choice::DIRECT..), _) => {
+                self.form.via = i.checked_sub(choice::HOST).map(|id| id as u8);
+                self.store(cx);
             }
             (Message::Chosen(i), _) => {
                 self.form.key = (i as usize).checked_sub(1).and_then(|i| Self::keys(cx).nth(i)).map(|k| k.id);

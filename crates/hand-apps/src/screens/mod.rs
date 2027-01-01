@@ -19,6 +19,7 @@ mod exchange;
 mod files;
 mod find;
 mod games;
+mod host_files;
 mod keyboards;
 pub(crate) mod launcher;
 mod lock;
@@ -46,6 +47,7 @@ mod rune_app;
 mod sensors;
 pub(crate) mod settings;
 pub(crate) use settings::TIME as TIME_PAGE;
+mod snippets;
 mod system;
 mod tasks;
 mod terminal;
@@ -254,6 +256,10 @@ screens! {
     Hosts: terminal::Hosts,
     /// Argument: 0 for a new host, else one more than its place.
     HostEdit: terminal::HostEdit,
+    HostFiles: host_files::HostFiles,
+    Snippets: snippets::Snippets,
+    /// Sheet. Argument: 0 for a new one, else one more than its place.
+    SnippetEdit: snippets::SnippetEdit,
     /// Sheet: what the host asks before it lets one in.
     HostAsks: terminal::HostAsks,
     /// The programs in Rune.

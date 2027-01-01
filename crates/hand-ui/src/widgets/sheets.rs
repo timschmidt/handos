@@ -203,6 +203,8 @@ impl Menu {
 
     fn add(&mut self, mut item: Item) -> &mut Self {
         item.group = core::mem::take(&mut self.group);
+        // Nobody would notice that the last row is missing.
+        debug_assert!(self.count < MENU_MAX, "no room in the menu for {}", item.label);
         if let Some(slot) = self.items.get_mut(self.count) {
             *slot = item;
             self.count += 1;

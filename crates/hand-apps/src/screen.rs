@@ -169,6 +169,7 @@ pub enum Gone {
     },
     // Of these only the last one can come back, and each has its own toast.
     Host,
+    Snippet,
     Wake,
     City,
     Tape,
@@ -214,6 +215,7 @@ impl Gone {
                 }
             }
             Self::Host => sys.restore_host(),
+            Self::Snippet => sys.restore_snippet(),
             Self::Wake => sys.restore_wake(),
             Self::City => sys.restore_city(),
             Self::Tape => sys.restore_tape(),

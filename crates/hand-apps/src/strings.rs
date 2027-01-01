@@ -735,7 +735,7 @@ strings! {
     eject_head: &'static str = "Eject the card?",
     eject_ask: &'static str = "The music stops, and an open book is closed. Your places are kept.",
     // Why not: see `hand_system::care`.
-    eject_held: [&'static str; 8] = [
+    eject_held: [&'static str; 9] = [
         "A recording is running. Stop it first.",
         "A track is being recorded. End it first.",
         "A file is being copied. Wait until it is there.",
@@ -744,6 +744,7 @@ strings! {
         "A computer has pressed the keys. Only you can do this, by hand: try again in a minute.",
         "A backup is being written or read. Wait until it is done.",
         "Records are being exported. Wait until the file is there.",
+        "A file is on its way from or to a host. Wait, or stop it.",
     ],
     eject_busy: &'static str = "The card is busy. Try again in a moment.",
     eject_failed: &'static str = "Not everything could be written. The card is still in use.",
@@ -1446,11 +1447,64 @@ strings! {
     by_key: &'static str = " · key",
     by_password: &'static str = " · password",
     key_word: &'static str = "Key",
+    // In front of the name of the jump host, in the list and on its page.
+    by_jump: &'static str = " · via ",
+    via: &'static str = "Via",
+    no_via: &'static str = "Via: none",
+    via_gone: &'static str = "Via: deleted",
+    more_hosts: &'static str = "More hosts",
+    no_jump: &'static str = "Its jump host is not there",
+    jump_refuses: &'static str = "The jump host does not lead there",
     login_note: &'static str = "The password is asked for each time, also if the host does not take the key.",
     link_closed: &'static str = "Connection closed",
     disconnect: &'static str = "Disconnect",
+    // In front of the host's name.
+    to_session: &'static str = "To",
+    to_files_of: &'static str = "To files of",
+    new_session: &'static str = "One more shell",
+    sessions_taken: &'static str = "Two connections are open. Disconnect one first.",
+    files_taken: &'static str = "The files of a host are open. Disconnect there first.",
     on_its_side: &'static str = "On its side",
     upright: &'static str = "Upright",
+    columns: &'static str = "Columns…",
+    // As `COLUMNS`.
+    columns_of: [&'static str; 3] = ["40 columns", "30, large", "48, small"],
+    inside_name: &'static str = "This device",
+    inside_detail: &'static str = "HandOS shell",
+    inside_hello: &'static str = "The shell of this device. It reads and\nchanges nothing. Type \x1b[1mhelp\x1b[0m.\n\n",
+    inside_help: &'static str = "ls [FOLDER]     what is on the card\n\
+         cd FOLDER       go there\n\
+         pwd             where we are\n\
+         cat FILE        show a text\n\
+         status          how the device is\n\
+         dns NAME        its address\n\
+         tcp HOST PORT   does it answer?\n\
+         http ADDRESS    ask a web server\n\
+         clear, exit\n\
+         Ctrl-C stops what runs.\n",
+    inside_what: &'static str = "No such command. See help.",
+    inside_what_address: &'static str = "Not like this. See help.",
+    inside_no_card: &'static str = "There is no card",
+    inside_no_folder: &'static str = "No such folder",
+    inside_no_file: &'static str = "No such file",
+    inside_no_text: &'static str = "This is not a text",
+    inside_card_silent: &'static str = "The card does not answer",
+    inside_no_name: &'static str = "Nobody knows this name",
+    // In front of the time that it took.
+    inside_open: &'static str = "Open after ",
+    // In front of what the device says about each: battery, card, free on it,
+    // Wi-Fi, time, and how long it runs.
+    inside_status: [&'static str; 6] = ["Battery  ", "Card     ", ", free ", "Wi-Fi    ", "Time     ", "Running  "],
+    snippets: &'static str = "Snippets",
+    new_snippet: &'static str = "New snippet",
+    edit_snippet: &'static str = "Edit snippet",
+    delete_snippet: &'static str = "Delete snippet",
+    snippet_deleted: &'static str = "Snippet deleted",
+    no_snippets: &'static str = "No snippets yet",
+    no_snippets_why: &'static str = "Lines that you type often, one tap away.",
+    snippets_full: &'static str = "No room for more snippets",
+    snippet_how: &'static str = "It is typed, and Enter is up to you.",
+    insert: &'static str = "Insert",
     paste: &'static str = "Paste",
     trust: &'static str = "Trust",
     new_host: &'static str = "New host",
@@ -1475,6 +1529,33 @@ strings! {
     answer: &'static str = "Answer",
     answer_shown: &'static str = "The host lets the answer be shown",
     answer_hidden: &'static str = "The host wants this kept secret",
+
+    // Files of a host
+    far_none: &'static str = "The host gives out no files",
+    download: &'static str = "Download",
+    far_getting: &'static str = "Downloading",
+    far_sending: &'static str = "Uploading",
+    far_got: &'static str = "In Downloads:",
+    far_sent: &'static str = "On the host:",
+    // In the order of `hand_system::far::Why`.
+    far_troubles: [&'static str; 7] = [
+        "It is not on the host any more.",
+        "The host does not allow that.",
+        "The host could not do that.",
+        "The host does not know how to do that.",
+        "The file has changed meanwhile. Begin again.",
+        "Only files can be copied.",
+        "Stopped. Choose it again to go on.",
+    ],
+    far_not_empty: &'static str = "The host deletes a folder only if it is empty.",
+    far_busy: &'static str = "Something else is on its way. Wait, or stop it.",
+    far_bad_name: &'static str = "A name here has no / and no \\",
+    upload: &'static str = "Upload a file",
+    upload_how: &'static str = "Choose Copy for a file here. Then go back and put it there.",
+    delete_far_head: &'static str = "Delete on the host?",
+    delete_far_ask: [&'static str; 2] = ["“", "” goes for good. It cannot be brought back."],
+    replace_far_head: &'static str = "Replace the file?",
+    replace_far_ask: [&'static str; 2] = ["The host has “", "” already. The old one goes for good."],
 
     // Tools
     files: &'static str = "Files",

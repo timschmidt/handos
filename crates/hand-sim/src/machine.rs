@@ -16,14 +16,14 @@ use crate::ssh::Carrier;
 use crate::sync::Dock;
 use crate::village::HERE;
 use crate::wifi::Wifi;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as Raw;
+use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex as Raw, NoopRawMutex};
 use embedded_storage_async::nor_flash::ReadNorFlash as _;
 use hand_apps::fake::Fake;
 use hand_apps::fake::rune::Far;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Books, Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Pref, Programs as _, Radio,
-    Request, Satellite, System,
+    Books, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Pref, Programs as _, Radio, Request,
+    SESSIONS, Satellite, System,
 };
 use hand_apps::{Id, Notice, zones};
 use hand_fs::host::{HostError, block_on};
@@ -51,11 +51,11 @@ use hand_system::map::{Easel, Files, Job, Map, OnCard, Painter, Pictures, ReadFa
 use hand_system::organiser::{Full, Organiser};
 use hand_system::put::{self, Cards, Held};
 use hand_system::reader::{Desk, Reader};
-use hand_system::remote::{Paper, Remote, Wish};
+use hand_system::remote::{Paper, Remote, Session, Wish};
 use hand_system::rune::{self, Arrival};
 use hand_system::talk::{self, Bag, Letters, Mail, Talk};
 use hand_system::updates::{self, Updates};
-use hand_system::{Joined, Work};
+use hand_system::{Joined, Work, ssh};
 use hand_ui::Str;
 use hand_update::Device;
 use hand_vault::Block;
@@ -281,9 +281,11 @@ pub struct Helpers {
     introduced: Option<i64>,
     /// What is behind the host that needs no network, if one is wanted.
     program: Option<Start>,
-    shell: Option<Box<dyn Local>>,
+    shells: [Option<Box<dyn Local>>; SESSIONS],
     /// SSH, if that is wanted.
     ssh: Option<Carrier>,
+    /// Without it, for the shell of the device.
+    lines: [Box<ssh::Line<NoopRawMutex>>; SESSIONS],
     /// Downloads, if they are wanted.
     net: Option<Fetcher>,
     /// A pretended Wi-Fi, for the terminal. It takes the place of the PC's net.
@@ -608,55 +610,40 @@ impl Helpers {
         if let Some(w) = &mut self.wifi {
             return w.carry(sys);
         }
-        let to = &mut sys.console;
-        if let Some(Wish::Open(i)) = to.wish() {
-            self.shell = None;
-            if i >= to.hosts.len() {
-                // Something of our own, and no SSH.
-                _ = to.take_wish();
-                if let Some(s) = &self.ssh {
-                    s.close();
+        let mut news = false;
+        let plain = sys.console.hosts.len();
+        for (k, shell) in self.shells.iter_mut().enumerate() {
+            let inside = matches!(sys.console.of(k).wish(), Some(Wish::Open(i)) if sys.console.is_inside(i));
+            if inside {
+                // The exchange below opens that.
+                *shell = None;
+                continue;
+            }
+            let to = sys.console.of(k);
+            if let Some(Wish::Open(i)) = to.wish() {
+                *shell = None;
+                if i >= plain {
+                    // Something of our own, and no SSH.
+                    _ = to.take_wish();
+                    if let Some(s) = &self.ssh {
+                        s.hang_up(k);
+                    }
+                    *shell = self.program.as_ref().and_then(|start| start(to.size()));
+                    let failed = || Link::Closed("It does not start".into());
+                    to.set_link(shell.as_ref().map_or_else(failed, |_| Link::Open));
+                    news = true;
+                } else if self.ssh.is_none() {
+                    _ = to.take_wish();
+                    to.set_link(Link::Closed(NO_SSH.into()));
+                    news = true;
                 }
-                let size = to.console_size();
-                self.shell = self.program.as_ref().and_then(|start| start(size));
-                let failed = || Link::Closed("It does not start".into());
-                to.set_link(self.shell.as_ref().map_or_else(failed, |_| Link::Open));
-                return true;
             }
-            if self.ssh.is_none() {
-                _ = to.take_wish();
-                to.set_link(Link::Closed(NO_SSH.into()));
-                return true;
-            }
+            news |= carry_shell(shell, to, self.card.as_mut());
         }
-        if self.shell.is_some() { self.carry_shell(&mut sys.console) } else { self.carry_ssh(sys) }
-    }
-
-    fn carry_ssh(&mut self, sys: &mut Real<impl Outside>) -> bool {
-        self.ssh.as_mut().is_some_and(|s| s.carry(sys))
-    }
-
-    fn carry_shell(&mut self, to: &mut Remote<'static>) -> bool {
-        let Some(s) = &mut self.shell else { return false };
-        match to.take_wish() {
-            Some(Wish::Resize(columns, rows)) => s.resize((columns, rows)),
-            Some(Wish::Close) => {
-                self.shell = None;
-                return true;
-            }
-            _ => {}
-        }
-        if !to.outgoing().is_empty() {
-            s.write(to.outgoing(), self.card.as_mut());
-            to.sent(usize::MAX);
-        }
-        match s.read() {
-            Some(b) => to.feed(&b),
-            None => {
-                self.shell = None;
-                to.set_link(Link::Closed(Str::new()));
-                true
-            }
+        news | match &mut self.ssh {
+            Some(s) => s.carry(sys),
+            // Nobody is at the other end of these.
+            None => sys.exchange(&self.lines.each_ref().map(|l| &**l), false, true),
         }
     }
 }
@@ -1020,6 +1007,36 @@ impl<R: Outside> Machine for Real<R> {
     }
 }
 
+/// Brings bytes both ways between a terminal and something of our own behind
+/// it. True if there is something new to see.
+fn carry_shell(
+    shell: &mut Option<Box<dyn Local>>,
+    to: &mut Session<'static>,
+    card: Option<&mut Volume<'static, Card>>,
+) -> bool {
+    let Some(s) = shell else { return false };
+    match to.take_wish() {
+        Some(Wish::Resize(columns, rows)) => s.resize((columns, rows)),
+        Some(Wish::Close) => {
+            *shell = None;
+            return true;
+        }
+        _ => {}
+    }
+    if !to.outgoing().is_empty() {
+        s.write(to.outgoing(), card);
+        to.sent(usize::MAX);
+    }
+    match s.read() {
+        Some(b) => to.feed(&b),
+        None => {
+            *shell = None;
+            to.set_link(Link::Closed(Str::new()));
+            true
+        }
+    }
+}
+
 /// From the PC's generator.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn random(out: &mut [u8]) {
@@ -1196,8 +1213,9 @@ fn build<R: Outside>(
         is_alone: false,
         introduced: None,
         program: None,
-        shell: None,
+        shells: [const { None }; SESSIONS],
         ssh: None,
+        lines: [(); SESSIONS].map(|()| Box::default()),
         net: None,
         wifi: None,
         dock,

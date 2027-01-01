@@ -86,6 +86,7 @@ pub(crate) enum Held {
     Typed,
     Backup,
     Export,
+    Ferry,
 }
 
 /// A text for the card. It is made when it is written: both can be told at any

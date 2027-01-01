@@ -109,6 +109,13 @@ impl<M: RawMutex> Dial for Sockets<'_, '_, M> {
         Some(self.socket.split())
     }
 
+    async fn find(&mut self, name: &str) -> Option<[u8; 4]> {
+        if !self.ways.open.is_up() {
+            return None;
+        }
+        Some(with_timeout(REACH, self.ways.find(name)).await.ok()??.octets())
+    }
+
     fn close(&mut self) {
         self.socket.close();
     }

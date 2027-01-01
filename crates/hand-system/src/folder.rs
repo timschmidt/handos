@@ -8,6 +8,7 @@
 
 use crate::Work;
 use crate::carry::{Carrier, trouble};
+use crate::far::Source;
 use crate::joined::User;
 use crate::listing::{NextList, Slot};
 use crate::proof::Proof;
@@ -145,6 +146,11 @@ impl<'m> Folder<'m> {
     #[must_use]
     pub fn has_card(&self) -> bool {
         self.state != FolderState::NoCard
+    }
+
+    /// What was picked up to be copied.
+    pub(crate) fn to_send(&self) -> Option<Source> {
+        self.rows.2.to_send()
     }
 
     /// How full the card is. `None` also until it was found out, which can
@@ -601,7 +607,7 @@ fn order(a: &Slot, b: &Slot) -> core::cmp::Ordering {
     b.folder.cmp(&a.folder).then_with(|| by_name(&a.name, &b.name)).then_with(|| a.name.as_str().cmp(&b.name))
 }
 
-fn by_name(a: &str, b: &str) -> core::cmp::Ordering {
+pub(crate) fn by_name(a: &str, b: &str) -> core::cmp::Ordering {
     let (mut a, mut b) = (a, b);
     loop {
         let (Some(x), Some(y)) = (a.chars().next(), b.chars().next()) else {
