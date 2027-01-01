@@ -4,6 +4,11 @@ HandOS has no release yet, so there are no versions here, only days. Each line s
 
 This is the short form. The [log for developers](../../docs/STATUS.md) has every change with its numbers, and what is still open.
 
+## 2027-01-01
+
+- **Music shows the words of a song,** puts songs into playlists, and plays them slower or faster with the same pitch. In the simulator; nobody has listened to it on the device.
+- **Some twenty faults of the music player are mended,** in what it reads from a card and in the decoders. Its library reads all tags once more the next time it looks for music.
+
 ## 2026-12-31
 
 - **A VPN with WireGuard,** on the device, against the WireGuard of Linux on a computer in the same Wi-Fi. While it is down, nothing goes beside it if you want that.

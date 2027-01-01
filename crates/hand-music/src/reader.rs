@@ -43,13 +43,13 @@ use crate::{Complaint, Deck, QUEUE, Scan};
 /// enough to give it away again after 2 to 8 ms.
 pub(crate) const CHUNK: usize = 8 * 1024;
 /// Working memory for the library's tables.
-const SCRATCH: usize = 20 * 1024;
+const SCRATCH: usize = 18 * 1024;
 /// So often a read is tried before the rest of the file is given up.
 const TRIES: u8 = 3;
 
 pub(crate) type Failure<D> = Error<<D as BlockDevice>::Error>;
 
-/// Memory for the [`Reader`], for PSRAM: 92 KB.
+/// Memory for the [`Reader`], for PSRAM: 90 KB.
 pub struct Shelf {
     /// The queue, and the one that is being put together.
     pub(crate) queues: [[Item; QUEUE]; 2],

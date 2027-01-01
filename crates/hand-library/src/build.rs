@@ -305,19 +305,19 @@ impl Js {
         })
     }
 
-    fn cmp(self) -> fn(&[u8], &[u8]) -> Ordering {
-        match self {
-            Js::Dirs => pre::<4>,
-            Js::Strings => str_cmp,
-            Js::Join => pre::<5>,
-            Js::Tracks => pre::<24>,
-            Js::Songs | Js::SongKey => pre::<16>,
-            Js::Genre | Js::Recent => pre::<8>,
-            Js::ByLoc => pre::<12>,
-            Js::AlbYear | Js::AlbName | Js::GAlbYear => pre::<14>,
-        }
+    fn cmp(self) -> Order {
+        // In the order of the kinds. Of a `match` the compiler makes a table
+        // that the firmware's linker puts into internal memory.
+        static ALL: [Order; 12] = [
+            pre::<4>, str_cmp, pre::<5>, pre::<24>, pre::<16>, pre::<8>, pre::<8>, pre::<12>, pre::<14>, pre::<14>,
+            pre::<14>, pre::<16>,
+        ];
+        ALL.get(self as usize).copied().unwrap_or(str_cmp)
     }
 }
+
+/// Which of two items comes first.
+type Order = fn(&[u8], &[u8]) -> Ordering;
 
 const JOIN_REC: usize = 9;
 

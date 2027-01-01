@@ -27,8 +27,8 @@ use crate::{Complaint, Deck};
 
 /// A song is given up when so many bytes in a row made no sound.
 const HOPELESS: u64 = 256 * 1024;
-/// Frames that go into the ring at once.
-const BATCH: usize = 256;
+/// Frames that go into the ring at once: 1.5 KB for the steps between.
+const BATCH: usize = 128;
 /// The rates that [`hand_dsp`] passes or divides by itself.
 const DIRECT: [u32; 8] = [16_000, 32_000, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 /// Those that the converter runs at (its data sheet, table 11), without the

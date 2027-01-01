@@ -10,6 +10,7 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - The power cut at every sector that is written while a song goes into a playlist leaves the old list or the new one, on FAT16, FAT32 and exFAT.
   - At its own speed no sample of a song changes. At others the pitch is right within 0.3 %, and two songs follow each other without a gap. The memory for it is what the decoder leaves; where that is too little, the song plays on at its own speed and the page says so.
   - FLAC decodes in 33 to 57 % of the time on the PC, with the same samples. For the filter that brings 96 and 192 kHz down the instructions for the ESP32-S3 were counted: about half.
+  - Measured on the built firmware: 47 KB more flash, 412 KB of the slot stay free. No PSRAM and no internal memory more: the player gave up what it needed elsewhere. The thread of the reader goes 15 of 28 KB deep, that of the decoder 4 of 10.
   - **None of it has run on the device,** and nobody has listened to it. Not known: whether a FLAC file of 96 kHz keeps up at twice the speed.
   - Not on the device: Ogg Vorbis and Opus, which the firmware leaves out, though the library lists them; and FLAC in blocks of more than 4,608 samples, for which it has too little memory. Both play in the simulator.
 
