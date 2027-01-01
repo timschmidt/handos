@@ -75,16 +75,14 @@ impl Default for Paper {
 
 impl Paper {
     #[must_use]
-    pub const fn new() -> Self {
-        Self(
-            [const {
-                Sheet {
-                    cells: [Cell::BLANK; cells_for(WIDE.0, WIDE.1)],
-                    marks: [Marked::FREE; 64],
-                    history: [0; HISTORY],
-                }
-            }; SESSIONS],
-        )
+    pub fn new() -> Self {
+        // No `const` in here: that would be a value to copy from, and one of
+        // these took 55 KB of the firmware's image.
+        Self(core::array::from_fn(|_| Sheet {
+            cells: [Cell::BLANK; cells_for(WIDE.0, WIDE.1)],
+            marks: [Marked::FREE; 64],
+            history: [0; HISTORY],
+        }))
     }
 }
 
@@ -740,7 +738,7 @@ impl Console for Remote<'_> {
         let mut h = match self.hosts.get(i) {
             Some(Saved { form: f, .. }) => {
                 let port: Str<8> = if f.port == 22 { Str::new() } else { text!(":{}", f.port) };
-                let known = self.hosts.known(&Place::of(&f)).is_some();
+                let known = self.hosts.known(&Place::of(f)).is_some();
                 let name = if f.name.is_empty() { f.address.as_str().into() } else { f.name };
                 let state = if known { HostState::Known } else { HostState::New };
                 Host { name, detail: text!("{}@{}{port}", f.user, f.address), state }

@@ -567,7 +567,7 @@ impl Helpers {
                     // Something of our own, and no SSH.
                     _ = to.take_wish();
                     if let Some(s) = &self.ssh {
-                        s.lines[k].wish(Wish::Close);
+                        s.hang_up(k);
                     }
                     *shell = self.program.as_ref().and_then(|start| start(to.size()));
                     let failed = || Link::Closed("It does not start".into());

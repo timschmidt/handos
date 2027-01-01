@@ -516,8 +516,8 @@ impl Inside {
 pub(crate) fn size(bytes: u64) -> Str<12> {
     match bytes {
         0..1000 => text!("{bytes} B"),
-        ..1_000_000 => text!("{} kB", bytes / 1000),
-        ..1_000_000_000 => text!("{} MB", bytes / 1_000_000),
+        1000..1_000_000 => text!("{} kB", bytes / 1000),
+        1_000_000..1_000_000_000 => text!("{} MB", bytes / 1_000_000),
         _ => text!("{}.{} GB", bytes / 1_000_000_000, bytes / 100_000_000 % 10),
     }
 }

@@ -144,7 +144,7 @@ mod tests {
                 }
                 // As it is read after the restart.
                 let found = |l: &&str| cut.1.iter().flatten().any(|s| s.as_str() == *l);
-                assert!(kept.iter().filter(|l| **l != "two").all(|l| found(l)), "{writes}: {:?}", cut.1);
+                assert!(kept.iter().filter(|l| **l != "two").all(found), "{writes}: {:?}", cut.1);
                 while let Some((i, line)) = s.unsaved() {
                     store[i] = line;
                     s.saved(i);

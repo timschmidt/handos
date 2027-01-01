@@ -8,6 +8,10 @@ whole. If it is large and nearly all of it is one value, it can begin as zeros
 and be filled at the start: a white picture of 10 KB cost 10 KB, the state of
 the panel 49 KB. This finds those.
 
+A value that is only copied from, such as a `const` in an array, has no name. So
+of the constants the longest stretch of one value is looked for: a terminal with
+its empty scrollback cost 55 KB.
+
 With `all` it also tells the size of each crate's functions and named tables.
 Generic functions count for the crate that wrote them. Texts, fonts and other
 data without a name are not in that list, only in the last line of it.
@@ -19,6 +23,8 @@ import sys
 
 # From this size on, and with fewer bytes than one in so many that differ.
 LARGE, RARE = 2048, 16
+# The longest stretch of one value among the constants. There are tables with 5.5 KB.
+STRETCH = 8192
 
 
 def out(objdump, firmware, *args):
@@ -57,6 +63,11 @@ def blank(all, data, start):
                 yield size, name
 
 
+def stretch(data):
+    """The longest run of one value."""
+    return max((len(m[0]) for m in re.finditer(rb"(.)\1{1023,}", data, re.S)), default=0)
+
+
 def crate(name):
     m = re.search(r"([a-z][a-z0-9_]*)::", name)
     return m[1] if m else "(C, and without a crate)"
@@ -81,6 +92,10 @@ def main(objdump, firmware, show=False):
         print(f"{size:9} {name[:200]}")
     if waste:
         return f"{sum(size for size, _ in waste)} bytes of the image are nearly all one value: begin them as zeros"
+    if ".rodata" in loaded:
+        longest = stretch(content(out(objdump, firmware, "-s", "-j", ".rodata")))
+        if longest > STRETCH:
+            return f"{longest} bytes of the constants are one value: make it where it is needed, without `const`"
     print(f"no large variable is nearly empty, {loaded['.data'][1]} bytes begin with a value")
     return None
 

@@ -419,7 +419,7 @@ impl Wifi {
         let (online, open): (&Online<Raw>, &Online<Raw>) = (stay(Online::new()), stay(Online::new()));
         let ways = Ways { near, far, line, open };
         let nets: &nets::Line<Raw> = stay(nets::Line::new());
-        let ssh: [&ssh::Line<Raw>; SESSIONS] = [(); SESSIONS].map(|()| &*stay(ssh::Line::default()));
+        let ssh: [&ssh::Line<Raw>; SESSIONS] = [(); SESSIONS].map(|()| stay(ssh::Line::default()));
         let files: &far::Line = stay(far::Line::new());
         let device = async move {
             let mut room = Box::new(Room::new());

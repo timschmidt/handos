@@ -109,6 +109,11 @@ impl Carrier {
         [place(&*self.task), place(self.lines[0])]
     }
 
+    /// Session `k` is for something else now.
+    pub fn hang_up(&self, k: usize) {
+        self.lines[k].wish(Wish::Close);
+    }
+
     /// Lets the connection work for a millisecond, and brings everything both
     /// ways. True if there is something new to see.
     pub fn carry(&mut self, sys: &mut Real<impl Outside>) -> bool {
