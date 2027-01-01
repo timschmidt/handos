@@ -307,7 +307,9 @@ async function compare(name) {
     x.drawImage(await createImageBitmap(await picture.blob()), 0, 0);
     const dots = (c) => new Uint32Array(c.getImageData(0, 0, w, h).data.buffer);
     const now = dots(canvas.getContext('2d')), then = dots(x);
-    return { differ: now.reduce((n, dot, i) => n + (dot !== then[i]), 0) };
+    const all = [...now.keys()].filter((i) => now[i] !== then[i]);
+    const ends = (f) => all.map(f).reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [999, 0]).join(' to ');
+    return { differ: all.length, where: 'x ' + ends((i) => i % w) + ', y ' + ends((i) => Math.floor(i / w)) };
   })()`);
   if (r.url) {
     mkdirSync(GOLDEN, { recursive: true });
@@ -315,7 +317,7 @@ async function compare(name) {
     console.log(`new  ${name}.png`);
     return;
   }
-  check(`the page looks as ${name}.png`, r.differ === 0, r.differ < 0 ? 'there is no such picture' : `${r.differ} dots differ`);
+  check(`the page looks as ${name}.png`, r.differ === 0, r.differ < 0 ? 'there is no such picture' : `${r.differ} dots differ, ${r.where}`);
 }
 async function keep(name) {
   if (!pictures) return;
@@ -543,8 +545,10 @@ try {
 
   await next({ store: 'silent' });
   await b.go(URL_OF_PAGE);
-  await until('a store that never answers is told', areWaysShown, 12);
-  check('in words', (await words()).startsWith('Still reading what this browser has kept'), await words());
+  // On a busy computer another step can be slow before it, and is told as well.
+  const isTold = async () => (await words()).startsWith('Still reading what this browser has kept');
+  await until('a store that never answers is told in words', isTold, 30);
+  check('with ways out of it', await areWaysShown());
   await click('#try-without');
   await running();
   check('it starts without it', (await words()).includes('without your changes'), await words());

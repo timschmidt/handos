@@ -603,7 +603,8 @@ async function start() {
   if (!isBare) {
     if (!(await patiently('asking whether HandOS is open on another page', isAlone()))) {
       stop('HandOS is open on another page of this browser. Close that one, and it starts here by itself.');
-      return navigator.locks.request('handos-try', () => location.reload());
+      // Who leaves this page ends the wait, which is no error.
+      return navigator.locks.request('handos-try', () => location.reload()).catch(() => {});
     }
     kept = await patiently('reading what this browser has kept', Store.open().then(async (s) => {
       const all = await s.read();
