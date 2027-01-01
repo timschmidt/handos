@@ -1043,9 +1043,10 @@ impl Finder for Map<'_> {
             // The old results stay out: they belong to other words.
             *s = Search { what: what.into(), done: what.is_empty(), found: [None; FOUND] };
         }
+        let words = &EN;
         let between = |me: LatLon, to: LatLon| -> Str<40> {
             let metres = distance_mm(me, to) / 1000;
-            let way = EN.compass[(usize::from(bearing(me, to)) + 2250) / 4500 % 8];
+            let way = words.compass[(usize::from(bearing(me, to)) + 2250) / 4500 % 8];
             if metres < 1000 {
                 text!("{metres} m {way}")
             } else {
@@ -1056,7 +1057,7 @@ impl Finder for Map<'_> {
         // Streets share their names. Without a position the map is what one
         // sees, and the search began at its middle.
         let found_at = |to: LatLon, or: Str<40>| match (self.fix, self.place) {
-            (None, Some(p)) => text!("{} {}", between(p.0.lat_lon(), to), EN.from_middle),
+            (None, Some(p)) => text!("{} {}", between(p.0.lat_lon(), to), words.from_middle),
             _ => far(to, or),
         };
         if let Some(p) = grid_place(what) {
@@ -1068,12 +1069,12 @@ impl Finder for Map<'_> {
             });
         }
         for (i, p) in self.walks.places().iter().enumerate().filter(|p| has_word(&p.1.name, what)) {
-            let detail = far(p.at.lat_lon(), EN.my_places.into());
+            let detail = far(p.at.lat_lon(), words.my_places.into());
             hit(Hit { kind: Kind::Place, id: OWN + i as u32, title: p.name.as_str().into(), detail });
         }
         for f in s.found.iter().flatten() {
             if f.id >= NEAR {
-                let detail = found_at(f.at, EN.maps.into());
+                let detail = found_at(f.at, words.maps.into());
                 hit(Hit { kind: Kind::Place, id: f.id, title: f.name.as_str().into(), detail });
                 continue;
             }

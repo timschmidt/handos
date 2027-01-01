@@ -136,7 +136,7 @@ fn a_place_says_where_it_is_from_the_map() {
     let far = hand_map::geo::distance_mm(middle, s.stage.sys.map_place().0.lat_lon()) / 1000;
     let [row] = &found[..] else { panic!("{found:?}") };
     let (metres, rest) = row.split_once(" m ").unwrap();
-    assert!(metres.parse::<u64>().unwrap().abs_diff(u64::from(far)) < 8, "{row}, {far} m");
+    assert!(metres.parse::<u64>().unwrap().abs_diff(far) < 8, "{row}, {far} m");
     assert!(rest.ends_with(" of the map's middle"), "{row}");
 }
 
