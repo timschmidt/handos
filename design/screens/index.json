@@ -1298,7 +1298,7 @@
   "id": "88-storage",
   "group": "Settings pages",
   "note": "Storage. What takes the room, on the card and inside.",
-  "black": 0.109,
+  "black": 0.114,
   "grey": false
  },
  {
@@ -1312,21 +1312,49 @@
   "id": "88c-ejected",
   "group": "Settings pages",
   "note": "After Eject. Everything is written and closed, and the card is left alone until one is put in or the owner wants it back.",
-  "black": 0.082,
+  "black": 0.087,
   "grey": false
  },
  {
   "id": "88d-unreadable",
   "group": "Settings pages",
   "note": "A card without a file system that HandOS knows: a new one, or one that was pulled out while it was formatted. Only here does Format stand alone.",
-  "black": 0.081,
+  "black": 0.086,
   "grey": false
  },
  {
   "id": "88e-format",
   "group": "Settings pages",
   "note": "The second question about formatting a card. The first names what is lost, this one how much. Neither can be answered by a computer or by a program.",
-  "black": 0.178,
+  "black": 0.179,
+  "grey": false
+ },
+ {
+  "id": "88f-reader",
+  "group": "Settings pages",
+  "note": "Card reader. The computer gets the card only when the owner says so here, with the cable in.",
+  "black": 0.075,
+  "grey": false
+ },
+ {
+  "id": "88g-reader-waits",
+  "group": "Settings pages",
+  "note": "No computer has found the drive yet. This ends by itself, since the serial port is away as long as it lasts.",
+  "black": 0.067,
+  "grey": false
+ },
+ {
+  "id": "88h-reader-used",
+  "group": "Settings pages",
+  "note": "The computer has the card. Ejecting the drive there is the good end; End here asks first if something was written.",
+  "black": 0.08,
+  "grey": false
+ },
+ {
+  "id": "88i-reader-over",
+  "group": "Settings pages",
+  "note": "How it was, above the way to begin anew. HandOS looks at every file when the drive was not ejected.",
+  "black": 0.105,
   "grey": false
  },
  {

@@ -27,6 +27,7 @@ pub mod script;
 pub mod ssh;
 #[cfg(not(target_family = "wasm"))]
 pub mod sync;
+pub mod usb;
 pub mod village;
 #[cfg(not(target_family = "wasm"))]
 pub mod wifi;

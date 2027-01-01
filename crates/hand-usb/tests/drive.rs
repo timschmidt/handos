@@ -68,7 +68,7 @@ fn volume<D: BlockDevice>(d: D, cache: &mut [CacheSlot]) -> Volume<'_, D> {
 fn files_go_both_ways() {
     for (kind, cluster) in [(FsKind::ExFat, 8), (FsKind::Fat32, 1)] {
         let mut card: SparseDisk = blank(kind, cluster, 64 << 11);
-        let song: Vec<u8> = (0..300_000u32).map(|i| (i * 7 >> 3) as u8).collect();
+        let song: Vec<u8> = (0..300_000u32).map(|i| ((i * 7) >> 3) as u8).collect();
         {
             let mut cache = [CacheSlot::EMPTY; 8];
             let mut v = volume(&mut card, &mut cache);
@@ -192,7 +192,7 @@ fn the_thirteen_cases() {
         let mut all = [[0; 512]; 12];
         block_on(card.read(0, &mut all)).unwrap();
         for (lba, s) in (0..).zip(&all) {
-            let is_new = i >= 12 && i < 14 && (8..10).contains(&lba);
+            let is_new = (12..14).contains(&i) && (8..10).contains(&lba);
             assert!(*s == if is_new { [0xA5; 512] } else { marked(lba, 0) }, "case {i}: sector {lba}");
         }
     }

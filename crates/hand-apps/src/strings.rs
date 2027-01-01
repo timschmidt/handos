@@ -30,6 +30,11 @@ const fn item(name: &'static str, note: &'static str, options: &'static [&'stati
     Item { name, note, options }
 }
 
+/// Words about the card reader, which a firmware without it leaves out.
+const fn usb(words: &'static str) -> &'static str {
+    if cfg!(feature = "card-reader") { words } else { "" }
+}
+
 /// A game's page of help.
 #[derive(Debug)]
 pub struct Guide {
@@ -736,6 +741,48 @@ strings! {
         "The card is locked against writing.",
         "The card could not be formatted. Put it in again and try once more, or take another one.",
     ],
+    // The card as a USB drive.
+    card_reader: &'static str = "Card reader",
+    lend_why: [&'static str; 2] = [
+        usb("The computer gets the whole card as a USB drive, to read and to write. HandOS does without it meanwhile."),
+        usb("Nothing else goes through the cable until it is over."),
+    ],
+    lend_start: &'static str = usb("Start"),
+    lend_cable: &'static str = usb("Connect the computer first"),
+    // What is going on, and what there is to do: in the order of `Lent`.
+    lend_states: [(&'static str, &'static str); 4] = [
+        (usb("One moment…"), usb("Everything is being written and closed.")),
+        (usb("Waiting for the computer"), usb("It finds a drive with the name HandOS card. If no computer comes, this ends after a minute.")),
+        (usb("The computer has the card"), usb("When you are done, eject the drive on the computer. Then it is over here too. Do not just pull the cable.")),
+        (usb("One moment…"), usb("HandOS takes the card back and looks at it.")),
+    ],
+    lend_moved: [&'static str; 2] = [usb("Read"), usb("Written")],
+    lend_end: &'static str = usb("End"),
+    lend_end_head: &'static str = usb("End it here?"),
+    lend_end_ask: &'static str = usb("The computer may still hold back files that it shows as copied. Eject the drive there, and nothing is lost."),
+    lend_end_yes: &'static str = usb("End"),
+    // In the order of `Back`.
+    lend_over: [&'static str; 8] = [
+        usb("The computer has ejected it"),
+        usb("You have ended it"),
+        usb("The lock has ended it"),
+        usb("No computer has come"),
+        usb("The computer fell silent"),
+        usb("The cable was pulled"),
+        usb("The time was up"),
+        usb("The port or the card did not work"),
+    ],
+    // In the order of `Health`.
+    lend_health: [&'static str; 5] = [
+        usb("HandOS has the card again. Nothing on it was changed."),
+        usb("HandOS has the card again, and it is in order."),
+        usb("HandOS has the card again. The computer had not finished with it: look whether the last files are whole."),
+        usb("HandOS has the card again, but there are faults on it. Let a computer repair it."),
+        usb("HandOS cannot read the card now. Put it in again, or let a computer repair it."),
+    ],
+    lend_back: &'static str = usb("HandOS has the card again"),
+    lend_first: &'static str = usb("The computer has the card. End that first."),
+    card_lent: &'static str = usb("With the computer"),
     time: [Item; 6] = [
         // Network and GPS; one of them; or neither.
         item("Set by", "", &["Automatic", "Network", "Hand", "GPS"]),

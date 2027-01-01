@@ -100,7 +100,6 @@ fn usage(k: Pc) -> Option<u8> {
 
 fn notice(k: Pc) -> Option<Notice> {
     Some(match k {
-        Pc::F5 => Notice::UsbConnected,
         Pc::F6 => Notice::Message {
             from: "Ridge group".into(),
             text: "Sam: at the hut, 2 °C and clear".into(),
@@ -156,6 +155,10 @@ pub fn run<S: Machine>(sim: &mut Sim<S>, scale: u32) -> Result<(), String> {
         for k in win.get_keys_pressed(minifb::KeyRepeat::No).into_iter().filter(|_| !outer) {
             if let Some(cap) = switch(k) {
                 s.shell.switch(&mut s.sys, cap, true, now);
+            } else if k == Pc::F5 {
+                let n = if s.sys.on_usb() { Notice::UsbGone } else { Notice::UsbConnected };
+                s.sys.outside().plug(n == Notice::UsbConnected);
+                s.shell.notify(&mut s.sys, n, now);
             } else if let Some(n) = notice(k) {
                 s.shell.notify(&mut s.sys, n, now);
             } else if k == Pc::F9 {

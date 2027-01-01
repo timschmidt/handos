@@ -262,7 +262,7 @@ impl<'a> Control<'a> {
             (3, 1..=3) => {
                 let text = [id.maker, id.name, id.serial][usize::from(which) - 1];
                 let mut n = 2;
-                for (to, c) in b[2..].chunks_exact_mut(2).zip(text.encode_utf16()) {
+                for (to, c) in b[2..].as_chunks_mut::<2>().0.iter_mut().zip(text.encode_utf16()) {
                     to.copy_from_slice(&c.to_le_bytes());
                     n += 2;
                 }

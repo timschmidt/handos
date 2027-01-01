@@ -167,6 +167,10 @@ pub enum Request {
     /// The same card again, without taking it out.
     UseCard,
     FormatCard,
+    /// A computer at the cable gets it as a USB drive.
+    CardToUsb,
+    /// That is over.
+    CardFromUsb,
     LookForUpdate,
     /// The owner has agreed to the update of this build that is shown.
     InstallUpdate(u32),
@@ -191,6 +195,58 @@ pub enum CardUse {
     /// There is no file system on it that this device knows.
     Unreadable,
     Formatting,
+    /// A computer has it, by USB: see [`Lent`].
+    Lent,
+}
+
+/// The card as a USB drive of a computer.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Lent {
+    #[default]
+    Rest,
+    /// Everything of ours is being written and closed.
+    Closing,
+    /// No computer has found it yet.
+    Waiting,
+    /// Kilobytes that the computer has read and written, and since how many
+    /// seconds it does neither.
+    Used { read: u32, written: u32, quiet: u32 },
+    /// HandOS takes it back and looks at it.
+    Ending,
+    /// That was the last time.
+    Over(Back, Health),
+}
+
+/// Why the computer has the card no more. The places in `Strings::lend_over`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Back {
+    Ejected,
+    /// The owner has ended it.
+    Asked,
+    Locked,
+    /// No computer came.
+    Nobody,
+    /// It went to sleep.
+    Silent,
+    /// The cable was pulled.
+    Unplugged,
+    /// A trial had its time.
+    TimeUp,
+    Failed,
+}
+
+/// How the card is after that. The places in `Strings::lend_health`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Health {
+    /// Nothing was written.
+    Same,
+    Fine,
+    /// The computer had not let go of it yet.
+    Unfinished,
+    /// Files or folders that lead nowhere.
+    Faults,
+    /// There is no card that we can read.
+    Missing,
 }
 
 /// An update beside the version that runs.
@@ -294,6 +350,9 @@ pub trait Settings {
     }
     fn card_use(&self) -> CardUse {
         CardUse::Rest
+    }
+    fn lent(&self) -> Lent {
+        Lent::Rest
     }
     fn inner_space(&self) -> Space;
     /// Kilobytes that music, pictures, recordings, maps and the rest take, if

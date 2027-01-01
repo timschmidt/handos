@@ -8,10 +8,11 @@
 use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
-    Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Cycle, Delivery, Drawer,
-    Errand, Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing,
-    Post, Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System,
-    Tape, Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
+    Age, Agenda, AreaPlan, Back, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Cycle, Delivery,
+    Drawer, Errand, Field, Finding, Health, Incoming, KeyboardStep, KeyboardTrouble, Lent, Maps, Modem, Moment, Offer,
+    Outgoing, Pairing, Post, Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows,
+    Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay,
+    Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -46,7 +47,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 250] = [
+pub static SCENES: [(&str, Scene); 254] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -806,6 +807,10 @@ pub static SCENES: [(&str, Scene); 250] = [
         // Enter alone says no.
         s.keys(&[Key::Right, Key::Enter]);
     }),
+    ("88f-reader", |s| s.reader(Lent::Rest)),
+    ("88g-reader-waits", |s| s.reader(Lent::Waiting)),
+    ("88h-reader-used", |s| s.reader(Lent::Used { read: 7_300, written: 410_000, quiet: 0 })),
+    ("88i-reader-over", |s| s.reader(Lent::Over(Back::Unplugged, Health::Unfinished))),
     ("89-time", |s| s.settings(7)),
     ("89b-zone", |s| {
         s.open(Id::Zone, 0);
@@ -1149,6 +1154,13 @@ impl Stage {
         self.sys.vault.open = [true; 3];
         self.touch_mode();
         self.open(Id::SettingsPage, page);
+    }
+
+    fn reader(&mut self, lent: Lent) {
+        (self.sys.plugged, self.sys.tools.lent) = (true, lent);
+        self.sys.mesh = false;
+        self.touch_mode();
+        self.open(Id::CardReader, 0);
     }
 
     fn update(&mut self, state: UpdateState) {

@@ -9,6 +9,7 @@ pub(crate) mod boot;
 mod calc_pages;
 mod calculator;
 mod calendar;
+pub(crate) mod card_reader;
 mod categories;
 mod clock;
 mod code;
@@ -49,7 +50,7 @@ mod tasks;
 mod terminal;
 mod trash;
 mod update;
-mod usb;
+pub(crate) mod usb;
 mod vault;
 mod vpn;
 mod walks;
@@ -146,6 +147,8 @@ screens! {
     PowerUse: power::PowerUse,
     /// Sheet: what the USB port does.
     Usb: usb::Usb,
+    /// The card as a drive of a computer.
+    CardReader: card_reader::CardReader,
     Alarm: alarm::Alarm,
     Notes: notes::Notes,
     /// Argument: the note's id.

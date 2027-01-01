@@ -58,6 +58,8 @@ Options: --night, --scale N (window 2, pictures 1)
   --app-from PATH  the same from someone else
   --unit           with --store: nothing is invented. The clock, the radios and
                    the settings are those of a device; no network is around.
+  --card-reader    with --unit: the firmware has the feature card-reader. The
+                   computer at the port is none: see src/usb.rs
   --bluetooth      with --unit: the firmware has the feature bluetooth. Three
                    keyboards are around, which are none: see src/boards.rs
   --pc-clock       the PC's time instead of 24 December 2026, 10:41
@@ -69,7 +71,7 @@ are themselves. The other keys of the device:
   Ctrl       mic               Esc        side key
   F4         $                 F9         a picture, hand-sim-N.png
 Shortcuts that the device does not have: arrows, Page Up, Page Down, digits.
-Events: F5 USB, F6 message, F7 alarm.
+Events: F5 a computer by USB and away, F6 message, F7 alarm.
 F8: the PC's keyboard is the Bluetooth keyboard, if one is paired, and back.
 ";
 
@@ -96,6 +98,7 @@ struct Options {
     pc_clock: bool,
     unit: bool,
     bluetooth: bool,
+    card_reader: bool,
     list: bool,
     help: bool,
 }
@@ -123,6 +126,7 @@ fn parse() -> Result<Options, String> {
         pc_clock: false,
         unit: false,
         bluetooth: false,
+        card_reader: false,
         list: false,
         help: false,
     };
@@ -152,6 +156,7 @@ fn parse() -> Result<Options, String> {
             "--pc-clock" => o.pc_clock = true,
             "--unit" => o.unit = true,
             "--bluetooth" => o.bluetooth = true,
+            "--card-reader" => o.card_reader = true,
             "--list" => o.list = true,
             "--help" | "-h" => o.help = true,
             _ => return Err(format!("{a}: unknown option, see --help")),
@@ -174,6 +179,9 @@ fn run() -> Result<(), String> {
     }
     if o.bluetooth && !o.unit {
         return Err("--bluetooth needs --unit; without that it is always there".into());
+    }
+    if o.card_reader && !o.unit {
+        return Err("--card-reader needs --unit; without that it is always there".into());
     }
     if o.sync.is_some() && o.store.is_none() {
         return Err("--sync needs --store".into());
@@ -205,7 +213,15 @@ fn run() -> Result<(), String> {
         }
         match o.sync {
             None if o.unit => {
-                equip(start_unit(disk, maps, if o.bluetooth { with_bluetooth } else { audio_model })?, &o)?
+                let ready = |b: &mut hand_system::bare::Bare| {
+                    if o.bluetooth {
+                        with_bluetooth(b)
+                    } else {
+                        audio_model(b)
+                    };
+                    b.card_reader = o.card_reader;
+                };
+                equip(start_unit(disk, maps, ready)?, &o)?
             }
             None => equip(start(disk, maps)?, &o)?,
             Some(port) => equip(start_with_sync(disk, maps, port)?, &o)?,

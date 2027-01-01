@@ -21,7 +21,7 @@
 //! ```
 
 use crate::boards::usage;
-use crate::machine::{Machine, Sim};
+use crate::machine::{Machine, Outside as _, Sim};
 use hand_apps::scenes::Stage;
 use hand_apps::services::Flag;
 use hand_apps::{Id, Notice};
@@ -176,6 +176,9 @@ fn input<S: Machine>(s: &mut Stage<S>, line: &str, word: &str, rest: &str) -> Re
                 },
                 _ => return Err(format!("{rest}: no such notice")),
             };
+            if matches!(n, Notice::UsbConnected | Notice::UsbGone) {
+                s.sys.outside().plug(n == Notice::UsbConnected);
+            }
             s.shell.notify(&mut s.sys, n, s.now);
             s.settle();
         }

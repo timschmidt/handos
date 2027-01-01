@@ -8,9 +8,11 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["cellular"]
+default = ["card-reader", "cellular"]
 # The pages for calls. The usual firmware leaves them out, as no modem can be there.
 cellular = []
+# The page for lending the card to a computer by USB.
+card-reader = []
 
 [lints]
 workspace = true

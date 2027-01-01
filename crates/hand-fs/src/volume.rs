@@ -1106,7 +1106,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     }
 
     /// Whether the volume was not unmounted when it was last written to. FAT12 cannot say.
-    pub(crate) async fn was_in_use(&mut self) -> Result<bool, D::Error> {
+    pub async fn was_in_use(&mut self) -> Result<bool, D::Error> {
         let (lba, kind, o, bit, set) = match self.g.kind {
             FsKind::ExFat => (self.g.base, Kind::Meta, 106, 2u8, 2),
             FsKind::Fat32 => (self.g.fat_start, Kind::Alloc, 7, 0x08, 0),

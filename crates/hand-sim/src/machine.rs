@@ -14,6 +14,7 @@ use crate::net::Fetcher;
 use crate::rune::Engine;
 use crate::ssh::Carrier;
 use crate::sync::Dock;
+use crate::usb::{self, Lending};
 use crate::village::HERE;
 use crate::wifi::Wifi;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as Raw;
@@ -21,8 +22,8 @@ use hand_apps::fake::Fake;
 use hand_apps::fake::rune::Far;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Books, Console as _, DateTime, Fix, Host, HostState, LatLon, Link, Maps as _, Moment, Pref, Programs as _, Radio,
-    Request, Satellite, System,
+    Books, Console as _, DateTime, Fix, Health, Host, HostState, LatLon, Link, Maps as _, Moment, Pref, Programs as _,
+    Radio, Request, Satellite, Settings as _, System,
 };
 use hand_apps::{Id, Notice, zones};
 use hand_fs::host::{HostError, block_on};
@@ -42,6 +43,7 @@ use hand_system::joined::Kept;
 use hand_system::keeper::{self, Keeper, Safe};
 use hand_system::kept;
 use hand_system::keyboards::{self, Stroke};
+use hand_system::lend;
 use hand_system::listing::{SLOTS, Slot};
 use hand_system::map::{Easel, Files, Job, Map, OnCard, Painter, Pictures, ReadFailed, Shelf, Source};
 use hand_system::organiser::{Full, Organiser};
@@ -213,6 +215,10 @@ pub struct Helpers {
     ejected: Option<Card>,
     /// In the slot, but there is no file system on it.
     unreadable: Option<Card>,
+    /// With a computer, by USB.
+    lent: Option<Lending>,
+    /// What the computer does with it, the next time. Without this it looks at it.
+    pub computer: Option<usb::User>,
     darkroom: &'static mut Darkroom,
     tape: Tape<'static>,
     /// On the device the recorder works in memory of the player's. Here it only takes its turn.
@@ -306,7 +312,7 @@ impl Helpers {
         sys: &mut Real<impl Outside>,
         card: Option<Card>,
     ) -> Result<(), hand_fs::Error<HostError>> {
-        (self.card, self.ejected, self.unreadable) = (None, None, None);
+        (self.card, self.ejected, self.unreadable, self.lent) = (None, None, None, None);
         self.net.iter_mut().for_each(Fetcher::new_card);
         self.dock.iter_mut().for_each(Dock::new_card);
         sys.set_card(false);
@@ -392,10 +398,8 @@ impl Helpers {
     /// The services have let go of the card, as the owner wants: the others do
     /// so too.
     fn let_go(&mut self, sys: &mut Real<impl Outside>) {
-        if sys.care.formats()
-            && let Some(card) = self.unreadable.take()
-        {
-            return self.format(sys, card);
+        if let Some(card) = self.unreadable.take() {
+            return if sys.care.lends() { self.lend(sys, card) } else { self.format(sys, card) };
         }
         let Some(mut v) = self.card.take() else { return sys.set_card(false) };
         if self.tape.progress().is_some() {
@@ -411,6 +415,9 @@ impl Helpers {
         let (card, done) = block_on(v.unmount());
         if sys.care.formats() {
             return self.format(sys, card);
+        }
+        if done.is_ok() && sys.care.lends() {
+            return self.lend(sys, card);
         }
         if done.is_ok() {
             self.ejected = Some(card);
@@ -429,6 +436,34 @@ impl Helpers {
         let news = sys.card_news();
         _ = self.insert(sys, Some(card));
         self.told = news;
+    }
+
+    fn lend(&mut self, sys: &mut Real<impl Outside>, card: Card) {
+        sys.card_is_lent();
+        self.lent = Some(Lending::new(card, self.computer.take().unwrap_or_else(usb::looks)));
+    }
+
+    /// The computer and the card go on. True if there is something new to see.
+    fn lending(&mut self, sys: &mut Real<impl Outside>) -> bool {
+        let Some(lending) = &mut self.lent else { return false };
+        let before = sys.lent();
+        let over = lending.step(self.heard, sys.rest.on_usb(), sys.lend.wish());
+        let p = lending.progress();
+        sys.card_is_used(p.read, p.written, p.is_used);
+        let Some(summary) = over else { return sys.lent() != before };
+        sys.card_comes_back();
+        let card = self.lent.take().map(Lending::into_card);
+        let is_there = self.insert(sys, card).is_ok();
+        let health = match &mut self.card {
+            Some(v) if is_there => {
+                let mut entry = DirEntry::new();
+                let wrote = summary.progress.written > 0;
+                block_on(lend::look_over(v, wrote, usb::is_ejected(&summary), &mut entry, || false))
+            }
+            _ => Health::Missing,
+        };
+        sys.card_is_back(lend::back(summary.end), health);
+        true
     }
 
     /// The card without a file system leaves the slot.
@@ -621,6 +656,8 @@ pub trait Outside: Rest {
     fn mesh(&self) -> bool;
     /// Takes the last request if it is this one.
     fn take_request(&mut self, r: Request) -> bool;
+    /// The cable is put in, or pulled.
+    fn plug(&mut self, is_in: bool);
 }
 
 impl Outside for Fake {
@@ -647,6 +684,9 @@ impl Outside for Fake {
     }
     fn take_request(&mut self, r: Request) -> bool {
         self.tools.request.take_if(|a| *a == r).is_some()
+    }
+    fn plug(&mut self, is_in: bool) {
+        (self.plugged, self.battery.charging) = (is_in, is_in);
     }
 }
 
@@ -676,6 +716,9 @@ impl Outside for Bare {
     }
     fn take_request(&mut self, r: Request) -> bool {
         self.request.take_if(|a| *a == r).is_some()
+    }
+    fn plug(&mut self, is_in: bool) {
+        self.plugged = is_in;
     }
 }
 
@@ -909,6 +952,9 @@ impl<R: Outside> Machine for Real<R> {
             h.let_go(self);
             return Work::Changed;
         }
+        if h.lending(self) {
+            return Work::Changed;
+        }
         if self.rest.take_request(Request::UseCard)
             && let Some(card) = h.ejected.take()
         {
@@ -1091,6 +1137,8 @@ fn build<R: Outside>(
         told: None,
         ejected: None,
         unreadable: None,
+        lent: None,
+        computer: None,
         darkroom: keep(Darkroom::new)?,
         tape: Tape::new(vec![0; ROOM].leak()).ok_or("no room for the recorder")?,
         loan: None,

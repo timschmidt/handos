@@ -13,6 +13,7 @@ pub struct Tools {
     /// The last request of a settings page.
     pub request: Option<Request>,
     pub card_use: CardUse,
+    pub lent: Lent,
     pub update: UpdateState,
     pub beat: u32,
     wakes: Wakes,
@@ -111,6 +112,7 @@ impl Tools {
             crash: None,
             request: None,
             card_use: CardUse::Rest,
+            lent: Lent::Rest,
             update: UpdateState::Rest,
             beat: 0,
             wakes,
@@ -173,6 +175,9 @@ impl Settings for Fake {
     }
     fn card_use(&self) -> CardUse {
         self.tools.card_use
+    }
+    fn lent(&self) -> Lent {
+        self.tools.lent
     }
     fn inner_space(&self) -> Space {
         Space { free: 3_400, all: 5_000 }

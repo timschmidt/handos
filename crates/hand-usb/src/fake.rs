@@ -224,7 +224,7 @@ impl EndpointOut for End {
 
 impl EndpointIn for End {
     async fn write_transfer(&mut self, data: &[u8], needs_zlp: bool) -> Result<(), EndpointError> {
-        let whole = data.len() % usize::from(PACKET) == 0;
+        let whole = data.len().is_multiple_of(usize::from(PACKET));
         for p in data.chunks(PACKET.into()).chain((data.is_empty() || needs_zlp && whole).then_some(&[][..])) {
             until(|| {
                 self.way(|w| match (w.is_open, w.packets.len() < HELD) {
@@ -350,7 +350,7 @@ impl Computer {
             if usize::from(t[0]) != t.len() || t[1] != 3 {
                 return Err(Trouble::Nonsense);
             }
-            let units: Vec<u16> = t[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            let units: Vec<u16> = t[2..].as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
             texts.push(std::string::String::from_utf16(&units).map_err(|_| Trouble::Nonsense)?);
         }
         self.control(0, 9, 1, 0, 0).await?;
@@ -525,4 +525,4 @@ impl BlockDevice for Drive<'_> {
     }
 }
 
-const _: () = assert!(SECTOR_SIZE % PACKET as usize == 0);
+const _: () = assert!(SECTOR_SIZE.is_multiple_of(PACKET as usize));
