@@ -479,6 +479,7 @@ impl SettingsPage {
                 _ if i == 0 && card_use == CardUse::Closing => s.working.into(),
                 _ if i == 0 && card_use == CardUse::Out => s.ejected.into(),
                 _ if i == 0 && card_use == CardUse::Formatting => s.formatting.into(),
+                _ if i == 0 && card_use == CardUse::Lent => s.card_lent.into(),
                 _ if i == 0 && card_use == CardUse::Unreadable => s.unreadable.into(),
                 Some(_) => text!("{} {} {}", kb(free), s.free_of[0], kb(all)),
                 None if cx.sys.has(Part::Card) => "…".into(),
@@ -520,10 +521,17 @@ impl SettingsPage {
         let card = cx.sys.has(Part::Card);
         let make = |label| match card_use {
             CardUse::Closing | CardUse::Formatting => Button::new(label).disabled(s.working),
+            CardUse::Lent => Button::new(label).disabled(s.lend_first),
             CardUse::Unreadable if label == s.format => Button::new(label),
             _ if !card => Button::new(label).disabled(s.free_of[1]),
             _ => Button::new(label),
         };
+        if super::card_reader::is_built(cx.sys) {
+            let r = Rect::new(0, BAR_TOP - ROW_COMPACT, SCREEN.w, ROW_COMPACT);
+            if ui.row(r, &Row::new(s.card_reader).value("USB").chevron()).clicked {
+                return Nav::Go(Id::CardReader, 0);
+            }
+        }
         let mut bar = ui.bar();
         let built = |cx: &Cx<'_>, r| cx.sys.built(Feature::Request(r));
         if card_use == CardUse::Out {

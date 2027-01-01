@@ -41,6 +41,7 @@ hand-tags = { path = "../hand-tags" }
 hand-term = { path = "../hand-term" }
 hand-ui = { path = "../hand-ui" }
 hand-update = { path = "../hand-update", features = ["sign"] }
+hand-usb = { path = "../hand-usb", features = ["std"] }
 hand-vault = { path = "../hand-vault" }
 hand-wg = { path = "../hand-wg" }
 sunset = { path = "../hand-ssh/sunset", default-features = false, features = ["larger"] }

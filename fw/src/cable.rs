@@ -10,7 +10,8 @@
 //! keep the loader from being entered with the side key held during a reset:
 //! only fuses do that, and nothing here ever writes one.
 //!
-//! Not in the builds for the bench, which could not be reached any more.
+//! The builds for the bench, which could not be reached any more, only leave the
+//! bus with this: for a sleep, and for the card reader.
 use esp_hal::peripherals::USB_DEVICE;
 
 /// First of all at the start.

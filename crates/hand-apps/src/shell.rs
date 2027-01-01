@@ -16,9 +16,11 @@
 //! ```
 
 use crate::screen::{Cx, Entry, Gone, Message, Nav, Notice, Question, Recent, Reply, Resume, Stack, Wishes};
+use crate::screens::card_reader;
 use crate::screens::computers::Late;
 use crate::screens::phone;
 use crate::screens::pin::what;
+use crate::screens::usb;
 use crate::screens::zone::FIRST_TIME;
 use crate::screens::{AppScreen, Id, launcher};
 use crate::services::{
@@ -357,7 +359,10 @@ impl Shell {
             (_, true) => 5 * MINUTE,
             _ => 0,
         };
-        self.lock_ms = TIMES.get(at(Pref::LockAfter)).map(|t| least.max(*t)).filter(|_| locks);
+        // Nor does whoever copies to the card, which a lock would take away.
+        let works = |t: u64| card_reader::quiet(sys).is_some_and(|q| q < t.max(5 * MINUTE));
+        let lock = TIMES.get(at(Pref::LockAfter)).map(|t| least.max(*t));
+        self.lock_ms = lock.filter(|t| locks && !works(*t));
         let open = sys.lock_style() != LockStyle::Off && (sys.is_open(Lock::Vault) || sys.is_open(Lock::Notes));
         self.vault_ms = TIMES.get(at(Pref::LockVault)).map(|t| least.max(*t)).filter(|_| open);
     }
@@ -772,7 +777,7 @@ impl Shell {
             Notice::Crashed if alone => self.ask_crash = true,
             Notice::Crashed => self.show_crash(sys, now),
             // Never in place of a sheet with something typed into it.
-            Notice::UsbConnected if !sys.built(Feature::Usb) => {}
+            Notice::UsbConnected if !usb::is_built(sys) || card_reader::quiet(sys).is_some() => {}
             Notice::UsbConnected if !alone && !self.is_clear() => self.ask_usb = true,
             Notice::UsbConnected if !alone => self.go(sys, Id::Usb, 0, now),
             Notice::UsbGone => {

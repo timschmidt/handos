@@ -154,6 +154,7 @@ def set_storage(c):
     for i, (a, v) in enumerate((("Music", "7.1 GB"), ("Pictures", "2.4 GB"), ("Recordings", "310 MB"), ("Maps", "69 MB"), ("Everything else", "820 MB"))):
         ui.row(c, 101 + i * ROWC, a, value=v, h=ROWC)
     c.para(8, 230, "The clock, organiser and vault live inside. They work without the card.", 224, "small", 13)
+    ui.row(c, BOT - ROWC, "Card reader", value="USB", h=ROWC, chev=True)
     ui.bar(c, "Eject", "Format…", right=("Trash",))
 
 
@@ -185,6 +186,7 @@ def set_ejected(c):
         y += 36
     c.rect(0, 100, W, 1)
     c.para(8, 110, "You can take the card out now. When you put a card in, HandOS uses it by itself.", 224, "small", 13)
+    ui.row(c, BOT - ROWC, "Card reader", value="USB", h=ROWC, chev=True)
     ui.bar(c, ("Use it again", {"default": True}), right=("Trash",))
 
 
@@ -199,6 +201,7 @@ def set_unreadable(c):
         y += 36
     c.rect(0, 100, W, 1)
     c.para(8, 110, "HandOS does not know how to read this card. A computer may. If nothing on it is needed, format it.", 224, "small", 13)
+    ui.row(c, BOT - ROWC, "Card reader", value="USB", h=ROWC, chev=True)
     ui.bar(c, "Format…", right=("Trash",))
 
 
@@ -304,6 +307,55 @@ def backup_restarting(c):
     words = "The device starts again now and puts everything in place. This can take two minutes. If the power goes, it goes on by itself at the next start."
     backup_opened(c, "Thu 24 Dec, 03:04", "At night", words)
     ui.bar(c)
+
+
+def reader(c, head, note, y=TOP + 10):
+    """A line in bold and what belongs to it, on the page Card reader."""
+    c.text(8, y, head, "uib")
+    return c.para(8, y + 20, note, 224, "ui", 16)
+
+
+CABLE = ("message", "usb", "wifi")
+LEND = ("The computer gets the whole card as a USB drive, to read and to write. HandOS does without it meanwhile.",
+        "Nothing else goes through the cable until it is over.")
+
+
+@screen("88l-reader", "Card reader. The computer gets the card only when the owner says so here, with the cable in.", SET)
+def set_reader(c):
+    ui.title(c, "Card reader", CABLE, back=True)
+    y = TOP + 10
+    for t in LEND:
+        y = c.para(8, y, t, 224, "ui", 16) + 8
+    ui.bar(c, ("Start", {"default": True}))
+
+
+@screen("88m-reader-waits", "No computer has found the drive yet. This ends by itself, since the serial port is away as long as it lasts.", SET)
+def set_reader_waits(c):
+    ui.title(c, "Card reader", CABLE, back=True)
+    reader(c, "Waiting for the computer", "It finds a drive with the name HandOS card. If no computer comes, this ends after a minute.")
+    ui.bar(c, "End")
+
+
+@screen("88n-reader-used", "The computer has the card. Ejecting the drive there is the good end; End here asks first if something was written.", SET)
+def set_reader_used(c):
+    ui.title(c, "Card reader", CABLE, back=True)
+    y = reader(c, "The computer has the card", "When you are done, eject the drive on the computer. Then it is over here too. Do not just pull the cable.") + 8
+    c.rect(0, y, W, 1)
+    for i, (a, v) in enumerate((("Read", "7.3 MB"), ("Written", "410 MB"))):
+        ui.row(c, y + 1 + i * ROWC, a, value=v, h=ROWC)
+    ui.bar(c, "End")
+
+
+@screen("88o-reader-over", "How it was, above the way to begin anew. HandOS looks at every file when the drive was not ejected.", SET)
+def set_reader_over(c):
+    ui.title(c, "Card reader", CABLE, back=True)
+    c.icon(act("alert"), 212, TOP + 8)
+    y = reader(c, "The cable was pulled", "HandOS has the card again. The computer had not finished with it: look whether the last files are whole.") + 8
+    c.rect(0, y, W, 1)
+    y += 10
+    for t in LEND:
+        y = c.para(8, y, t, 224, "ui", 16) + 8
+    ui.bar(c, ("Start", {"default": True}))
 
 
 @screen("89-time", "Date and time. The device asks the network first, then GPS; by hand works too.", SET)

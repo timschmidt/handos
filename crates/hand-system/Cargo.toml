@@ -38,6 +38,7 @@ hand-samples = { path = "../hand-samples" }
 hand-vault = { path = "../hand-vault" }
 hand-wg = { path = "../hand-wg" }
 hand-net = { path = "../hand-net", default-features = false }
+hand-usb = { path = "../hand-usb", optional = true }
 hand-update = { path = "../hand-update" }
 bytemuck = { version = "1.25", default-features = false }
 embassy-futures = "0.1.2"
@@ -61,6 +62,8 @@ tls = ["hand-net/tls"]
 pq = ["hand-ssh/pq"]
 # Calls and text messages over the modem of the 4G model.
 cellular = ["dep:hand-cell", "hand-apps/cellular"]
+# The card as a USB drive.
+card-reader = ["dep:hand-usb", "hand-apps/card-reader"]
 # The licences of what the firmware has more in it for Bluetooth keyboards. The
 # keyboards themselves are always known here, and hidden without a radio.
 bluetooth = ["hand-about/bluetooth"]

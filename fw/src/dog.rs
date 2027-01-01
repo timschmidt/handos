@@ -96,6 +96,10 @@ pub fn feed() {
     if crate::nap::is_overdue() {
         return crate::last::keep_reason("a trial of sleeping had no end");
     }
+    #[cfg(feature = "card-reader")]
+    if crate::reader::is_overdue() {
+        return crate::last::keep_reason("the card reader had no end");
+    }
     let beats = secs().saturating_sub(BEAT.load(Ordering::Relaxed)) < CORE_0_SECS;
     let busy = BUSY.load(Ordering::Relaxed);
     let draws = busy == 0 || (secs() + 1).saturating_sub(busy) < INTERFACE_SECS;

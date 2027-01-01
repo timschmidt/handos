@@ -2204,6 +2204,7 @@ dependencies = [
  "hand-term",
  "hand-ui",
  "hand-update",
+ "hand-usb",
  "hand-vault",
  "hand-wg",
  "heapless",
@@ -2247,6 +2248,16 @@ dependencies = [
  "embedded-storage-async",
  "sha2",
  "slh-dsa",
+]
+
+[[package]]
+name = "hand-usb"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embassy-sync 0.8.0",
+ "embassy-usb-driver",
+ "hand-fs",
 ]
 
 [[package]]
@@ -2325,6 +2336,7 @@ dependencies = [
  "hand-trial",
  "hand-ui",
  "hand-update",
+ "hand-usb",
  "hand-vault",
  "heapless",
  "ml-kem",

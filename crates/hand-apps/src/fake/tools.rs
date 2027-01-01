@@ -13,6 +13,7 @@ pub struct Tools {
     /// The last request of a settings page.
     pub request: Option<Request>,
     pub card_use: CardUse,
+    pub lent: Lent,
     pub update: UpdateState,
     /// Of the version on the network.
     pub notes: &'static str,
@@ -114,6 +115,7 @@ impl Tools {
             crash: None,
             request: None,
             card_use: CardUse::Rest,
+            lent: Lent::Rest,
             update: UpdateState::Rest,
             notes: "Maps come twice as fast.\nAn alarm also rings after a restart.\nNotes: a word is found in all of them at once.",
             beat: 0,
@@ -182,6 +184,9 @@ impl Settings for Fake {
     }
     fn card_use(&self) -> CardUse {
         self.tools.card_use
+    }
+    fn lent(&self) -> Lent {
+        self.tools.lent
     }
     fn inner_space(&self) -> Space {
         Space { free: 3_400, all: 5_000 }

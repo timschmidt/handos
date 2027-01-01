@@ -155,8 +155,8 @@ pub enum Feature {
     Request(Request),
     Pref(Pref),
     Flag(Flag),
-    /// The choice of what the USB port does.
-    Usb,
+    /// What the USB port can do beside charging.
+    Usb(UsbUse),
     /// The app that begins with this screen.
     App(crate::Id),
 }

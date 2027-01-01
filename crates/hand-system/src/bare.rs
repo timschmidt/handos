@@ -92,6 +92,8 @@ pub struct Bare {
     /// for, and is not listed.
     pub parts: [Option<PartRow>; PARTS],
     pub usb: UsbUse,
+    /// The port can give the card to a computer.
+    pub card_reader: bool,
     /// The last thing the system was asked to do. Take it.
     pub action: Option<Action>,
     /// The last request of a settings page. Take it.
@@ -159,6 +161,7 @@ impl Bare {
             build: 0,
             parts: [None; PARTS],
             usb: UsbUse::default(),
+            card_reader: false,
             action: None,
             request: None,
             crash: None,
@@ -296,7 +299,8 @@ impl Device for Bare {
             // The page says itself if this build has no key.
             Feature::Request(Request::LookForUpdate | Request::InstallUpdate(_)) => true,
             // Only with a key, and with a place on the network: see `Updates::looks_online`.
-            Feature::Planned | Feature::Request(_) | Feature::Usb => false,
+            Feature::Usb(UsbUse::CardReader) => self.card_reader,
+            Feature::Planned | Feature::Request(_) | Feature::Usb(_) => false,
             Feature::Act(a) => {
                 matches!(a, Action::Clean | Action::Restart | Action::Install | Action::SwitchOff)
             }

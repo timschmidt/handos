@@ -31,6 +31,8 @@ enum Leaving {
     Ends(u64),
     /// They have ended it.
     Closed,
+    /// A computer has it.
+    Lent,
     /// It can be taken out.
     Out,
 }
@@ -42,6 +44,8 @@ pub(crate) enum Goal {
     Eject,
     /// Everything on it goes, and it is empty then.
     Format,
+    /// A computer gets it as a USB drive.
+    Lend,
 }
 
 /// Why a card could not be formatted: the places in `Strings::format_failed`.
@@ -150,6 +154,12 @@ impl Care {
         self.goal == Goal::Format && matches!(self.leaving, Leaving::Ends(_) | Leaving::Closed)
     }
 
+    /// The same, and a computer gets it.
+    #[must_use]
+    pub fn lends(&self) -> bool {
+        self.goal == Goal::Lend && matches!(self.leaving, Leaving::Ends(_) | Leaving::Closed)
+    }
+
     pub(crate) fn is_ending(&self) -> bool {
         matches!(self.leaving, Leaving::Ends(_))
     }
@@ -160,13 +170,14 @@ impl Care {
             Leaving::No => self.is_unreadable.then_some(CardUse::Unreadable),
             _ if self.formats() => Some(CardUse::Formatting),
             Leaving::Ends(_) | Leaving::Closed => Some(CardUse::Closing),
+            Leaving::Lent => Some(CardUse::Lent),
             Leaving::Out => Some(CardUse::Out),
         }
     }
 
     /// True if the services are to end what they do.
     pub(crate) fn leave(&mut self, goal: Goal, held: Option<Held>, ms: u64, words: &'static Strings) -> bool {
-        let can = self.has_card || (goal == Goal::Format && self.is_unreadable);
+        let can = self.has_card || (goal != Goal::Eject && self.is_unreadable);
         if !can || self.leaving != Leaving::No {
             return false;
         }
@@ -188,6 +199,11 @@ impl Care {
 
     pub(crate) fn closed(&mut self) {
         self.leaving = Leaving::Closed;
+    }
+
+    /// A computer has it now.
+    pub(crate) fn lent(&mut self) {
+        self.leaving = Leaving::Lent;
     }
 
     pub(crate) fn out(&mut self, words: &'static Strings) {

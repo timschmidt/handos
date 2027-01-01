@@ -62,7 +62,7 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 - All sensors share one I2C bus: SDA 13, SCL 14.
 - No real-time clock chip and no 32 kHz crystal, so the clock drifts in sleep and is lost without battery.
 - No power button. The schematic has two buttons, BOOT (GPIO0), which we use as the side key, and RST/EN, a hard reset. The maker does not say where RST sits or whether it can be reached with the case closed.
-- USB flashing/console and USB device modes share one port: while the device acts as a card reader, the debug link is gone.
+- USB flashing/console and USB device modes share one port: while the device acts as a card reader, the debug link is gone. It comes back by itself, without a restart (8.6).
 
 ### Parts and what uses them
 
@@ -428,6 +428,12 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 
 ### M5 Network, terminal, vault, release 0.2
 - **5.1 (M)** Wi-Fi and network time. **5.2 (M)** TLS with verification. **5.3 (M)** Vault. **5.4 (L)** Terminal. **5.5 (L)** SSH and SFTP. **5.6 (S)** USB serial and local shell. **5.7 (S)** Network updates (built, with the way back to the version before; nothing is published yet). **5.8 (L)** WireGuard VPN. **5.9 (L)** Protection against quantum computers, PQ.1 to PQ.8; PQ.1 and PQ.2 first, PQ.5 before any release.
+  - **5.6, the device as host for a serial adapter: by the schematic it can, and nobody has tried it.**
+    - *Power:* yes, from the battery. The 5 V line of the socket goes straight to the charger BQ25896 (pin 1), and the pin that allows its boost converter is tied to the supply by R13, 10 kΩ. So one bit over I²C, `OTG_CONFIG`, puts 4.55 to 5.55 V on the socket, limited to 0.5 A or more. The charger does so only while nobody else has 5 V there, and 30 ms later (LilyGO, schematic "T-DeckPro V1.1 25-09-15", page 1; Texas Instruments, BQ25896 data sheet, 9.2.5 and the electrical table). HandOS keeps it off (`crates/hand-board/src/charger.rs`).
+    - *Plug:* both CC pins have 5.1 kΩ to ground, so the socket always says that it is a device. With an adapter from C to A, the kind sold for phones, a serial adapter gets its 5 V. What has a C plug of its own and waits for a host to show itself may stay dead (same schematic).
+    - *Data:* D+ and D- go to pins 20 and 19. The OTG controller of the chip can be a host for full and low speed (Technical Reference Manual 1.8, chapter 32), and `esp-hal` 1.3.0 has a driver for it (`usb::otg::embassy_usb_host`). Missing are the crate `embassy-usb-host`, which is not among ours yet, and the protocols: CDC-ACM from its standard; CP210x, CH340 and FTDI from papers of their makers or by watching, as the usual drivers are GPL.
+    - *Price:* the serial port is away meanwhile, as with the card reader, and comes back the same way (`fw/src/reader.rs`). 100 mA at 5 V are some 150 mA from the battery.
+    - *First on the bench, with the owner's word:* the boost with a meter and a resistor on the socket and nothing else plugged in, as a second source of 5 V on the same line must never meet it.
 - *Exit:* the Terminal acceptance list.
 
 ### M6 GPS and maps, release 0.3
@@ -440,6 +446,8 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 
 ### M8 Sync, media, phone, release 0.5
 - **8.1 (L)** `handsync`. **8.2 (M)** Reader and Pictures. **8.3 (M)** Recorder and voice notes. **8.4 (M)** Music, on an audio unit. **8.5 (L)** Modem: data, SMS, calls, on a 4G unit. **8.6 (S)** Card reader. **8.7 (M)** Motion, sensors, hardware test. **8.8 (S)** Games.
+  - **8.6** is written and off: the feature `card-reader` of the firmware, until somebody has tried it on a unit. The simulator has it. The owner starts it on a page, with the cable in; the computer may read and write, or only read if the card is locked. HandOS lets go of the card as for **Eject**, and looks it over afterwards. It ends when the computer ejects the drive, by **End**, with the cable, with a lock, after a minute without a computer and after two without a sign of it.
+  - *A lock ends it.* To refuse the lock instead would leave notes and messages open to whoever passes by, and that is what the lock is for. So that no copy is cut off on a desk, the device does not lock by itself while the computer is at work: it waits until nothing has moved for five minutes, or for the owner's time if that is longer. While the device is locked nothing leads to it.
 - *Exit:* each app's own acceptance. The bench unit is the audio model, so 8.4 is tested on it. 8.5 needs a 4G unit; until there is one, cellular stays marked untested.
 
 ### MR Rune (after M4; its first package at once), release 0.6

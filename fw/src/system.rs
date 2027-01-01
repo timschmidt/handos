@@ -369,6 +369,10 @@ pub fn start() -> System {
 
     // Whether there is a converter is found out later, and a card is seen elsewhere.
     rest.music = true;
+    #[cfg(feature = "card-reader")]
+    {
+        rest.card_reader = true;
+    }
     mic::make();
     let mut all = Joined::new(
         organiser,

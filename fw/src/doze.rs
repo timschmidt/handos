@@ -228,7 +228,7 @@ fn reasons() -> Reasons {
         .with(Why::Sound, sound::is_playing())
         .with(Why::Microphone, mic::is_recording())
         .with(Why::Update, update::is_at_work())
-        .with(Why::Format, card::is_at_work())
+        .with(Why::Format, card::is_at_work() || has_drive())
         .with(Why::Game, ui::is_playing())
         .with(Why::Sync, port::is_busy())
         .with(Why::Stopped, stopped)
@@ -240,6 +240,14 @@ fn reasons() -> Reasons {
 pub fn why() -> Reasons {
     let held = |who| crate::awake::holds(who);
     reasons().with(Why::Light, held(Who::Light)).with(Why::Receiver, held(Who::Gps))
+}
+
+/// A computer has the card. It is off the serial port's bus already.
+fn has_drive() -> bool {
+    #[cfg(feature = "card-reader")]
+    return crate::reader::is_on();
+    #[cfg(not(feature = "card-reader"))]
+    false
 }
 
 fn next() -> Next {

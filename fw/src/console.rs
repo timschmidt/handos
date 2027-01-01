@@ -228,9 +228,11 @@ pub async fn run() {
             }
             "buzz" => hardware::ASK.send(hardware::Ask::Buzz).await,
             "card" => match words.next() {
-                Some("try") => card::TRY.signal(()),
+                Some("try") => card::TRY.signal(card::Try::Speed),
                 n => card::LOOK.signal(card::Want::Look(number(n))),
             },
+            #[cfg(feature = "card-reader")]
+            "reader" => crate::reader::command(words),
             "scan" => net::ASK.send(net::Ask::Scan(number(words.next()).max(1))).await,
             #[cfg(feature = "bluetooth")]
             "bluetooth" => crate::bluetooth::report(),

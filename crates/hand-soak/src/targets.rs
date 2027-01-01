@@ -36,6 +36,8 @@ mod settings;
 mod speech;
 #[path = "../../hand-tags/fuzz/src/lib.rs"]
 mod tags;
+#[path = "../../hand-usb/tests/damage/mod.rs"]
+mod usb;
 #[path = "../../hand-wg/tests/damage/mod.rs"]
 mod wg;
 
@@ -219,6 +221,13 @@ pub fn all() -> Vec<Target> {
         most: 2 << 10,
         words: &[b"\x01\x3e\x13\x01\x00\x01\x00\x00", b"\x01\x08\x04\x00\x01\x00\x01", b"\x04\x00\x1b\x10\x00"],
         run: |data| _ = blue::radio(data),
+    });
+    all.push(Target {
+        name: "usb",
+        samples: usb::samples,
+        most: 1 << 10,
+        words: &[b"\x01\x2a\x00", b"\x01\x28\x00", b"\x04\x2a\x00", b"\x09", b"\x0a"],
+        run: usb::hostile,
     });
     all.extend(net::targets());
     all.extend(mesh::targets());

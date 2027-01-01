@@ -6,7 +6,7 @@
 //! `` `sym` `N` `` has the words of the menu behind it.
 
 use hand_apps::Id;
-use hand_apps::services::{Action, Device, Feature, Pref, Radio, Request};
+use hand_apps::services::{Action, Device, Feature, Pref, Radio, Request, UsbUse};
 use hand_apps::strings::EN;
 use hand_system::Bare;
 use std::collections::{BTreeMap, BTreeSet};
@@ -328,7 +328,7 @@ fn what_is_not_built_is_in_the_list() {
         (Feature::App(Id::Messages), EN.messages),
         (Feature::Act(Action::Sleep), EN.sleep),
         (Feature::Act(Action::StorageMode), EN.storage_mode),
-        (Feature::Usb, EN.usb_uses[2].0),
+        (Feature::Usb(UsbUse::CardReader), EN.usb_uses[2].0),
         (Feature::Request(Request::EjectCard), EN.eject),
         (Feature::Request(Request::LookForUpdate), EN.pages[10]),
         (Feature::Request(Request::SaveCrash), EN.save_to_card),

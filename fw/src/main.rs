@@ -29,7 +29,7 @@ mod bluetooth;
 #[cfg(not(feature = "bluetooth"))]
 #[path = "bluetooth_off.rs"]
 mod bluetooth;
-#[cfg(any(feature = "release", feature = "doze"))]
+#[cfg(any(feature = "release", feature = "doze", feature = "card-reader"))]
 mod cable;
 mod card;
 #[cfg(feature = "cellular")]
@@ -73,6 +73,8 @@ mod port;
 mod post;
 mod probe;
 mod put;
+#[cfg(feature = "card-reader")]
+mod reader;
 mod restart;
 mod rune;
 #[cfg(feature = "lab")]
@@ -125,6 +127,8 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
     }
     last::keep();
     dog::hurry();
+    #[cfg(feature = "card-reader")]
+    reader::fall();
     port::give_back();
     println!("hand_panic {}", info.message());
     last::tell();
@@ -157,6 +161,9 @@ async fn main(spawner: Spawner) {
     esp_alloc::heap_allocator!(size: RADIO_HEAP);
     memory::paint_main();
     let p = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    // Before anything that can fail: without the serial port nobody gets in.
+    #[cfg(feature = "card-reader")]
+    reader::start();
     #[cfg(feature = "release")]
     cable::close();
     #[cfg(not(feature = "doze"))]
@@ -322,6 +329,8 @@ async fn main(spawner: Spawner) {
         spawner.spawn(memory::far(memory::far_away(apps::care())).unwrap());
         #[cfg(feature = "doze-trial")]
         spawner.spawn(memory::far(memory::far_away(nap::run())).unwrap());
+        #[cfg(feature = "card-reader")]
+        spawner.spawn(memory::far(memory::far_away(reader::watch())).unwrap());
     }
     #[cfg(feature = "cellular")]
     if parts::has(parts::SERVICES) {

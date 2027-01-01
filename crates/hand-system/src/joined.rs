@@ -15,6 +15,7 @@ use crate::games::Saves;
 use crate::keeper::{Keeper, strength};
 use crate::kept::{self, Drawer, HostStore, Loss};
 use crate::keyboards::{self, Keyboards};
+use crate::lend::{self, Lend};
 use crate::listing::NextList;
 use crate::map::Map;
 use crate::nets::{self, Nets};
@@ -75,6 +76,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub next_list: NextList<'m>,
     pub music: Music<'m>,
     pub care: Care,
+    pub lend: Lend,
     /// It installs nothing before whoever has the flash replaces it: only they
     /// know whether there is a key.
     pub updates: Updates,
@@ -225,6 +227,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             next_list: NextList::new(),
             music,
             care: Care::default(),
+            lend: Lend::default(),
             updates: Updates::new(Trust::NONE),
             backups: backup::Backups::new(None, false),
             exchange: crate::exchange::Exchange::default(),
@@ -389,8 +392,12 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
 
     /// Ends all that has the card, or says why not.
     fn leave_card(&mut self, goal: Goal) {
-        let typed = (goal == Goal::Format && self.care.is_typed).then_some(Held::Typed);
+        // Nor may a computer that has the port help itself to the card.
+        let typed = (goal != Goal::Eject && self.care.is_typed).then_some(Held::Typed);
         if self.care.leave(goal, self.card_held().or(typed), self.ms, self.words) {
+            if lend::BUILT && goal == Goal::Lend {
+                self.lend.closing();
+            }
             // Lists and small pictures can be made again. A picture that is
             // being made is dropped, since nobody wants it now.
             self.next_list.clear();
@@ -462,6 +469,31 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.set_card(!is_unreadable);
         self.care.is_unreadable = is_unreadable;
         self.care.refuse(why);
+        self.lend.stays();
+    }
+
+    /// Nobody of ours has the card any more, as [`Care::lends`] asks for, and a
+    /// computer gets it. Until [`Joined::set_card`] there is none.
+    pub fn card_is_lent(&mut self) {
+        self.set_card(false);
+        self.care.lent();
+        self.lend.begins(self.ms);
+    }
+
+    /// The computer has read and written so many bytes, and is there or not.
+    pub fn card_is_used(&mut self, read: u64, written: u64, is_there: bool) {
+        self.lend.goes(read, written, is_there, self.ms);
+    }
+
+    /// It does not see the card any more, and HandOS looks at it.
+    pub fn card_comes_back(&mut self) {
+        self.lend.ended();
+    }
+
+    /// The card is there again; [`Joined::set_card`] comes next, as for any.
+    pub fn card_is_back(&mut self, why: Back, health: Health) {
+        self.lend.over(why, health);
+        self.care.tell(Notice::Told(self.words.lend_back));
     }
 
     /// One short piece of work of one of them.
@@ -1666,6 +1698,9 @@ forward!(rest: Settings {
             None => CardUse::Rest,
         })
     }
+    fn lent(&self) -> Lent {
+        self.lend.state()
+    }
     fn request(&mut self, r: Request) {
         match r {
             Request::SaveCrash if self.rest.crash().is_some() => self.care.save(Report::Crash),
@@ -1673,6 +1708,8 @@ forward!(rest: Settings {
             Request::SaveTest => self.care.save(Report::Test),
             Request::EjectCard => self.leave_card(Goal::Eject),
             Request::FormatCard => self.leave_card(Goal::Format),
+            Request::CardToUsb if lend::BUILT => self.leave_card(Goal::Lend),
+            Request::CardFromUsb => self.lend.end(Back::Asked),
             Request::LookForUpdate => self.updates.look(),
             Request::InstallUpdate(build) => self.install_update(Some(build)),
             Request::GoBack => self.install_update(None),
@@ -1782,6 +1819,9 @@ forward!(keeper: Vault {
     fn close(&mut self, l: Lock) {
         self.keeper.close(l);
         self.console.has_to_stop |= l == Lock::Device;
+        if l == Lock::Device {
+            self.lend.end(Back::Locked);
+        }
         // Also if there is no code, so that nothing else is locked by it.
         if l == Lock::Device
             && let Some(shared) = self.organiser.shared()

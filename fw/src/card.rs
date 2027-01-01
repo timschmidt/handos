@@ -31,9 +31,13 @@ use embassy_sync::{
 };
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::gpio::Output;
+#[cfg(feature = "card-reader")]
+use hand_apps::services::{Back, Health};
 use hand_apps::{Notice, Slot, services::Action};
 use hand_board::card::{Away, Card, Error, Info, READ_KHZ, SECTOR, START_KHZ, STORE_MS, WAKE_MS, Waits};
 use hand_fs::{BlockDevice, CacheSlot, DirEntry, File, MountOptions, OpenMode, Sector, Volume};
+#[cfg(feature = "card-reader")]
+use hand_system::lend;
 use hand_system::{
     Work, backup,
     care::{self, NotFormatted},
@@ -855,6 +859,9 @@ enum Errand {
     Eject,
     /// The same, but it is made empty, and used again.
     Format,
+    /// The same, but a computer gets it for a while.
+    #[cfg(feature = "card-reader")]
+    Lend,
     Update(updates::Errand),
     /// It lies in there.
     Backup(&'static backup::Line),
@@ -867,6 +874,15 @@ enum Outcome {
     Out(u32),
     /// It is looked for anew, whatever became of it.
     Formatted(Result<(), NotFormatted>, u32),
+    /// A computer gets it now. With the value of [`MOUNTED`].
+    #[cfg(feature = "card-reader")]
+    Lent(u32),
+    /// It does not see it any more. What comes next is the card itself.
+    #[cfg(feature = "card-reader")]
+    Ended,
+    /// Why, and how the card is.
+    #[cfg(feature = "card-reader")]
+    Back(Back, Health),
     /// It stays in use; true if not everything could be written.
     Stays(bool),
     /// There is a part of an update still to come: of this version.
@@ -893,8 +909,25 @@ pub static UPDATE: Signal<Cs, (heapless::String<96>, Option<u32>)> = Signal::new
 /// From the start, for [`desk`].
 pub static PAINTER: Signal<Cs, &'static mut map::Painter> = Signal::new();
 
-/// Write a file, compare it, remove it and tell the times.
-pub static TRY: Signal<Cs, ()> = Signal::new();
+/// What the bench wants.
+pub enum Try {
+    /// Write a file, compare it, remove it and tell the times.
+    Speed,
+    /// The card reader, without the card.
+    #[cfg(feature = "card-reader")]
+    Reader,
+}
+pub static TRY: Signal<Cs, Try> = Signal::new();
+
+/// The card in the slot is another one, or none, and [`desk`] does not know yet.
+#[cfg(feature = "card-reader")]
+pub fn is_lost() -> bool {
+    FOUND.signaled()
+}
+
+/// The longest that a card is looked through after a computer had it.
+#[cfg(feature = "card-reader")]
+const LOOK_OVER: Duration = Duration::from_secs(10);
 
 /// Whether records come from files of the card and go there. That takes 100 KB of
 /// flash, for which the slot has no room beside Bluetooth or the modem.
@@ -980,6 +1013,9 @@ async fn desk() {
     let mut last = None;
     // The other firmware is the next one to start.
     let mut is_installed = false;
+    // A computer had it, and it was not looked at since then.
+    #[cfg(feature = "card-reader")]
+    let mut lent: Option<hand_usb::Summary> = None;
     loop {
         match select4(FOUND.wait(), ERRAND.wait(), UPDATE.wait(), TRY.wait()).await {
             Either4::Third((path, agreed)) => {
@@ -994,7 +1030,11 @@ async fn desk() {
                 is_installed |= done.is_ok();
                 println!("hand_update done {done:?}");
             }
-            Either4::Fourth(()) => match &mut *FILES.lock().await {
+            #[cfg(all(feature = "card-reader", not(feature = "release")))]
+            Either4::Fourth(Try::Reader) => crate::reader::without_card(room.sectors()).await,
+            #[cfg(all(feature = "card-reader", feature = "release"))]
+            Either4::Fourth(Try::Reader) => {}
+            Either4::Fourth(Try::Speed) => match &mut *FILES.lock().await {
                 Some(card) => match try_out(card).await {
                     Ok(()) => {}
                     Err(e) => println!("hand_error card {e:?}"),
@@ -1033,10 +1073,31 @@ async fn desk() {
                         Err(e) => println!("hand_card no file system: {e:?}"),
                     }
                 }
+                // Nobody else has the files yet, so nothing of ours is in what it finds.
+                #[cfg(feature = "card-reader")]
+                let back = match lent.take() {
+                    Some(s) => {
+                        let (start, p) = (Instant::now(), s.progress);
+                        let health = match &mut *files {
+                            Some(card) => {
+                                let stop = || start.elapsed() > LOOK_OVER;
+                                lend::look_over(card, p.written > 0, p.is_ejected, entry, stop).await
+                            }
+                            None => Health::Missing,
+                        };
+                        println!("hand_reader {health:?} looked_ms={}", start.elapsed().as_millis());
+                        Some(Outcome::Back(crate::reader::back(&s), health))
+                    }
+                    None => None,
+                };
                 let count = MOUNTED.fetch_add(1, Ordering::Relaxed) + 1;
                 drop(files);
                 music::CARD.signal(());
                 tell(Outcome::Card(slot, count)).await;
+                #[cfg(feature = "card-reader")]
+                if let Some(back) = back {
+                    tell(back).await;
+                }
             }
             Either4::Second(Errand::Eject) => {
                 let quiet = music::let_go().await;
@@ -1065,6 +1126,46 @@ async fn desk() {
                 };
                 drop(files);
                 tell(outcome).await;
+            }
+            #[cfg(feature = "card-reader")]
+            Either4::Second(Errand::Lend) => {
+                let quiet = music::let_go().await;
+                let mut files = FILES.lock().await;
+                let is_held = !quiet || mic::is_recording() || sent::takes_a_file() || crate::reader::is_hindered();
+                let (card, sectors, writable) = match last {
+                    Some(l) if !is_held => l,
+                    _ => {
+                        crate::reader::forget_trial();
+                        music::come_back();
+                        drop(files);
+                        tell(Outcome::Stays(false)).await;
+                        continue;
+                    }
+                };
+                *maps = map::Files::new();
+                let done = match files.take() {
+                    Some(card) => card.unmount().await.1,
+                    None => Ok(()),
+                };
+                let count = MOUNTED.fetch_add(1, Ordering::Relaxed) + 1;
+                // The others find no card, and do not wait for it.
+                drop(files);
+                if let Err(e) = done {
+                    println!("hand_error card {e:?}");
+                    crate::reader::forget_trial();
+                    LOOK.signal(Want::Look(0));
+                    tell(Outcome::Stays(true)).await;
+                    continue;
+                }
+                tell(Outcome::Lent(count)).await;
+                let (limits, only_reads) = crate::reader::terms();
+                let unit = hand_usb::scsi::Unit::new(sectors, !writable || only_reads);
+                let over = crate::reader::run(Far { sectors, card }, unit, limits, room.sectors()).await;
+                tell(Outcome::Ended).await;
+                lent = Some(over);
+                // Whatever was found meanwhile: it is started anew.
+                FOUND.reset();
+                LOOK.signal(Want::Look(0));
             }
             Either4::Second(Errand::Format) => {
                 let quiet = music::let_go().await;
@@ -1289,6 +1390,23 @@ impl Desk {
                     (self.knows, self.slot, self.leaves) = (count, None, false);
                     news = Some(Notice::Changed);
                 }
+                #[cfg(feature = "card-reader")]
+                Outcome::Lent(count) => {
+                    sys.card_is_lent();
+                    // The one that comes back is not news: the page says it.
+                    (self.knows, self.slot, self.leaves) = (count, None, false);
+                    news = Some(Notice::Changed);
+                }
+                #[cfg(feature = "card-reader")]
+                Outcome::Ended => {
+                    sys.card_comes_back();
+                    news = Some(Notice::Changed);
+                }
+                #[cfg(feature = "card-reader")]
+                Outcome::Back(why, health) => {
+                    sys.card_is_back(why, health);
+                    news = Some(Notice::Changed);
+                }
                 Outcome::Stays(failed) => {
                     sys.card_stays(failed);
                     self.leaves = false;
@@ -1325,14 +1443,25 @@ impl Desk {
                 Outcome::NoMap => {}
             }
             // A new card stops nothing that waits for its turn.
-            self.busy &= matches!(r, Outcome::Card(Slot::Ready | Slot::Locked, _));
+            let goes_on = matches!(r, Outcome::Card(Slot::Ready | Slot::Locked, _));
+            // Nor does a computer that has it: nothing else is done until then.
+            #[cfg(feature = "card-reader")]
+            let goes_on = goes_on || matches!(r, Outcome::Lent(_) | Outcome::Ended);
+            self.busy &= goes_on;
             SEEN.signal(());
         }
         sys.care.takes_a_file = sent::takes_a_file();
         sys.care.is_typed = input::is_typed();
+        #[cfg(feature = "card-reader")]
+        if self.trade_reader(sys) {
+            news = news.or(Some(Notice::Changed));
+        }
         if self.leaves && !self.busy {
             self.busy = true;
-            ERRAND.signal(if sys.care.formats() { Errand::Format } else { Errand::Eject });
+            let errand = if sys.care.formats() { Errand::Format } else { Errand::Eject };
+            #[cfg(feature = "card-reader")]
+            let errand = if sys.care.lends() { Errand::Lend } else { errand };
+            ERRAND.signal(errand);
         }
         news = news.or_else(|| sys.updates.take_notice());
         if let Some(step) = PROGRESS.try_take()
@@ -1386,6 +1515,27 @@ impl Desk {
         news
     }
 
+    /// What the computer with the card and the interface have to say to each other.
+    /// True if there is something new to see.
+    #[cfg(feature = "card-reader")]
+    fn trade_reader(&mut self, sys: &mut System) -> bool {
+        // For the bench the console may do what it cannot do for the owner.
+        #[cfg(not(feature = "release"))]
+        if crate::reader::is_called() {
+            use hand_apps::services::{Request, Settings as _};
+            sys.care.is_typed = false;
+            sys.request(Request::CardToUsb);
+            if sys.lent() != hand_apps::services::Lent::Closing {
+                println!("hand_error the card is in use, see the page Storage");
+                crate::reader::forget_trial();
+            }
+        }
+        crate::reader::wish(sys.lend.wish().map(lend::end));
+        let Some(p) = crate::reader::news() else { return false };
+        sys.card_is_used(p.read, p.written, p.is_used);
+        true
+    }
+
     /// The same for [`darkroom`]. True if there is a new picture.
     fn trade_pictures(&mut self, sys: &mut System) -> bool {
         let want = sys.gallery.want();
@@ -1433,7 +1583,10 @@ impl Desk {
         }
         let Some(card) = &mut *files else {
             // One without a file system can still get one.
-            let formats = sys.care.is_closed() && sys.care.formats();
+            let formats = sys.care.formats();
+            #[cfg(feature = "card-reader")]
+            let formats = formats || sys.care.lends();
+            let formats = formats && sys.care.is_closed();
             let new = formats && !core::mem::replace(&mut self.leaves, true);
             return Some(if new { Work::Changed } else { Work::Idle });
         };

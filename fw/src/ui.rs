@@ -845,6 +845,10 @@ fn settled(sys: &System) -> Result<(), &'static str> {
     if sys.updates.is_at_work() {
         return Err(sys.words.eject_held[4]);
     }
+    #[cfg(feature = "card-reader")]
+    if sys.care.lends() || sys.card_use() == hand_apps::services::CardUse::Lent {
+        return Err(sys.words.lend_first);
+    }
     if sys.care.formats() { Err(sys.words.eject_busy) } else { Ok(()) }
 }
 

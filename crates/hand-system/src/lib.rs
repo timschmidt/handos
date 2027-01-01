@@ -69,6 +69,7 @@ pub mod joined;
 pub mod keeper;
 pub mod kept;
 pub mod keyboards;
+pub mod lend;
 pub mod listing;
 pub mod map;
 pub mod motion;
