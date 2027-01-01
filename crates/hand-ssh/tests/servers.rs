@@ -813,7 +813,8 @@ async fn through_a_jump_host() {
 #[tokio::test]
 async fn lost_connections() {
     let Some(dir) = folder() else { return };
-    let s = Server::openssh(&dir, "");
+    // It counts logins that came to nothing, and after fifteen it refuses all.
+    let s = Server::openssh(&dir, "PerSourcePenalties no");
     // Cut or silent at any time during connecting and login, about 3 kB
     for at in (0..3200).step_by(200) {
         for fault in [Fault::Cut(at), Fault::Freeze(at)] {

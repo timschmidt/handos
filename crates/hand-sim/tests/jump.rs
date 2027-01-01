@@ -131,12 +131,21 @@ fn files_behind_a_jump_host() {
     b.open("behind", &[Key::Command('F')]);
     b.trust("gate");
     b.trust("behind");
-    until(&mut b.s, "the folder", |s| is_open(s) && s.stage.sys.host_files() == 1);
+    until(&mut b.s, "the folder", |s| is_open(s) && s.stage.sys.host_files() == 1 && !s.stage.sys.host_is_busy());
     b.s.wait(300);
     play(&mut b.s, "key enter");
-    until(&mut b.s, "its beginning", |s| s.stage.sys.ferry().is_some_and(|f| f.done > 0));
-    until(&mut b.s, "the whole of it", |s| s.stage.sys.ferry().is_none());
-    assert!(b.s.helpers.contents("/Downloads/big.bin").unwrap() == data);
+    // Its name is there only when all of it is. To look for a beginning first
+    // failed now and then: it can be over before anyone looks.
+    let mut got = None;
+    for _ in 0..3000 {
+        b.s.wait(50);
+        got = b.s.helpers.contents("/Downloads/big.bin");
+        if got.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(got.expect("the whole of it") == data);
 }
 
 /// A password is for the one that asks, and its name stands there.
