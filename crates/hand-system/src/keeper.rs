@@ -29,7 +29,8 @@ use hand_vault::entry::{Entry, Field, Head, HeadBuffer, Kind, List, MAX_SEALED, 
 use hand_vault::generate;
 use hand_vault::kdf::Cost;
 use hand_vault::keys::{Keys, Purpose, Sealer, State};
-use hand_vault::lock::{Attempt, Draft as Unproven, Lock, NewCode, RecoveryCode, Style};
+use hand_vault::lock::{Attempt, BACKUP, Draft as Unproven, Lock, NewCode, RecoveryCode, SHEET, Style};
+use hand_vault::stamp::Stamp;
 use hand_vault::{Block, Error, NoRandom};
 use zeroize::Zeroizing;
 
@@ -135,10 +136,39 @@ impl Drop for Typed {
 
 /// What waits for its second of work.
 enum Job {
-    Unlock { what: What, code: Typed },
-    Change { old: Typed, style: Style, new: Typed, recovery: bool },
-    Recovery { code: Typed },
-    Recover { written: Typed, style: Style, new: Typed },
+    Unlock {
+        what: What,
+        code: Typed,
+    },
+    Change {
+        old: Typed,
+        style: Style,
+        new: Typed,
+        recovery: bool,
+    },
+    Recovery {
+        code: Typed,
+    },
+    Recover {
+        written: Typed,
+        style: Style,
+        new: Typed,
+    },
+    /// The present code, the recovery code of a backup, and what that one
+    /// opens; `of` is its place in the list.
+    Adopt {
+        code: Typed,
+        written: Typed,
+        backup: [u8; BACKUP],
+        of: usize,
+    },
+}
+
+/// How a backup of another lock can be opened here.
+pub(crate) struct Adopted {
+    pub of: usize,
+    pub sheet: [u8; SHEET],
+    pub stamp: Stamp,
 }
 
 /// The generator, as `hand-vault` wants to see it.
@@ -175,6 +205,7 @@ pub struct Keeper<'m, F> {
     recovery: Str<34>,
     /// It waits until the owner has that code on paper.
     unproven: Option<Unproven>,
+    adopted: Option<Adopted>,
     /// The present code, typed before the pages of the lock, and since when.
     held: Option<(Typed, u64)>,
     /// The device was unlocked.
@@ -279,6 +310,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             check: Check::None,
             recovery: Str::new(),
             unproven: None,
+            adopted: None,
             held: None,
             device: false,
             unwiped: false,
@@ -315,6 +347,24 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         self.keys.messages().ok()
     }
 
+    /// By which the device knows its own backups, as [`Keeper::messages_key`].
+    pub(crate) fn stamp(&self) -> Option<Stamp> {
+        Stamp::of(&self.keys).ok()
+    }
+
+    /// For the head of a backup.
+    pub(crate) fn for_backup(&self) -> Option<[u8; BACKUP]> {
+        self.lock.backup()
+    }
+
+    pub(crate) fn adopt(&mut self, of: usize, backup: [u8; BACKUP], code: &str, written: &str) {
+        self.start(Job::Adopt { code: code.into(), written: written.into(), backup, of });
+    }
+
+    pub(crate) fn take_adopted(&mut self) -> Option<Adopted> {
+        self.adopted.take()
+    }
+
     /// What seals the passwords of Wi-Fi, as [`Keeper::messages_key`], and
     /// random numbers for it.
     pub(crate) fn wifi(&self) -> (Option<Sealer<'_>>, Dice) {
@@ -336,6 +386,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             Job::Unlock { .. } | Job::Recovery { .. } => present,
             Job::Change { style, .. } => present.max(new(*style)),
             Job::Recover { style, .. } => new(*style),
+            Job::Adopt { .. } => present.max(new(self.lock.style())),
         };
         kib as usize
     }
@@ -402,6 +453,19 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
                 finish(lock.recover(&r, &mut code, dice, now, &mut self.keys))?;
                 self.device = true;
             }
+            Job::Adopt { code, written, backup, of } => {
+                let mut r = RecoveryCode::new();
+                r.read(&written.0)?;
+                let mut a = finish(lock.begin(now))?;
+                a.derive(code.0.as_bytes(), &[], memory)?;
+                let mut new = NewCode::new(lock.style(), self.cost, dice)?;
+                new.derive(code.0.as_bytes(), &[], memory)?;
+                // Only for a moment: whose backup it is.
+                let mut theirs = Keys::new();
+                let sheet = finish(lock.adopt(&mut a, (&backup, &r), &mut new, dice, now, &mut theirs))?;
+                self.adopted = Some(Adopted { of, sheet, stamp: Stamp::of(&theirs)? });
+                theirs.forget();
+            }
         }
         Ok(())
     }
@@ -413,6 +477,14 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
         let mut letters = Zeroizing::new([0; 34]);
         self.recovery = r.write(&mut letters).into();
         Ok(())
+    }
+
+    /// The same when the store is another one than before, if this lock asks
+    /// for no code.
+    pub(crate) fn open_again(&mut self, organiser: &mut Organiser<'_, F>) {
+        if self.keys.state() == State::Open {
+            self.opened(organiser);
+        }
     }
 
     /// Reads the list and opens the private notes, if there is a key now.

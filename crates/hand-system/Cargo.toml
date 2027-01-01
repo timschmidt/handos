@@ -49,6 +49,7 @@ embedded-storage-async = "0.4.1"
 # Only to cut off the level `trace`, at which `sunset` would write out what
 # is typed and shown.
 log = { version = "0.4", features = ["max_level_debug", "release_max_level_debug"] }
+sha2 = { version = "0.11", default-features = false }
 zeroize = { version = "1.8", default-features = false }
 
 [features]
@@ -69,7 +70,6 @@ embassy-net-driver = "0.2"
 hand-fs = { path = "../hand-fs", features = ["std"] }
 hand-sim = { path = "../hand-sim", default-features = false }
 hand-testkit = { path = "../hand-testkit" }
-sha2 = { version = "0.11", default-features = false }
 proptest = { version = "1.11", default-features = false, features = ["std"] }
 
 [[test]]

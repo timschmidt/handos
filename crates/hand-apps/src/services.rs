@@ -5,6 +5,7 @@
 //! come back as a [`Notice`](crate::Notice). [`Fake`](crate::fake::Fake)
 //! implements everything for the simulator and the tests.
 
+mod backup;
 mod bench;
 mod comms;
 mod games;
@@ -17,6 +18,7 @@ mod tools;
 mod vault;
 mod vpn;
 
+pub use backup::*;
 pub use bench::*;
 pub use comms::*;
 pub use games::*;
@@ -666,6 +668,7 @@ pub trait System:
     + Maps
     + Programs
     + Computers
+    + Backups
 {
 }
 impl<
@@ -699,7 +702,8 @@ impl<
         + Pictures
         + Maps
         + Programs
-        + Computers,
+        + Computers
+        + Backups,
 > System for T
 {
 }

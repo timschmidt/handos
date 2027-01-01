@@ -91,6 +91,11 @@ impl Room {
         self.0.as_flattened_mut().as_chunks_mut().0
     }
 
+    /// The same for a backup.
+    pub fn pieces(&mut self) -> &mut [[u8; SECTOR]; 2] {
+        &mut self.0
+    }
+
     /// For the start of a file with its two signatures, or a record of one.
     fn head(&mut self) -> &mut [u8] {
         const { assert!(ROOM <= 2 * SECTOR && HEADER_LEN <= ROOM) };

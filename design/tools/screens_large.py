@@ -74,7 +74,7 @@ def settings(c):
             ("Keys & touch", "English", "keyboard"), ("Power", "72 %, 5 days left", "alert")]
     for i, (a, b, ic) in enumerate(rows):
         row(c, TOP + i * ROWL, a, b, icon=ic, sel=i == 0, chev=True)
-    ui.scrollbar(c, 0, 6, 14)
+    ui.scrollbar(c, 0, 6, 15)
     ui.bar(c, "icon:find|Find", right=("pop:Device",))
 
 

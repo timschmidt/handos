@@ -890,6 +890,34 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         self.0.get_mut().restore(id);
     }
 
+    /// Events, contacts, tasks and notes that are neither private nor in the
+    /// trash: what a backup says about itself without a PIN.
+    pub(crate) fn counts(&self) -> [u16; 4] {
+        const KINDS: [Kind; 4] = [Kind::EVENT, Kind::CONTACT, Kind::TASK, Kind::NOTE];
+        let s = &mut *self.0.borrow_mut();
+        let mut all = [0u16; 4];
+        for l in (0..).map_while(|n| s.store.nth(n)).filter(|l| l.record && !l.deleted && !l.private) {
+            if let Some(n) = KINDS.iter().position(|k| *k == l.kind).and_then(|i| all.get_mut(i)) {
+                *n = n.saturating_add(1);
+            }
+        }
+        all
+    }
+
+    /// The paired computers are others now, or know of things that are not here
+    /// any more: they have to be paired again. With `sealed`, what another lock
+    /// has closed goes as well, so that the one of this device can be used.
+    pub(crate) fn clear_for_another(&mut self, sealed: bool) {
+        if sealed {
+            self.erase_locked();
+        }
+        let s = self.0.get_mut();
+        for id in [Some(store::PARTNERS_ID), sealed.then_some(store::KEY_CHECK_ID)].into_iter().flatten() {
+            let done = s.store.delete(id, &mut s.writer);
+            s.note(done);
+        }
+    }
+
     /// How much [`Organiser::erase_locked`] would delete now.
     pub(crate) fn locked_things(&self) -> Loss {
         let s = &mut *self.0.borrow_mut();

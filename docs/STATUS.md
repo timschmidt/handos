@@ -4,6 +4,15 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **The device makes backups onto its card and can go back to one.** In the simulator, not on the unit yet. Guide: [Backup](guide/backup.md#backups-on-the-card).
+  - Settings, Backup. Each night from 3:00 on, if it has lain still for five minutes, hangs on a charger or has 30 %, and neither plays nor records; or at once. It keeps 7 days, 4 weeks, the last 4 made by hand and the last 2 from before a restore.
+  - One file has all stores but the lock, as they lie in flash, with check sums and a stamp that only this lock can make. Vault, private notes, messages and passwords stay sealed in it; calendar, contacts and open notes can be read by whoever has the card, and the page and the guide say so.
+  - Going back first lays all of it into the slot of the other firmware and reads it again, then makes a backup of what is there, then asks for a restart. The next start copies it into place before anything is opened. So there is no older version to fall back to until the next update.
+  - The PIN opens a backup only in the device that made it. On another one the recovery code from the time of the backup does, and without it everything sealed stays out.
+  - Tested with the power going at every sector of the card, for the making, and at every third step of each flash chip, for going back: between two steps, in the middle of one so that it is half done, and once more at the start after it. The device always had all of the old or all of the new. Files with any byte of the head changed, and files that end early, are refused.
+  - Torn steps were not in our simulated flash until Orpheus, whose simulated chip has them, was compared with this. They found nothing wrong here.
+  - Measured on the built firmware: @FLASH@; 8 KB of PSRAM, of which 42 KB stay free beside the reserve. No stack goes deeper.
+  - Not known: how long it takes on the unit, what the night costs of the battery, and whether the picture of the restart stays while it copies. Nothing was compared with a damaged real card.
 - **A VPN is set up in Settings alone, with the words of OpenWrt.** Guide: [VPN](guide/vpn.md).
   - Settings, VPN. **From card…** lists the `.conf` files that lie in no folder or one deep, so nobody needs the Files app, also to put another tunnel in place of the one that is there.
   - **By hand…** has two tabs, Interface and Peer, with the fields of OpenWrt's page under the same names. New are the private key, for whoever got one from the server's owner, and the MTU. If a field is wrong, its tab opens.

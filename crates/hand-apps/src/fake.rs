@@ -2,6 +2,7 @@
 //! design packet. For the simulator, the tests, and a first look on the
 //! device before the real services exist.
 
+mod backup;
 mod comms;
 pub(crate) mod games;
 mod media;
@@ -92,6 +93,7 @@ pub struct Fake {
     pub nav: nav::Nav,
     pub rune: rune::Rune,
     pub sync: sync::Sync,
+    pub copies: backup::Copies,
 }
 
 /// Title and text, day of December and minute, category, private.
@@ -144,7 +146,7 @@ const CONSOLE: [&str; 18] = [
 const HISTORY: [u8; 25] =
     [38, 34, 30, 28, 27, 26, 24, 22, 40, 62, 84, 98, 97, 95, 94, 93, 90, 88, 86, 85, 84, 82, 78, 74, 72];
 
-const PAGES: [&str; 14] = [
+const PAGES: [&str; 15] = [
     "",
     "30 fps, normal",
     "",
@@ -159,6 +161,7 @@ const PAGES: [&str; 14] = [
     "HandOS 0.1.0",
     "2 paired",
     "",
+    "Every night",
 ];
 
 impl Default for Fake {
@@ -277,6 +280,7 @@ impl Fake {
             nav: nav::Nav::new(),
             rune: rune::Rune::new(),
             sync: sync::Sync::new(),
+            copies: backup::Copies::new(),
         }
     }
 

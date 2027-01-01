@@ -135,9 +135,9 @@ strings! {
 
     // Settings
     settings: &'static str = "Settings",
-    pages: [&'static str; 14] = [
+    pages: [&'static str; 15] = [
         "Radios", "Display", "Sound & haptics", "Keys & touch", "Power", "Security", "Storage", "Date & time",
-        "Language & region", "Access", "Updates", "About", "Computers", "VPN",
+        "Language & region", "Access", "Updates", "About", "Computers", "VPN", "Backup",
     ],
     device: &'static str = "Device",
 
@@ -702,13 +702,14 @@ strings! {
     eject_head: &'static str = "Eject the card?",
     eject_ask: &'static str = "The music stops, and an open book is closed. Your places are kept.",
     // Why not: see `hand_system::care`.
-    eject_held: [&'static str; 6] = [
+    eject_held: [&'static str; 7] = [
         "A recording is running. Stop it first.",
         "A track is being recorded. End it first.",
         "A file is being copied. Wait until it is there.",
         "A computer is sending a file. Wait until it is there.",
         "An update is being installed. Wait until it is there.",
         "A computer has pressed the keys. Only you can do this, by hand: try again in a minute.",
+        "A backup is being written or read. Wait until it is done.",
     ],
     eject_busy: &'static str = "The card is busy. Try again in a moment.",
     eject_failed: &'static str = "Not everything could be written. The card is still in use.",
@@ -734,6 +735,56 @@ strings! {
         "This card is divided in a way that HandOS does not know. Format it with a computer.",
         "The card is locked against writing.",
         "The card could not be formatted. Put it in again and try once more, or take another one.",
+    ],
+
+    // Backup
+    backup: &'static str = "Backup",
+    backup_night: Item = item("Every night", "On a charger, or with 30 % left", &[]),
+    back_up_now: &'static str = "Back up now",
+    backup_none: &'static str = "No backup on this card",
+    backup_none_why: &'static str = "HandOS makes one each night, from 3:00 on, while nobody uses it. Or make one now.",
+    backup_no_card: &'static str = "No card",
+    backup_no_card_why: &'static str = "Backups go onto the microSD card.",
+    // In the order of `BackupKind` and `BackupFit`.
+    backup_kinds: [&'static str; 3] = ["At night", "By hand", "Before a restore"],
+    backup_fits: [&'static str; 3] = ["", "Damaged", "Too new"],
+    backup_private: &'static str = "What is private is in it, but not counted.",
+    backup_other: &'static str = "Another lock",
+    backup_no_date: &'static str = "No date",
+    backup_sealed: &'static str = "Vault, private notes, messages and passwords stay sealed in it. Whoever has the card can read the rest.",
+    backup_no_code: &'static str = "You have no recovery code: if this device is lost, nobody can open what is sealed. Security has one.",
+    backup_has_code: &'static str = "On another device your recovery code opens what is sealed.",
+    backup_making: &'static str = "Everything inside is being copied to the card. Leave it in.",
+    backup_checking: &'static str = "The whole backup is read first. Nothing is changed by that.",
+    backup_preparing: &'static str = "What is here now goes to the card, then the backup is laid ready. Leave the card in.",
+    backup_restarting: &'static str = "The device starts again now and puts everything in place. This can take two minutes. If the power goes, it goes on by itself at the next start.",
+    backup_done: &'static str = "The backup is on the card",
+    // Whose lock it is, and what that means.
+    backup_own: &'static str = "It was made under the lock of this device. Everything in it opens as before, with the PIN that you have now.",
+    backup_by_code: &'static str = "It was made under another lock. With the recovery code of that one everything opens here. Without it the vault, private notes, messages and passwords stay out.",
+    backup_closed: &'static str = "It was made under another lock, without a recovery code. Its vault, private notes, messages and passwords stay out: nobody can open them here.",
+    backup_unsure: &'static str = "This device cannot read its own store, so it cannot tell whose lock this is. If it is its own, everything opens as before.",
+    backup_damaged: &'static str = "This file is damaged or not whole. Take another one.",
+    backup_newer: &'static str = "A newer HandOS has made it. Install that one first.",
+    backup_with_code: &'static str = "Recovery code…",
+    backup_type_code: &'static str = "Type the 28 letters that belong to this backup.",
+    backup_restore: &'static str = "Restore…",
+    backup_ask_head: &'static str = "Go back to this backup?",
+    // The day stands between them.
+    backup_ask: [&'static str; 2] = ["Everything inside becomes as it was on ", ". What is there now goes to the card first. Then the device starts again."],
+    backup_ask_spare: &'static str = ". What is there now cannot be read and is lost. Then the device starts again.",
+    restored: &'static str = "The backup is in place. Computers have to be paired again.",
+    // In the order of `hand_system::backup::Failed`.
+    backup_failed: [&'static str; 9] = [
+        "There is no card, or it is another one now.",
+        "The card does not take it, or may only be read. Nothing was lost: older backups are still there.",
+        "There is not enough room on the card. Nothing was deleted: older backups are still there.",
+        "This file is damaged or not whole. Take another one. Nothing was changed.",
+        "A newer HandOS has made it. Install that one first. Nothing was changed.",
+        "The memory of the device did not take it. Nothing was changed.",
+        "Too much was being written meanwhile. Try again in a moment.",
+        "An update is on trial or just installed. Wait a minute and try again.",
+        "Unlock the device once with your PIN, then try again.",
     ],
     time: [Item; 6] = [
         // Network and GPS; one of them; or neither.

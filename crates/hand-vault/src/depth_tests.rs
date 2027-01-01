@@ -189,6 +189,9 @@ fn everything() {
     run(lock.change(&mut a, &mut new, &mut random, 0)).unwrap();
     run(lock.recover(&paper, &mut again, &mut random, 0, &mut keys)).unwrap();
 
+    let stamp = crate::stamp::Stamp::of(&keys).unwrap();
+    assert!(stamp.fits(&[1; 300], &stamp.tag(&[1; 300]).unwrap()));
+
     let mut export = Export::new(FAST, &mut random).unwrap();
     export.derive(PIN, &mut memory).unwrap();
     let mut import = Import::new(export.header()).unwrap();

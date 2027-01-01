@@ -160,7 +160,7 @@ Budgets, checked by the build and measured on the device:
 
 - Records live in an append-only log in internal flash with checksums and wear levelling. A power cut loses at most the edit of the last second.
 - Every record has an id, category, private flag, change counter and deleted marker; that is enough for two-way sync.
-- Nightly backup to SD when present: 7 daily and 4 weekly.
+- Nightly backup to SD when present: 7 daily and 4 weekly. One file with the stores as they lie in flash, so what is sealed stays sealed; without the lock, whose PIN could be guessed from it. Going back lays it ready in the slot of the other firmware and copies it into place at the next start, so that a cut at any moment is finished there.
 - Open formats out: iCalendar, vCard, Markdown, CSV, GPX.
 - Limits for 1.0 with the store of D-14: 10,000 events, 2,000 contacts and 1,000 tasks together, and notes of up to 32 KB each with about 0.7 MB for all of them, to be checked by tests with full stores. (First planned were 5,000 notes; at full length those would need 160 MB.)
 

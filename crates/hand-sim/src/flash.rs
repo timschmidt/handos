@@ -20,6 +20,9 @@ struct Chip {
     file: Option<RefCell<File>>,
     /// Steps until the power goes: 16 bytes written, or a sector erased.
     left: Cell<Option<u32>>,
+    /// The step in which the power goes is half done, in a way that follows
+    /// from this number. Without one it is not done at all.
+    torn: Cell<Option<u32>>,
     steps: Cell<u32>,
     /// Sectors that are not as they were when somebody last asked, if anybody does.
     changed: RefCell<Option<BTreeSet<usize>>>,
@@ -43,8 +46,8 @@ impl NorFlashError for Failed {
 impl Flash {
     fn make(bytes: Vec<u8>, file: Option<File>) -> Self {
         let file = file.map(RefCell::new);
-        let (left, steps, changed) = (Cell::new(None), Cell::new(0), RefCell::new(None));
-        Self(Rc::new(Chip { bytes: bytes.into(), file, left, steps, changed }))
+        let (left, torn, steps) = (Cell::new(None), Cell::new(None), Cell::new(0));
+        Self(Rc::new(Chip { bytes: bytes.into(), file, left, torn, steps, changed: RefCell::new(None) }))
     }
 
     /// Erased flash in memory.
@@ -98,6 +101,14 @@ impl Flash {
     /// The power goes after so many steps; `None` brings it back.
     pub fn cut_after(&self, steps: Option<u32>) {
         self.0.left.set(steps);
+        self.0.torn.set(None);
+    }
+
+    /// The same, but the step in which it goes is half done, as on a real chip:
+    /// some bytes of the sector are erased, or some bits are written.
+    pub fn tear_after(&self, steps: u32) {
+        self.0.left.set(Some(steps));
+        self.0.torn.set(Some(steps.wrapping_mul(0x9e37_79b9) | 1));
     }
 
     /// Steps so far.
@@ -123,15 +134,32 @@ impl Flash {
 
     /// One step, if there is power for it.
     fn step(&self, at: usize, change: impl FnOnce(&mut [u8]), len: usize) -> Result<(), Failed> {
-        match self.0.left.get() {
-            Some(0) => return Err(Failed(NorFlashErrorKind::Other)),
-            Some(n) => self.0.left.set(Some(n - 1)),
-            None => {}
-        }
+        let gone = Failed(NorFlashErrorKind::Other);
+        let torn = match self.0.left.get() {
+            Some(0) => Some(self.0.torn.take().ok_or(gone)?),
+            Some(n) => {
+                self.0.left.set(Some(n - 1));
+                None
+            }
+            None => None,
+        };
         self.0.steps.set(self.0.steps.get() + 1);
         let mut bytes = self.0.bytes.borrow_mut();
         let part = bytes.get_mut(at..at + len).ok_or(Failed(NorFlashErrorKind::OutOfBounds))?;
-        change(part);
+        if let Some(mut dice) = torn {
+            let old = part.to_vec();
+            change(part);
+            for (b, old) in part.iter_mut().zip(old) {
+                dice ^= dice << 13;
+                dice ^= dice >> 17;
+                dice ^= dice << 5;
+                // Each bit is the old one or the new one.
+                let new = dice as u8;
+                *b = *b & new | old & !new;
+            }
+        } else {
+            change(part);
+        }
         if let Some(c) = self.0.changed.borrow_mut().as_mut() {
             // A step never crosses the end of a sector.
             c.insert(at / SECTOR);
@@ -139,9 +167,9 @@ impl Flash {
         if let Some(f) = &self.0.file {
             let mut f = f.borrow_mut();
             let done = f.seek(SeekFrom::Start(at as u64)).and_then(|_| f.write_all(part));
-            done.map_err(|_| Failed(NorFlashErrorKind::Other))?;
+            done.map_err(|_| gone)?;
         }
-        Ok(())
+        if torn.is_some() { Err(gone) } else { Ok(()) }
     }
 }
 

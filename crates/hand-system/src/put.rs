@@ -358,7 +358,7 @@ pub(crate) async fn can_go<D: BlockDevice>(
     Ok(there && !e.is_dir() && eq_ignore_case(&found, path) && drawer(&found) == Drawer::Other)
 }
 
-async fn make<D: BlockDevice>(card: &mut Volume<'_, D>, folder: &str) -> Result<(), Failed> {
+pub(crate) async fn make<D: BlockDevice>(card: &mut Volume<'_, D>, folder: &str) -> Result<(), Failed> {
     match card.create_dir(folder).await {
         Ok(()) | Err(Error::AlreadyExists) => Ok(()),
         Err(e) => Err(e.into()),

@@ -451,6 +451,45 @@ impl NorFlash for Area {
 // that was written before is measured: `measure flash`.
 impl MultiwriteNorFlash for Area {}
 
+/// The slot of the other firmware, for a backup that waits for the start.
+#[derive(Clone)]
+pub struct Spare(Area);
+
+impl Spare {
+    pub fn new() -> Option<Self> {
+        slot(1 - running().min(1)).map(Self)
+    }
+}
+
+impl ErrorType for Spare {
+    type Error = Error;
+}
+
+impl ReadNorFlash for Spare {
+    const READ_SIZE: usize = Whole::READ_SIZE;
+
+    async fn read(&mut self, from: u32, out: &mut [u8]) -> Result<(), Error> {
+        Whole.read(self.0.place(from, out.len(), 4)?, out).await
+    }
+
+    fn capacity(&self) -> usize {
+        self.0.capacity()
+    }
+}
+
+impl NorFlash for Spare {
+    const WRITE_SIZE: usize = Area::WRITE_SIZE;
+    const ERASE_SIZE: usize = Area::ERASE_SIZE;
+
+    async fn erase(&mut self, from: u32, to: u32) -> Result<(), Error> {
+        self.0.erase(from, to).await
+    }
+
+    async fn write(&mut self, from: u32, data: &[u8]) -> Result<(), Error> {
+        self.0.write(from, data).await
+    }
+}
+
 /// The whole chip, for `hand-update`, which reckons with offsets in it. Only
 /// the three places that an update changes are open.
 pub struct Whole;

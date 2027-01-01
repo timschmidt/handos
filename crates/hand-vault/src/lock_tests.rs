@@ -477,3 +477,96 @@ fn sheet_form() {
     assert_eq!(b[..248], want);
     assert_eq!(Sheet::decode(&b), Some(sheet));
 }
+
+/// A lock with a PIN and a recovery code, its backup, and its key for private records.
+fn with_recovery(pin: &str) -> (Lock<Flash>, RecoveryCode, [u8; BACKUP], [u8; 32]) {
+    let (mut lock, key) = new_lock(pin);
+    let mut a = attempt(&mut lock, pin, 1).unwrap();
+    let mut recovery = RecoveryCode::new();
+    run(lock.add_recovery(&mut a, &mut recovery, &mut TestRandom(Xorshift(77)), 1)).unwrap();
+    let backup = lock.backup().unwrap();
+    (lock, recovery, backup, key)
+}
+
+#[test]
+fn a_lock_takes_over_what_another_one_has_sealed() {
+    let (_, recovery, backup, old_key) = with_recovery("2580");
+    // Another device, with another master key.
+    let mut keys = Keys::new();
+    let mut random = TestRandom(Xorshift(99));
+    let mut lock = run(Lock::create(Flash::new(4), &mut code("1111"), &mut random, 0, &mut keys)).unwrap();
+    assert_ne!(*keys.records().unwrap(), old_key);
+
+    let adopt = |lock: &mut Lock<Flash>, pin: &str, backup: &[u8; BACKUP], code_: &RecoveryCode, keys: &mut Keys| {
+        let mut a = attempt(lock, pin, LATE)?;
+        run(lock.adopt(&mut a, (backup, code_), &mut code("1111"), &mut TestRandom::new(), LATE, keys))
+    };
+    let mut none = Keys::new();
+    let wrong = RecoveryCode(Secret([1; 16]));
+    assert_eq!(adopt(&mut lock, "1112", &backup, &recovery, &mut none), Err(Error::Wrong(0)), "another PIN");
+    assert_eq!(adopt(&mut lock, "1111", &backup, &wrong, &mut none), Err(Error::Wrong(0)), "another code");
+    assert_eq!(adopt(&mut lock, "1111", &[0; BACKUP], &recovery, &mut none), Err(Error::Malformed));
+    assert_eq!(none.state(), State::Empty);
+    let mut theirs = Keys::new();
+    let sheet = adopt(&mut lock, "1111", &backup, &recovery, &mut theirs).unwrap();
+    assert_eq!(*theirs.records().unwrap(), old_key);
+    // So far it was only a sheet of paper.
+    assert_eq!(unlock(&mut lock, "1111", LATE), Ok(*keys.records().unwrap()));
+
+    // Cut anywhere, it is done again and ends the same.
+    let before = lock.release();
+    for tear in TEARS {
+        for step in 1.. {
+            let mut flash = before.clone();
+            (flash.steps, flash.cut) = (0, Some((step, tear)));
+            let done = run(Lock::place(&mut flash, &sheet));
+            flash.power_on();
+            run(Lock::place(&mut flash, &sheet)).unwrap();
+            let mut lock = run(Lock::mount(flash, 0)).unwrap();
+            assert_eq!((lock.failures(), lock.backup()), (0, Some(backup)), "cut at step {step}");
+            assert_eq!(unlock(&mut lock, "1111", LATE), Ok(old_key), "cut at step {step}");
+            if done.is_ok() {
+                assert!(step > 5, "{step}");
+                break;
+            }
+        }
+    }
+
+    // Over a partition that holds no lock, or a broken one.
+    for fill in [0xff, 0, 0x5a] {
+        let mut flash = Flash::new(4);
+        flash.data.fill(fill);
+        run(Lock::place(&mut flash, &sheet)).unwrap();
+        assert_eq!(unlock(&mut run(Lock::mount(flash, 0)).unwrap(), "1111", LATE), Ok(old_key));
+    }
+    let mut damaged = sheet;
+    damaged[60] ^= 1;
+    assert_eq!(run(Lock::place(&mut Flash::new(4), &damaged)), Err(Error::Malformed));
+}
+
+#[test]
+fn a_stamp_belongs_to_one_lock() {
+    use crate::stamp::Stamp;
+    let stamp = |lock: &mut Lock<Flash>, pin: &str| {
+        let mut keys = Keys::new();
+        let mut a = attempt(lock, pin, LATE).unwrap();
+        run(lock.unlock(&mut a, LATE, &mut keys)).unwrap();
+        // Nobody has to open the vault for a backup at night.
+        keys.lock();
+        Stamp::of(&keys).unwrap()
+    };
+    assert_eq!(Stamp::of(&Keys::new()).err(), Some(Error::Locked));
+    let (mut lock, ..) = with_recovery("2580");
+    let one = stamp(&mut lock, "2580");
+    let tag = one.tag(b"what").unwrap();
+    // Another PIN changes nothing about it.
+    let mut a = attempt(&mut lock, "2580", LATE).unwrap();
+    run(lock.change(&mut a, &mut code("31415"), &mut TestRandom::new(), LATE)).unwrap();
+    let same = stamp(&mut lock, "31415");
+    assert_eq!(same.id, one.id);
+    assert!(same.fits(b"what", &tag) && !same.fits(b"That", &tag));
+    let mut random = TestRandom(Xorshift(99));
+    let mut theirs = run(Lock::create(Flash::new(4), &mut code("2580"), &mut random, 0, &mut Keys::new())).unwrap();
+    let other = stamp(&mut theirs, "2580");
+    assert!(other.id != one.id && !other.fits(b"what", &tag));
+}

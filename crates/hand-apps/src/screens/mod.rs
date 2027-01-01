@@ -3,6 +3,7 @@
 
 mod about;
 mod alarm;
+mod backup;
 mod bench;
 mod books;
 pub(crate) mod boot;
@@ -120,6 +121,10 @@ screens! {
     HardwareTest: bench::HardwareTest,
     /// Argument: the part's place in `Test::ALL`.
     HardwareStep: bench::HardwareStep,
+    /// Those on the card.
+    Backup: backup::Backup,
+    /// Argument: its place in the list.
+    BackupOpened: backup::BackupOpened,
     /// Argument: 1 if it asks by itself.
     Zone: zone::Zone,
     /// Those that may sync.

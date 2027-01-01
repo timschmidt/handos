@@ -1316,6 +1316,48 @@
   "grey": false
  },
  {
+  "id": "88f-backup",
+  "group": "Settings pages",
+  "note": "Backup. One each night, and by hand at any time. It says what anybody with the card could read, and what nobody can.",
+  "black": 0.2,
+  "grey": false
+ },
+ {
+  "id": "88g-backup-making",
+  "group": "Settings pages",
+  "note": "A backup is being made. The file gets its name only when it is whole, so the ones before are safe until then.",
+  "black": 0.1,
+  "grey": false
+ },
+ {
+  "id": "88h-backup-opened",
+  "group": "Settings pages",
+  "note": "One backup, made on this device. What it says depends on whose lock it was made under.",
+  "black": 0.086,
+  "grey": false
+ },
+ {
+  "id": "88i-backup-other",
+  "group": "Settings pages",
+  "note": "One backup from another device, or from before this one was erased. What is sealed needs the recovery code of that one.",
+  "black": 0.104,
+  "grey": false
+ },
+ {
+  "id": "88j-backup-ask",
+  "group": "Settings pages",
+  "note": "The question comes after the whole file was read and found good. What is there now is saved first.",
+  "black": 0.176,
+  "grey": false
+ },
+ {
+  "id": "88k-backup-restarting",
+  "group": "Settings pages",
+  "note": "From here on nothing can go wrong by a missing card or an empty battery: all of it is inside already. This picture stays until the system is there again.",
+  "black": 0.085,
+  "grey": false
+ },
+ {
   "id": "89-time",
   "group": "Settings pages",
   "note": "Date and time. The device asks the network first, then GPS; by hand works too.",
@@ -1452,7 +1494,7 @@
   "id": "l01-settings",
   "group": "Large text",
   "note": "Large text: six rows a page. The second line has the size of a normal first one.",
-  "black": 0.213,
+  "black": 0.212,
   "grey": false
  },
  {

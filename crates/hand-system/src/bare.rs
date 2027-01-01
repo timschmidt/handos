@@ -336,6 +336,7 @@ impl Device for Bare {
             7 if !self.knows_time => w.not_set.into(),
             7 => self.chosen(&w.time[0], Pref::TimeFrom),
             8 => w.language[0].options.first().map_or(Str::new(), |o| (*o).into()),
+            14 if self.pref(Pref::NightBackup) != 0 => w.backup_night.name.into(),
             11 => text!("{} {}", w.home, self.version),
             _ => Str::new(),
         }

@@ -95,7 +95,7 @@ const FORM: u8 = 0xc0;
 /// Records of the store itself.
 const STATE_ID: u32 = 0;
 const INTENT_ID: u32 = 257;
-const KEY_CHECK_ID: u32 = 258;
+pub const KEY_CHECK_ID: u32 = 258;
 const EMPTY_ID: u32 = 259;
 /// Kept here for `hand-sync`: the computers that may sync, always private.
 /// Neither lists nor sync show it.

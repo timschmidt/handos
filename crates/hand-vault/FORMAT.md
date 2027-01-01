@@ -38,6 +38,8 @@ Sectors 2 and 3 are a log of 16-byte entries: sequence number (4), tries without
 
 The backup of a lock is `HVBACK1` and the 73 bytes sealed by the recovery code.
 
+The backups of the device (`hand-system`, `backup.rs`) have that in their head, and a stamp: HMAC-SHA256 over the head, with a key that HKDF-SHA256 makes from the key of the messages. [`stamp`] has the words that go into it.
+
 ## A vault entry
 
 A record of kind 5 in `hand-pim`'s store: `01 01`, length of the rest (3 bytes, 7 bits each), purpose (2 vault, 3 SSH), the sealed head (233 bytes, context `entry head`), the sealed body (context `entry body`, sealed head).

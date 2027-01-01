@@ -168,7 +168,7 @@ def settings(c):
     ic = ["layers", "shield", "edit", "play", "keyboard", "alert", "lock", "folder"]
     for i, (a, b, _) in enumerate(rows):
         ui.row(c, TOP + i * ROW, a, b, icon=ic[i], sel=i == 0, chev=True)
-    ui.scrollbar(c, 0, 8, 14)
+    ui.scrollbar(c, 0, 8, 15)
     ui.bar(c, "icon:find|Find", right=("pop:Device",))
 
 

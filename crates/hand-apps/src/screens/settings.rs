@@ -20,7 +20,7 @@ use hand_ui::{
 };
 
 /// The icons, in the order of `Strings::pages`.
-static ICONS: [&Image; 14] = [
+static ICONS: [&Image; 15] = [
     &icons::LAYERS,
     &icons::EDIT,
     &icons::PLAY,
@@ -35,6 +35,7 @@ static ICONS: [&Image; 14] = [
     &icons::FILE,
     &icons::SHARE,
     &icons::SHIELD,
+    &icons::REPEAT,
 ];
 
 // Arguments of `Id::SettingsPage`: places in `Strings::pages`.
@@ -52,6 +53,7 @@ const UPDATES: u32 = 10;
 const ABOUT: u32 = 11;
 const COMPUTERS: u32 = 12;
 const VPN: u32 = 13;
+const BACKUP: u32 = 14;
 
 /// The pages in the order of their rows, first those that are there. About
 /// comes last.
@@ -59,11 +61,13 @@ fn pages(cx: &Cx<'_>) -> [Option<usize>; ICONS.len()] {
     let is_there = |page: &u32| match *page {
         COMPUTERS => cx.sys.has_sync(),
         VPN => cx.sys.built(Feature::App(Id::Vpn)),
+        BACKUP => cx.sys.has_backups(),
         UPDATES => cx.sys.built(Feature::Request(Request::LookForUpdate)),
         _ => true,
     };
     let mut out = [None; ICONS.len()];
-    let all = [RADIOS, VPN].into_iter().chain(DISPLAY..=UPDATES).chain([COMPUTERS, ABOUT]).filter(is_there);
+    let all = [RADIOS, VPN].into_iter().chain(DISPLAY..=STORAGE).chain([BACKUP]).chain(TIME..=UPDATES);
+    let all = all.chain([COMPUTERS, ABOUT]).filter(is_there);
     out.iter_mut().zip(all).for_each(|(o, page)| *o = Some(page as usize));
     out
 }
@@ -94,6 +98,7 @@ impl Screen for Settings {
                 VPN => Nav::Go(Id::Vpn, 0),
                 POWER => Nav::Go(Id::Power, 0),
                 COMPUTERS => Nav::Go(Id::Computers, 0),
+                BACKUP => Nav::Go(Id::Backup, 0),
                 SECURITY if cx.sys.lock_style() != crate::services::LockStyle::Off => Nav::Go(Id::Pin, what::SECURITY),
                 i => Nav::Go(Id::SettingsPage, i),
             };

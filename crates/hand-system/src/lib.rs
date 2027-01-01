@@ -26,6 +26,7 @@
 //! | [`sync`] | `Memory` 35 KB | `Shared` 1 KB |
 //! | [`port`] | `Port` 2 KB | |
 //! | [`put`] | `Memory` 7 KB | |
+//! | [`backup`] | `Line` 6 KB, `Memory` 14 KB, or in place of it `Room` over what an update has | `Backups` 1 KB |
 //! | [`talk`] | `Letters` 169 KB, 204 KB with `cellular`, `Bag` 156 KB | `Talk` 20 KB |
 //! | `cell` | `Work` 7 KB, `Line` 9 KB | `Handset` 1 KB |
 //! | [`bare`], [`motion`] | | `Bare` 4 KB |
@@ -40,6 +41,7 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod backup;
 pub mod bare;
 pub mod care;
 mod carry;
