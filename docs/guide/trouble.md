@@ -79,7 +79,7 @@ With a build that has a key:
 2. If there is a new version, the page shows its size and what is new. **Load** brings it onto the card. You can do something else meanwhile. If Wi-Fi goes, it goes on later, where it was.
 3. **Install**. Leave the card in and the device on. It takes some two minutes. If the power goes, the version you have stays.
 4. **Restart**. The new version is on trial for a minute then, and the one before comes back if it does not start well.
-5. Your own apps may need a second part from the same file. HandOS reminds you: go to **Updates** again, **Look now** and **Install**. If this one breaks off, all but your own apps works. Install it again.
+5. Your own apps may need a second part from the same file. HandOS reminds you: go to **Updates** again, **Look now** and **Install**. Until it is there, books have the letters of the menus, and the voice says some words wrongly. If this part breaks off, all but your own apps works. Install it again.
 
 **Look by itself** is off until you switch it on. Then HandOS asks once a day while it is in Wi-Fi, and tells you if there is something new. It loads and installs nothing by itself. **Early versions** also shows those that fewer people have tried.
 

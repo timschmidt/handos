@@ -6,6 +6,7 @@
 
 use crate::Work;
 use crate::folder::{Path, below, find};
+use crate::pieces::Pieces;
 use core::cell::Cell;
 use hand_about::Room;
 use hand_apps::services::{Book, BookLine, BookPlace, BookState, Books, Hunt, Listing};
@@ -15,7 +16,7 @@ use hand_books::norm::{BOLD, Item, Kind, item_at};
 use hand_books::shelf::{Books as Shelf, Found, LibPhase, Phase, Req, Scope};
 use hand_fs::{BlockDevice, DirEntry, Volume};
 use hand_ui::Str;
-use hand_ui::font::{Font, READ, READ_BOLD};
+use hand_ui::font::{Faces, Font, PLAIN};
 
 /// Pieces of lines that a page has room for.
 const PIECES: usize = 48;
@@ -23,25 +24,27 @@ const PIECES: usize = 48;
 const LEFT: i16 = 12;
 const TOP: i16 = 9;
 
-/// The page of the screens. `font` has to be another number with each change
-/// of the faces or their widths, or kept pages would end at the old places.
+/// The page of the screens; `font` is that of the [`Faces`].
 const PAGE: Params =
-    Params { width: 216, height: 252, line: 19, gap: 6, indent: 14, inset: 14, justify: false, font: 3 };
+    Params { width: 216, height: 252, line: 19, gap: 6, indent: 14, inset: 14, justify: false, font: 0 };
 
 /// The same with large text.
-const LARGE_PAGE: Params = Params { line: 24, gap: 7, font: 4, ..PAGE };
+const LARGE_PAGE: Params = Params { line: 24, gap: 7, ..PAGE };
 
 /// The faces of a page, large or not.
-struct Fonts(bool);
+struct Fonts {
+    faces: Faces,
+    large: bool,
+}
 
 impl Fonts {
-    fn of(&self, style: u8) -> &'static Font {
-        let font = if style & BOLD != 0 { &READ_BOLD } else { &READ };
-        if self.0 { font.larger() } else { font }
+    fn of(&self, style: u8) -> &Font {
+        self.faces.of(style & BOLD != 0, self.large)
     }
 
     fn page(&self) -> Params {
-        if self.0 { LARGE_PAGE } else { PAGE }
+        let [normal, large] = self.faces.numbers;
+        if self.large { Params { font: large, ..LARGE_PAGE } } else { Params { font: normal, ..PAGE } }
     }
 }
 
@@ -122,7 +125,8 @@ pub struct Reader<'m> {
 
 impl<'m> Reader<'m> {
     pub fn new(desk: &'m mut Desk) -> Self {
-        desk.shelf.request(Req::Params(PAGE));
+        let fonts = Fonts { faces: PLAIN, large: false };
+        desk.shelf.request(Req::Params(fonts.page()));
         Self {
             desk,
             len: 0,
@@ -133,7 +137,7 @@ impl<'m> Reader<'m> {
             leaving: false,
             due: false,
             lost: false,
-            fonts: Fonts(false),
+            fonts,
             has_card: false,
             scope: Scope::BooksFolder,
             want: Cell::new(None),
@@ -165,11 +169,26 @@ impl<'m> Reader<'m> {
 
     /// Large text or not. An open book stays at its place.
     pub fn set_large(&mut self, large: bool) {
-        if self.fonts.0 != large {
-            self.fonts = Fonts(large);
-            self.shown = None;
-            self.ask(Req::Params(self.fonts.page()));
+        if self.fonts.large != large {
+            self.fonts.large = large;
+            self.set_again();
         }
+    }
+
+    /// What lies in flash beside Rune, or [`Pieces::NONE`]: from then on
+    /// nothing here reads there. An open book stays at its place.
+    pub fn set_pieces(&mut self, p: &Pieces) {
+        let before = self.fonts.faces.numbers;
+        self.fonts.faces = p.faces.unwrap_or(PLAIN);
+        if self.fonts.faces.numbers != before {
+            self.set_again();
+        }
+    }
+
+    /// The open page in other letters.
+    fn set_again(&mut self) {
+        self.shown = None;
+        self.ask(Req::Params(self.fonts.page()));
     }
 
     /// Whether books are looked for on the whole card from now on, or only in
@@ -391,6 +410,9 @@ impl Books for Reader<'_> {
         // Damaged flash has worse to say than an empty page.
         f(room.text(p).unwrap_or(""));
         true
+    }
+    fn book_faces(&self) -> &Faces {
+        &self.fonts.faces
     }
     fn book_list(&self) -> Listing {
         let l = &self.desk.shelf.lib;

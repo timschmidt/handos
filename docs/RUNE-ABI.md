@@ -2,7 +2,7 @@
 
 Rune apps run in an image of their own, on a thread of their own. This file says what crosses the border, and what each side may rely on. The code is in `crates/hand-rune-abi`, which both sides use; where this file and the code differ, one of them has a defect.
 
-**Version 3.4.** (1.0 counted instructions in RUN instead of milliseconds. 2.0 did not answer functions such as *buzz*, for which Rune now waits, and its *permit* did not name the function. 3.1 adds the names of parts at the end of a page; 3.0 on either side works with it, but then a field loses letters when a part comes or goes. 3.2 brings the reference in the image; HandOS starts a 3.1 image, but has no reference then, and an older HandOS does not look for it. 3.3 brings the program of the motion sensor in the image, under the same rules. 3.4 adds the functions 42, 43 and the permissions 14, 15; see "What is older or newer".) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
+**Version 3.4.** (1.0 counted instructions in RUN instead of milliseconds. 2.0 did not answer functions such as *buzz*, for which Rune now waits, and its *permit* did not name the function. 3.1 adds the names of parts at the end of a page; 3.0 on either side works with it, but then a field loses letters when a part comes or goes. 3.2 brings the reference in the image; HandOS starts a 3.1 image, but has no reference then, and an older HandOS does not look for it. 3.3 brings the program of the motion sensor in the image, under the same rules. 3.4 adds the functions 42, 43 and the permissions 14, 15, and the pieces in the image; see "What is older or newer".) One number, `VERSION`: the upper 16 bits change when an old partner would misunderstand something, the lower 16 bits when something is added. Each side checks the upper half of the other's.
 
 ## Rules
 
@@ -29,8 +29,19 @@ The Rune image begins with a `Header` (32-bit fields, little endian, in this ord
 | its length | since 3.2 |
 | sensor | since 3.3: where the program of the motion sensor begins. It has nothing to do with Rune; the firmware has no room for it |
 | its length | since 3.3 |
+| pieces | since 3.4: where the list of the pieces begins; `tools/rune_image.py` fills it in |
+| their number | since 3.4 |
 
 HandOS reads the reference where it lies in flash, also while no Rune runs. Before it writes a new image it lets go of all that points there, and it opens the new one afterwards.
+
+**The pieces** are data of HandOS that the firmware has no room for and can do without for a while. They follow what was linked, and Rune knows nothing of them. Each has a line of 28 bytes in the list: 16 bytes of name, filled up with zeros, then as `u32` where it begins in the image, its length and its CRC-32. A program looks for the names it knows and reads each only if its sum is right, so an older or a newer one on either side does no harm. `crates/hand-system/src/pieces.rs` has them.
+
+| Name | What | Without it |
+|---|---|---|
+| `read`, `read-bold`, `read-large`, `read-large-bold` | the faces of books | books have the letters of the interface |
+| `lexicon` | words that the rules of speech get wrong | speech goes by the rules |
+
+**Who lets go.** An update asks (`rest` in `fw/src/rune.rs`): the interface ends Rune and forgets the reference and the pieces, and the voice gives back the lexicon, if need be in the middle of a text. Only when both have said so the first sector is erased. If one does not answer within five seconds, nothing is written. Whoever adds something that points into the image takes it back at the same place.
 
 `Start`: version; words in the link block; pointer to the link block; pointer to the heap block, aligned to 16; its bytes; then five functions of the C kind:
 

@@ -277,10 +277,11 @@ fn change(f: impl FnOnce(&mut Stats)) {
 /// ask for memory at once, so it starts when that stack is gone again.
 pub fn build(guarded: Guarded) {
     PARTS.signal(memory::with_huge_stack(guarded, || {
+        // Before the services, which have the lexicon for the voice.
+        sound::prepare();
         let sys = memory::place(system::start);
         live::apply(&mut sys.rest);
         let shell = memory::place(|| Shell::new(sys, Instant::now().as_millis()));
-        sound::prepare();
         (sys, shell, memory::place(Narrator::new))
     }));
 }

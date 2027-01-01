@@ -810,6 +810,38 @@ fn the_reference_is_found_only_where_there_is_one() {
     }
 }
 
+/// Names, places and sums, and nothing outside of the image.
+#[test]
+fn pieces_are_found_by_name() {
+    let line = |name: &str, from: u32, len: u32, sum: u32| {
+        let mut l = [0; 28];
+        l[..name.len()].copy_from_slice(name.as_bytes());
+        l[16..].copy_from_slice(&[from, len, sum].map(u32::to_le_bytes).concat());
+        l
+    };
+    // 52 bytes of head, 4 lines, and the bytes.
+    let image = |version: u32, from: u32, count: u32| {
+        let head = [image::MAGIC, version, 0, 0, 0, 0, 0, 0, 0, 0, 0, from, count].map(u32::to_le_bytes).concat();
+        let list = [line("read", 164, 3, 7), line("read-bold", 167, 2, 8), line("sixteen-letters!", 169, 1, 9)];
+        [&head[..], &list.concat(), &line("outside", 169, 2, 1), b"abcdef"].concat()
+    };
+    let now = hand_rune_abi::VERSION;
+    let good = image(now, 52, 4);
+    assert_eq!(image::piece(&good, "read"), Some((&b"abc"[..], 7)));
+    assert_eq!(image::piece(&good, "read-bold"), Some((&b"de"[..], 8)));
+    assert_eq!(image::piece(&good, "sixteen-letters!"), Some((&b"f"[..], 9)));
+    for name in ["rea", "read-", "outside", "nothing"] {
+        assert_eq!(image::piece(&good, name), None, "{name}");
+    }
+    for (version, from, count) in [(3 << 16 | 3, 52, 4), (4 << 16 | 4, 52, 4), (now, 52, 5), (now, u32::MAX, u32::MAX)]
+    {
+        assert_eq!(image::piece(&image(version, from, count), "read"), None, "{version:#x} {from} {count}");
+    }
+    for n in 0..good.len() {
+        _ = image::piece(&good[..n], "read");
+    }
+}
+
 /// So does an image from before the motion sensor's program came into it.
 #[test]
 fn the_sensor_has_its_own_part() {

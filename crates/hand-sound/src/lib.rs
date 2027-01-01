@@ -23,6 +23,7 @@ pub mod voice;
 /// clean alarm and speech, for its buffer lies in the scarce internal memory.
 pub const RATE: u32 = 32_000;
 
+pub use hand_speech::lexicon::Lexicon;
 pub use line::Line;
 pub use output::Output;
 pub use rules::{Kind, Rules};

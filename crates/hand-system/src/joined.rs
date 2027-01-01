@@ -45,6 +45,7 @@ use hand_fs::{BlockDevice, Volume};
 use hand_map::draw::Look as MapLook;
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::name::Stamp;
+use hand_ui::font::Faces;
 use hand_ui::{Canvas, Key, Str, TextBuf, text};
 use hand_vault::Block;
 
@@ -2304,6 +2305,7 @@ forward!(reader: Books {
     go_to_bookmark(i: usize);
     &book_place() -> BookPlace;
     &book_line(i: usize) -> Option<BookLine>;
+    &book_faces() -> &Faces;
     turn(by: i32) -> bool;
     = fn sort_books(&mut self, by_title: bool) {
         self.rest.set_pref(Pref::BooksByTitle, by_title.into());

@@ -2,6 +2,7 @@
 
 use super::Moment;
 use hand_ui::Str;
+use hand_ui::font::Faces;
 
 /// What plays.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -311,6 +312,9 @@ pub trait Books {
     /// [`hand_about::PARTS`]. It is unpacked in the memory that unpacks books:
     /// false, and `f` is not called, while that is in use.
     fn licence(&mut self, part: usize, f: &mut dyn FnMut(&str)) -> bool;
+    /// What [`Books::book_line`] is set in. Another one from one picture to the
+    /// next, if an update changes the flash where it lies.
+    fn book_faces(&self) -> &Faces;
     /// The list goes by title, not by when they were read.
     fn books_by_title(&self) -> bool;
     fn sort_books(&mut self, by_title: bool);

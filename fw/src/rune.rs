@@ -11,7 +11,7 @@
 use crate::{
     flash, input, live, memory, parts,
     sha::{self, Long},
-    ui, update,
+    sound, ui, update,
 };
 use core::{
     cell::Cell,
@@ -37,6 +37,7 @@ use hand_rune_abi::{
     image::{Header, Start},
     link::Link,
 };
+use hand_system::pieces::Pieces;
 use hand_update::{Device, Error, Known, ROOM};
 
 /// The window, at the end of the PSRAM. The address is that of fw-rune/link.x.
@@ -137,12 +138,32 @@ fn file() -> Option<(flash::Area, &'static File)> {
 /// The pages about Rune, in the image. They are shown and never run, and have a
 /// sum of their own, so this does not wait for [`check`], which takes long.
 pub fn reference() -> Option<Reference<'static>> {
+    let image = lasting()?;
+    Reference::open(hand_rune_abi::image::reference(image)?).ok().filter(Reference::check)
+}
+
+/// The letters of books and the lexicon, which are in the image too. Each has a sum of its own.
+pub fn pieces() -> Pieces {
+    let start = Instant::now();
+    let pieces = lasting().map_or(Pieces::NONE, Pieces::open);
+    let Pieces { faces, lexicon } = &pieces;
+    println!(
+        "hand_rune pieces: faces={} lexicon={} ms={}",
+        faces.is_some(),
+        lexicon.is_some(),
+        start.elapsed().as_millis()
+    );
+    pieces
+}
+
+/// The image for those who keep something that points into it: the interface
+/// and the voice. Nobody else, as [`rest`] asks these two to let go of it.
+fn lasting() -> Option<&'static [u8]> {
     let (area, file) = file()?;
     let len = (file.len as usize).min(area.len() as usize - NOTES - HASH);
-    // SAFETY: inside the mapped partition. It changes only after the interface
-    // has closed the reference: see `rest`.
-    let image = unsafe { slice::from_raw_parts(area.address() as *const u8, len) };
-    Reference::open(hand_rune_abi::image::reference(image)?).ok().filter(Reference::check)
+    // SAFETY: inside the mapped partition. It changes only after both have let
+    // go: see `rest`.
+    Some(unsafe { slice::from_raw_parts(area.address() as *const u8, len) })
 }
 
 /// The program of the motion sensor, which is in the image too. It is copied
@@ -358,8 +379,8 @@ impl Drop for Rest {
     }
 }
 
-/// Asks the interface to end Rune and to close the reference, for a new image. `None` if an app is open,
-/// or if nobody answers. One at a time.
+/// Asks the interface to end Rune and to let go of the reference and the [`pieces`], and then the voice to give the
+/// lexicon back, for a new image. `None` if an app is open, or if somebody does not answer. One at a time.
 pub async fn rest() -> Option<Rest> {
     RESTS.reset();
     RESTING.store(true, Ordering::Release);
@@ -367,6 +388,8 @@ pub async fn rest() -> Option<Rest> {
     if parts::has(parts::RUNE) {
         input::send(input::What::Services).await;
         with_timeout(embassy_time::Duration::from_secs(5), RESTS.wait()).await.ok()?;
+        // The interface has taken it away already; the voice may be in the middle of a word.
+        with_timeout(embassy_time::Duration::from_secs(5), sound::lexicon_is_back()).await.ok()?;
     }
     Some(rest)
 }

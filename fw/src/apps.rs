@@ -1,10 +1,11 @@
 //! Rune apps in the interface: the desk with the editor and the app that
 //! runs, on this side of the link; and a caretaker on core 0 that starts Rune
 //! and puts a new one in the place of a dead one.
-use crate::{input, rune, system::System};
+use crate::{input, rune, sound, system::System};
 use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex as Cs, once_lock::OnceLock, signal::Signal};
 use hand_apps::services::{Programs as _, RunState};
+use hand_system::pieces::Pieces;
 
 /// The words of the link, which lie in the desk's memory.
 pub static RING: OnceLock<&'static [AtomicU32]> = OnceLock::new();
@@ -56,6 +57,12 @@ fn why(s: rune::State) -> &'static str {
     }
 }
 
+/// What lies beside Rune in its image, to all who use it; or nothing more.
+pub fn give(sys: &mut System, pieces: &Pieces) {
+    sys.set_pieces(pieces);
+    sound::set_lexicon(pieces.lexicon);
+}
+
 /// What the interface knows of all this.
 #[derive(Default)]
 pub struct Apps {
@@ -100,6 +107,7 @@ impl Apps {
                 seen = true;
                 if self.rests {
                     sys.close_reference();
+                    give(sys, &Pieces::NONE);
                     rune::RESTS.signal(());
                 } else {
                     self.ask(Want::Start);
@@ -118,6 +126,7 @@ impl Apps {
                 if let Some(book) = rune::reference() {
                     sys.open_reference(book);
                 }
+                give(sys, &rune::pieces());
                 self.ask(Want::Start);
             }
         } else if !self.rests && !self.active {

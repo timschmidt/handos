@@ -44,6 +44,7 @@ use crate::math::{clampf, sin_turns, soft_clip, to_i16};
 use crate::convert::{Converter, Token};
 use crate::duration::{self, Speed};
 use crate::klatt::{Dsp, FS, Frame, TICK};
+use crate::lexicon::Lexicon;
 use crate::normalise::Options;
 use crate::phoneme::{Class, Ph, Stress};
 use crate::prosody::{BreakKind, Contour};
@@ -1108,7 +1109,12 @@ impl core::fmt::Debug for Speaker {
 impl Speaker {
     /// A speaker with the built-in lexicon.
     pub fn new(cfg: Config, opts: Options) -> Speaker {
-        Speaker { conv: Converter::new(opts, cfg.speed), synth: Synth::new(cfg), active: false }
+        Speaker::with_lexicon(cfg, opts, Lexicon::builtin())
+    }
+
+    /// A speaker over another lexicon; see [`Converter::set_lexicon`].
+    pub fn with_lexicon(cfg: Config, opts: Options, lex: Lexicon<'static>) -> Speaker {
+        Speaker { conv: Converter::with_lexicon(opts, cfg.speed, lex), synth: Synth::new(cfg), active: false }
     }
 
     /// The converter.

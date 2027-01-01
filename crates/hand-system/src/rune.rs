@@ -41,6 +41,7 @@ use crate::bare::Rest;
 use crate::fetch;
 use crate::joined::Joined;
 use crate::organiser::Organiser;
+use crate::pieces::Pieces;
 use asks::Asks;
 use core::cell::Cell;
 use core::sync::atomic::AtomicU32;
@@ -818,6 +819,13 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
 
     pub fn open_reference(&mut self, book: Reference<'static>) {
         self.rune.bench.shop.open_book(book);
+    }
+
+    /// What lies beside Rune in flash, but for the lexicon, which is the
+    /// voice's. With [`Pieces::NONE`] nothing reads there from then on: call it
+    /// before the image is written.
+    pub fn set_pieces(&mut self, p: &Pieces) {
+        self.reader.set_pieces(p);
     }
 
     /// There is no Rune that could run what waits to be started, for this

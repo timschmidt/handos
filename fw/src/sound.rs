@@ -42,7 +42,7 @@ use hand_apps::{
 use hand_board::audio::{Action, START, STOP};
 use hand_dsp::meter::{Levels, db10};
 use hand_music::Out;
-use hand_sound::{Kind, Output as Sum, RATE, Rules, Tone, Voice, output::to_16};
+use hand_sound::{Kind, Lexicon, Output as Sum, RATE, Rules, Tone, Voice, output::to_16};
 use static_cell::StaticCell;
 
 type Line = hand_sound::Line<Cs>;
@@ -668,6 +668,21 @@ pub fn say(sys: &System, narrator: &mut Narrator, now: u64) {
         line.say(text, sys.pref(Pref::SpeechRate), g);
     }
     narrator.wipe();
+}
+
+/// The words that the rules of speech get wrong: see [`crate::rune::pieces`].
+pub fn set_lexicon(lexicon: Option<Lexicon<'static>>) {
+    if let Some(line) = LINE.try_get() {
+        line.set_lexicon(lexicon);
+    }
+}
+
+/// Waits until the voice reads in none, after `set_lexicon(None)`: a tenth of
+/// a second, unless the other threads leave it no time.
+pub async fn lexicon_is_back() {
+    while LINE.try_get().is_some_and(|l| l.has_lexicon_out()) {
+        Timer::after_millis(5).await;
+    }
 }
 
 /// Nothing more is said, and nothing of it stays in memory.

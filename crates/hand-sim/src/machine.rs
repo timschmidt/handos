@@ -1306,7 +1306,8 @@ fn build<R: Outside>(
     map.set_catalog(block_on(helpers.painter.open(&mut helpers.maps.with(None))));
     let console = Remote::new(keep(Paper::new)?);
     let folder = Folder::new(keep(Rows::new)?, &INSIDE);
-    let reader = Reader::new(keep(Desk::new)?);
+    let mut reader = Reader::new(keep(Desk::new)?);
+    reader.set_pieces(&hand_system::pieces::Pieces::built_in());
     let gallery = Gallery::new(keep(Roll::new)?);
     let dictaphone = Dictaphone::new(keep(Takes::new)?, words.recording);
     let mut all = Joined::new(

@@ -148,6 +148,10 @@ const IMAGES: [(&str, &str, &str, &str); 7] = [
     ("fw-rune", "handos-rune", "rune", ""),
 ];
 
+/// Some of what lies beside Rune, as the firmware has no room for it. One call of a function for the simulator, and
+/// it would be there twice.
+const PIECES: [&str; 2] = ["crates/hand-ui/assets/read.hfnt", "crates/hand-speech/src/lexicon.bin"];
+
 pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     let esp = match Xtensa::find() {
         Ok(e) => e,
@@ -220,6 +224,16 @@ pub fn fw_images(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
             // Without them both installers refuse the image.
             if name != "rune" && !bytes.windows(mark.len()).any(|w| w == mark) {
                 failed.push(format!("{name}: the image lacks \"{}\"", mark.escape_ascii()));
+            }
+        }
+        if name != "rune" {
+            for file in PIECES {
+                let piece = fs::read(gate.root.join(file))?;
+                // Some bytes from its middle: two of them may begin alike.
+                let some = &piece[piece.len() / 2..][..64];
+                if bytes.windows(some.len()).any(|w| w == some) {
+                    failed.push(format!("{name}: {file} is in the firmware, not only beside Rune"));
+                }
             }
         }
         let size = bytes.len() as u64;

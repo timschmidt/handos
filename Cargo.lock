@@ -1809,6 +1809,7 @@ dependencies = [
  "hand-samples",
  "hand-settings",
  "hand-sim",
+ "hand-speech",
  "hand-ssh",
  "hand-stream",
  "hand-sync",

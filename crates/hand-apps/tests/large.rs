@@ -15,10 +15,10 @@ static FACES: [&Font; 16] = [
     &font::SMALL_BOLD,
     &font::HEAD,
     &font::LARGE,
-    &font::READ,
-    &font::READ_BOLD,
-    &font::READ_LARGE,
-    &font::READ_LARGE_BOLD,
+    font::LITERATA.of(false, false),
+    font::LITERATA.of(true, false),
+    font::LITERATA.of(false, true),
+    font::LITERATA.of(true, true),
     &font::NUM26,
     &font::NUM56,
     &font::NUM84,
@@ -229,6 +229,8 @@ fn small(p: &Paper, normal: &Paper, wide: bool) -> Vec<String> {
         let large = match face.larger() {
             l if !std::ptr::eq(l, *face) => l,
             _ if std::ptr::eq(*face, &raw const font::TERM6) => &font::TERM8,
+            _ if std::ptr::eq(*face, font::LITERATA.of(false, false)) => font::LITERATA.of(false, true),
+            _ if std::ptr::eq(*face, font::LITERATA.of(true, false)) => font::LITERATA.of(true, true),
             _ => continue,
         };
         let (more, up) = (large.width(&t.text) - t.at.w, (large.cap - t.at.h + 1) / 2);
