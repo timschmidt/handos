@@ -6,7 +6,7 @@ This is the short form. The [log for developers](../../docs/STATUS.md) has every
 
 ## 2026-12-31
 
-- **A VPN with WireGuard,** in the simulator and against the WireGuard of Linux. The device has not run it.
+- **A VPN with WireGuard,** on the device, against the WireGuard of Linux on a computer in the same Wi-Fi. While it is down, nothing goes beside it if you want that.
 - **HandOS runs in the browser,** on the page [Try it](../try/try.html).
 - **Installing from the browser was tried with a real device:** saving what is on it, installing, updating, and bringing the copy back. It is offered with the first release.
 - **Messages by Reticulum work on the device,** over Wi-Fi and both ways. One can hold 4,096 bytes, about two pages of a book.

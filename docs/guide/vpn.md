@@ -2,7 +2,7 @@
 
 A VPN leads everything that HandOS does on the network through a tunnel to a computer that you trust: the terminal, maps, the clock, Reticulum, and your own apps. Two things come of it. You reach computers at home that nothing else leads to. And whoever runs the Wi-Fi where you are sees only that there is a tunnel, and where it goes.
 
-HandOS knows one kind, WireGuard, and one tunnel at a time. It goes over Wi-Fi. It was tried with the WireGuard of Linux on a computer, and in the simulator. On the device nobody has tried it yet.
+HandOS knows one kind, WireGuard, and one tunnel at a time. It goes over Wi-Fi. It was tried on the device with the WireGuard of Linux on a computer in the same Wi-Fi, not yet with a server on the Internet.
 
 ## With a file
 
