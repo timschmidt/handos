@@ -22,6 +22,7 @@ use hand_dsp::decimate::Decimator;
 use hand_ui::Str;
 
 use crate::sound::{Order, Put, Start, What};
+use crate::tempo::Tempo;
 use crate::{Complaint, Deck};
 
 /// A song is given up when so many bytes in a row made no sound.
@@ -211,7 +212,8 @@ impl<'d, M: RawMutex> Engine<'d, M> {
         if !(1..=2).contains(&info.channels) {
             return Err(Complaint::Channels.into());
         }
-        let arena = self.arena.get_mut(..plan.arena).ok_or(Complaint::Unknown)?;
+        let (arena, rest) = self.arena.split_at_mut_checked(plan.arena).ok_or(Complaint::Unknown)?;
+        let mut tempo = Tempo::new(rest);
         let (mut decoder, info) = {
             let mut s = deck.stream.lock().await;
             let s = s.as_mut().filter(|_| !deck.sound.is_late(turn)).ok_or(Break::Late)?;
@@ -225,7 +227,7 @@ impl<'d, M: RawMutex> Engine<'d, M> {
         if from > 0 {
             frame = seek(deck, turn, &mut decoder, from).await?;
         }
-        begin(deck, turn, tape.song, frame, &info, way.out).await?;
+        begin(deck, turn, tape.song, frame, &info, way.out, &mut tempo).await?;
         // After a jump nothing need be left.
         let mut heard = from > 0;
         let mut since = position(deck).await;
@@ -237,7 +239,7 @@ impl<'d, M: RawMutex> Engine<'d, M> {
                 self.bench.halves.reset();
                 self.bench.resampler.reset();
                 let frame = seek(deck, turn, &mut decoder, to).await?;
-                begin(deck, turn, tape.song, frame, &info, way.out).await?;
+                begin(deck, turn, tape.song, frame, &info, way.out, &mut tempo).await?;
                 since = position(deck).await;
             }
             let (step, at, end) = {
@@ -255,7 +257,7 @@ impl<'d, M: RawMutex> Engine<'d, M> {
             match step {
                 Ok(Step::Pcm(mut block)) => {
                     (heard, since) = (true, at);
-                    match self.bench.give(deck, turn, &mut block, info.channels, way.resample).await {
+                    match self.bench.give(deck, turn, &mut block, info.channels, way.resample, &mut tempo).await {
                         Err(Break::Late) | Ok(()) => {}
                         Err(e) => return Err(e),
                     }
@@ -274,7 +276,11 @@ impl<'d, M: RawMutex> Engine<'d, M> {
             return Err(Complaint::Damaged.into());
         }
         if way.resample {
-            self.bench.finish(deck, turn).await?;
+            self.bench.finish(deck, turn, &mut tempo).await?;
+        }
+        if tempo.is_on() {
+            tempo.end();
+            stretch(deck, turn, &mut tempo, &[]).await?;
         }
         Ok(())
     }
@@ -324,8 +330,11 @@ async fn begin<M: RawMutex>(
     frame: u64,
     info: &StreamInfo,
     out: u32,
+    tempo: &mut Tempo<'_>,
 ) -> Result<(), Break> {
-    mark(deck, turn, What::Start(Start { song, frame, rate: info.rate, out, frames: info.frames })).await
+    let wanted = deck.sound.speed();
+    let speed = tempo.begin(out, wanted);
+    mark(deck, turn, What::Start(Start { song, frame, rate: info.rate, out, frames: info.frames, speed, wanted })).await
 }
 
 /// What the file is; its read position is behind any tags then.
@@ -383,6 +392,7 @@ impl Bench {
         block: &mut PcmBlock<'_>,
         channels: u8,
         resample: bool,
+        tempo: &mut Tempo<'_>,
     ) -> Result<(), Break> {
         let two = usize::from(channels != 1);
         let frames = block.len() >> two;
@@ -412,13 +422,13 @@ impl Bench {
                 };
                 if resample { self.resampler.feed(frame, add) } else { add(frame) }
             }
-            emit(deck, turn, &self.batch[..filled]).await?;
+            emit(deck, turn, tempo, &self.batch[..filled]).await?;
         }
         Ok(())
     }
 
     /// What the resampler still holds.
-    async fn finish<M: RawMutex>(&mut self, deck: &Deck<'_, M>, turn: u32) -> Result<(), Break> {
+    async fn finish<M: RawMutex>(&mut self, deck: &Deck<'_, M>, turn: u32, tempo: &mut Tempo<'_>) -> Result<(), Break> {
         let (mut n, batch) = (0, &mut self.batch);
         self.resampler.finish(|f| {
             if let Some(to) = batch.get_mut(n) {
@@ -426,11 +436,37 @@ impl Bench {
                 n += 1;
             }
         });
-        emit(deck, turn, &self.batch[..n]).await
+        emit(deck, turn, tempo, &self.batch[..n]).await
     }
 }
 
-async fn emit<M: RawMutex>(deck: &Deck<'_, M>, turn: u32, mut frames: &[[i16; 2]]) -> Result<(), Break> {
+async fn emit<M: RawMutex>(
+    deck: &Deck<'_, M>,
+    turn: u32,
+    tempo: &mut Tempo<'_>,
+    frames: &[[i16; 2]],
+) -> Result<(), Break> {
+    if tempo.is_on() { stretch(deck, turn, tempo, frames).await } else { put(deck, turn, frames).await }
+}
+
+/// Gives out all that becomes of `frames` at another speed.
+async fn stretch<M: RawMutex>(
+    deck: &Deck<'_, M>,
+    turn: u32,
+    tempo: &mut Tempo<'_>,
+    mut frames: &[[i16; 2]],
+) -> Result<(), Break> {
+    loop {
+        let (took, made) = tempo.turn(frames);
+        if (took, made) == (0, 0) {
+            return Ok(());
+        }
+        frames = &frames[took..];
+        put(deck, turn, &tempo.out[..made]).await?;
+    }
+}
+
+async fn put<M: RawMutex>(deck: &Deck<'_, M>, turn: u32, mut frames: &[[i16; 2]]) -> Result<(), Break> {
     while !frames.is_empty() {
         match deck.sound.put(turn, frames) {
             Put::Took(n) => frames = &frames[n..],

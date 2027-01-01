@@ -23,6 +23,7 @@ pub struct Media {
     pub collection: Collection,
     pub trouble: Option<(MusicFault, &'static str)>,
     shuffled: bool,
+    speed: u16,
     /// For a licence text.
     room: hand_about::Room,
 }
@@ -125,6 +126,7 @@ impl Media {
             collection: Collection::Ready,
             trouble: None,
             shuffled: false,
+            speed: 100,
             room: hand_about::Room::new(),
         }
     }
@@ -191,6 +193,12 @@ impl Player for Fake {
     }
     fn set_shuffle(&mut self, on: bool) {
         self.media.shuffled = on;
+    }
+    fn speed(&self) -> u16 {
+        self.media.speed
+    }
+    fn set_speed(&mut self, percent: u16) {
+        self.media.speed = percent;
     }
     fn collection(&self) -> Collection {
         if self.card { self.media.collection } else { Collection::NoCard }

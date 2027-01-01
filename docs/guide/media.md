@@ -16,6 +16,8 @@ A playlist is an M3U file in the folder `Playlists` or `Music` of the card, or o
 
 ![Lyrics](../../design/screens/70l-lyrics.png)
 
+**Speed** plays slower or faster, from half to twice as fast, without changing the pitch: for talks, or to learn a tune. It stays so for all songs until you choose **1×** or switch the device off. Any other speed stands below the line of the song.
+
 | Keys | What they do |
 |---|---|
 | space | Pause, and on again |
@@ -23,6 +25,7 @@ A playlist is an M3U file in the folder `Playlists` or `Music` of the card, or o
 | `sym` `O` | **Songs** |
 | `sym` `P` | **Add to a playlist** |
 | `sym` `L` | **Lyrics** |
+| `sym` `V` | **Speed** |
 | `sym` `R` | **Look for music again**, in the library |
 
 On the device the player ran, but nobody has listened to it yet.

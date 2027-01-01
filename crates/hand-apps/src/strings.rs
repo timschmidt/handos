@@ -1449,6 +1449,7 @@ strings! {
     no_music_card: &'static str = "The music is on the card.",
     no_playlists: &'static str = "No playlists",
     lyrics: &'static str = "Lyrics",
+    play_speed: &'static str = "Speed",
     no_lyrics: &'static str = "No lyrics",
     no_lyrics_why: &'static str = "Put a file with the name of the\nsong and the ending .lrc beside it.",
     add_to_playlist: &'static str = "Add to a playlist",
@@ -1464,7 +1465,7 @@ strings! {
     into_inside: &'static str = "The store inside is for HandOS alone",
     not_from_inside: &'static str = "Music plays from the card only",
     // In the order of `MusicFault`.
-    music_faults: [&'static str; 11] = [
+    music_faults: [&'static str; 12] = [
         "This file is damaged",
         "This kind of file cannot be played",
         "Only mono and stereo can be played",
@@ -1476,6 +1477,7 @@ strings! {
         "Too many folders: not all were searched",
         "Stop the recording first",
         "Song added",
+        "Plays at its own speed only",
     ],
     recorder: &'static str = "Recorder",
     left_on_card: &'static str = "Left on card:",

@@ -40,6 +40,7 @@ Fixes and tests of Orpheus after that revision, from its branch `post-0.1`. None
 | `hand-tags` | `3f83b250`, `b3025828`, `73f8f1fe`, a part of `0e99b8bb` | UTF-8 in WAV and AIFF, the order of `TDOR` and `TDRC`, the lower of two tags, lengths of MP3 files, long lines of lyrics. |
 | `hand-music` | the crate `orpheus-playlist`, its `edit` and `tree` | Putting a song into an M3U file: the way to a song's folder, and the lines. Written anew for a card that is read without waiting. Not taken: taking songs out. |
 | | `lyrics` of `orpheus-library` and `orpheus-apps` | The words of a song: where they are, lines of any encoding, pages without a list of the lines. Here a page begins with the line that is sung, 28 KB of a text are read, and the words of one line in `SYLT` are put together. |
+| `hand-dsp` | `stretch` of `orpheus-dsp`, post-0.1 (`5efb1473` to `9ad528b3`) | Playback speed with the pitch kept, and its tests. Without what goes with Orpheus's sound loop (`Tempo`, costs, `room`); `hand-music` has its own (`tempo.rs`). |
 | `hand-recorder` | `d62059fc` | One pause of the card is one gap. |
 
 ## Work of others inside these crates

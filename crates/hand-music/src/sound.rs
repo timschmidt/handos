@@ -19,6 +19,8 @@ use embassy_sync::blocking_mutex::{Mutex, raw::RawMutex};
 use embassy_sync::signal::Signal;
 
 use crate::Complaint;
+use crate::tempo::NORMAL;
+use hand_dsp::stretch::{SPEED_MAX, SPEED_MIN};
 
 /// Frames of a fade, 5 to 16 ms: enough that nothing clicks.
 const FADE: u32 = 256;
@@ -54,6 +56,10 @@ pub(crate) struct Start {
     pub out: u32,
     /// The song's length, if known.
     pub frames: Option<u64>,
+    /// How fast it goes, in percent of the song's own speed.
+    pub speed: u16,
+    /// How fast it was to go.
+    pub wanted: u16,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -103,6 +109,8 @@ struct State {
     soft: bool,
     play: bool,
     gain: u32,
+    /// Percent, for what is decoded from now on.
+    speed: u16,
     /// The decoder waits for room.
     waits: bool,
     starved: u32,
@@ -148,6 +156,7 @@ impl<'d, M: RawMutex> Sound<'d, M> {
                 soft: false,
                 play: false,
                 gain: gain(60),
+                speed: NORMAL,
                 waits: false,
                 starved: 0,
             })),
@@ -178,6 +187,17 @@ impl<'d, M: RawMutex> Sound<'d, M> {
     pub(crate) fn set_play(&self, play: bool) {
         self.with(|s| s.play = play);
         self.call();
+    }
+
+    /// How fast the songs are to go, in percent.
+    pub(crate) fn speed(&self) -> u16 {
+        self.with(|s| s.speed)
+    }
+
+    /// For what is decoded from now on; the [`Reader`](crate::Reader) has what
+    /// lies ready decoded again.
+    pub(crate) fn set_speed(&self, percent: u16) {
+        self.with(|s| s.speed = percent.clamp(SPEED_MIN, SPEED_MAX));
     }
 
     /// Enough lies ready, and may sound.
@@ -213,7 +233,8 @@ impl<'d, M: RawMutex> Sound<'d, M> {
             let later = s.marks.iter().flatten().filter(|m| m.at <= s.tail);
             let mut later = later.filter_map(|m| if let What::Start(w) = m.what { Some((w, m.at)) } else { None });
             let (start, at) = later.next_back().or(s.now.map(|n| (n, s.now_at)))?;
-            let passed = (s.tail - at) * u64::from(start.rate) / u64::from(start.out.max(1));
+            let passed = (s.tail - at) * u64::from(start.rate) * u64::from(start.speed);
+            let passed = passed / (u64::from(start.out.max(1)) * u64::from(NORMAL));
             Some((start, start.frame + passed))
         })
     }
@@ -572,7 +593,7 @@ mod tests {
     }
 
     fn start(song: u32, out: u32) -> What {
-        What::Start(Start { song, frame: 0, rate: out, out, frames: None })
+        What::Start(Start { song, frame: 0, rate: out, out, frames: None, speed: 100, wanted: 100 })
     }
 
     fn frames(from: i16, n: usize) -> Vec<[i16; 2]> {

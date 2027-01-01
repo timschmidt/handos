@@ -6,7 +6,7 @@ import icons as I
 import story
 import ui
 from px import B, BOT, F, H, ROW, ROWC, TITLE, TOP, W, Wh
-from screens_apps import COM, MED, PIM, TOOL
+from screens_apps import COM, MED, PIM, TOOL, music
 from screens_system import calendar_below, launcher, screen
 from ui import act
 
@@ -861,6 +861,13 @@ def no_lyrics(c):
     ui.title(c, "The Long Pier", back=True)
     ui.empty(c, "music", "No lyrics", "Put a file with the name of the\nsong and the ending .lrc beside it.")
     ui.bar(c, ("icon:pause|Pause", {}))
+
+
+@screen("70n-speed", "How fast the songs go, with the pitch kept. Any other speed than the song's own stands below the line.", MED)
+def speed(c):
+    music(c)
+    c.text(120, 237, "1.5×", "small", align="c")
+    ui.menu(c, [[(a, None) for a in ("0.5×", "0.75×", "0.9×", "1×", "1.1×", "1.25×", "1.5×", "2×")]], corner=True, sel=6, mark=6)
 
 
 def finding(c, head, line, action, part=None):

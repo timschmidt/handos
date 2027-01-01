@@ -20,6 +20,20 @@ const LOOK: u16 = 2;
 const STOP: u16 = 3;
 const TO_LIST: u16 = 4;
 const LYRICS: u16 = 5;
+const SPEED: u16 = 6;
+
+/// What one can choose, in percent of the song's own speed.
+const SPEEDS: [u16; 8] = [50, 75, 90, 100, 110, 125, 150, 200];
+
+/// "1.25×"
+fn times(percent: u16) -> Str<8> {
+    let (whole, rest) = (percent / 100, percent % 100);
+    match (rest, rest % 10) {
+        (0, _) => text!("{whole}×"),
+        (_, 0) => text!("{whole}.{}×", rest / 10),
+        _ => text!("{whole}.{rest:02}×"),
+    }
+}
 
 /// Says why something did not play, once.
 pub fn say_trouble(cx: &mut Cx<'_>) {
@@ -96,6 +110,10 @@ impl Screen for Music {
         draw_progress(&mut ui.c, line, t.at as i32, t.length as i32);
         ui.c.text(8, 237, &span(t.at), &SMALL, Ink::Black);
         ui.c.text_right(232, 237, &text!("−{}", span(t.length.saturating_sub(t.at))) as &Str<20>, &SMALL, Ink::Black);
+        let speed = cx.sys.speed();
+        if speed != 100 {
+            ui.c.text_centre(120, 237, &times(speed), &SMALL, Ink::Black);
+        }
         if !t.paused {
             ui.wake_at(ui.now + 1000);
         }
@@ -133,6 +151,7 @@ impl Screen for Music {
         shuffle_item(cx, m);
         if cx.sys.track().is_some() {
             m.item(cx.s.add_to_playlist, 'P', TO_LIST).item(cx.s.lyrics, 'L', LYRICS);
+            m.item(cx.s.play_speed, 'V', SPEED);
         }
     }
 
@@ -142,6 +161,15 @@ impl Screen for Music {
         }
         if m == Message::Command(LYRICS) {
             return Nav::Go(Id::Lyrics, 0);
+        }
+        if m == Message::Command(SPEED) {
+            let now = cx.sys.speed();
+            choose(cx, 0, SPEEDS.map(times), SPEEDS.iter().position(|s| *s == now));
+        }
+        if let Message::Chosen(i) = m
+            && let Some(speed) = SPEEDS.get(usize::from(i))
+        {
+            cx.sys.set_speed(*speed);
         }
         answer(cx, m);
         Nav::Stay

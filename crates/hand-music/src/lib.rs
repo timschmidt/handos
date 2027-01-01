@@ -130,6 +130,7 @@ mod music;
 mod reader;
 mod shelf;
 mod sound;
+mod tempo;
 mod words;
 
 use core::cell::RefCell;
@@ -155,7 +156,8 @@ pub use sound::{Out, Speaker};
 pub const STREAM: usize = 128 * 1024;
 /// Frames that are decoded ahead: 0.7 s at 44.1 kHz.
 pub const FRAMES: usize = 32 * 1024;
-/// The most memory that a decoder asks for: Vorbis with the largest blocks.
+/// The most memory that a decoder asks for: Vorbis with the largest blocks. To
+/// play slower or faster, 2.3 to 4 KB must be left.
 pub const ARENA: usize = 72 * 1024;
 /// Songs in the queue at most. Of a longer list, a part is played.
 pub const QUEUE: usize = hand_player::queue::EDIT_MAX;

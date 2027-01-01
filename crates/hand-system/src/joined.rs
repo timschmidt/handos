@@ -1673,6 +1673,8 @@ forward!(music: Player {
     play_queued(i: usize);
     &shuffled() -> bool;
     set_shuffle(on: bool);
+    &speed() -> u16;
+    set_speed(percent: u16);
     &collection() -> Collection;
     find_music(on: bool);
     &shelf(s: Shelf) -> Option<usize>;

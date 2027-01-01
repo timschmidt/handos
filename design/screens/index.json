@@ -1106,6 +1106,13 @@
   "grey": false
  },
  {
+  "id": "70n-speed",
+  "group": "Media",
+  "note": "How fast the songs go, with the pitch kept. Any other speed than the song's own stands below the line.",
+  "black": 0.134,
+  "grey": false
+ },
+ {
   "id": "71-recorder",
   "group": "Media",
   "note": "Recorder. A steady level meter, elapsed time and what is left on the card.",

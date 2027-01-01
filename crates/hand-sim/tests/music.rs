@@ -120,6 +120,27 @@ fn songs_go_into_a_playlist() {
     assert_eq!(s.stage.sys.queued(1).unwrap().as_str(), first.as_str());
 }
 
+/// Twice as fast by keys, and at its own speed again by touch.
+#[test]
+fn a_song_at_another_speed() {
+    let mut s = boot(&Disk::new());
+    until(&mut s, "the songs", |s| s.stage.sys.shelf(Shelf::Songs).is_some_and(|n| n > 1));
+    s.stage.sys.play_shelf(Shelf::Songs, 0, false);
+    until(&mut s, "a song", |s| s.stage.sys.track().is_some_and(|t| !t.paused && t.at > 0));
+    play(&mut s, "open music; wait 300; press sym v; wait 200");
+    assert!(s.stage.says("0.75×") && !s.stage.says("2.5×"));
+    play(&mut s, "key down; key down; key down; key down; key enter; wait 1000");
+    assert!(s.stage.says("2×") && !s.stage.says("1.5×"));
+    let at = |s: &Sim<Real>| s.stage.sys.track().unwrap().at;
+    let from = at(&s);
+    s.wait(3000);
+    assert!((5..=7).contains(&(at(&s) - from)), "{} s in 3", at(&s) - from);
+    // The fourth of eight rows.
+    play(&mut s, "key menu; wait 200; tap 60 110; wait 200; tap 120 176; wait 1000");
+    assert_eq!(s.stage.sys.speed(), 100);
+    assert!(!s.stage.says("2×") && !s.stage.says("1×"));
+}
+
 /// The words of a song stand beside it on the card. They are followed while it
 /// plays, and turned by hand if they have no times.
 #[test]

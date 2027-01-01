@@ -57,6 +57,19 @@ impl<'d, M: RawMutex> Music<'d, M> {
         self.press(Press::Pause);
     }
 
+    /// How fast songs go, in percent of their own speed.
+    #[must_use]
+    pub fn speed(&self) -> u16 {
+        self.deck.sound.speed()
+    }
+
+    /// From 50 to 200 percent, with the pitch kept; the song that plays goes on
+    /// where it is.
+    pub fn set_speed(&mut self, percent: u16) {
+        self.deck.sound.set_speed(percent);
+        self.deck.card_wake.signal(());
+    }
+
     /// Pauses after so many minutes of playing; 0 calls that off.
     pub fn sleep_after(&mut self, minutes: u32) {
         self.press(Press::Sleep(minutes.saturating_mul(60_000)));
@@ -288,6 +301,14 @@ impl<M: RawMutex> Player for Music<'_, M> {
 
     fn set_shuffle(&mut self, on: bool) {
         self.set_shuffle(on);
+    }
+
+    fn speed(&self) -> u16 {
+        self.speed()
+    }
+
+    fn set_speed(&mut self, percent: u16) {
+        self.set_speed(percent);
     }
 
     fn collection(&self) -> Collection {

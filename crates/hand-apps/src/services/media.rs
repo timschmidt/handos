@@ -97,6 +97,8 @@ pub enum MusicFault {
     Records,
     /// No fault: the song is in the playlist.
     Added,
+    /// It goes at its own speed only.
+    Speed,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -144,6 +146,10 @@ pub trait Player {
     fn shuffled(&self) -> bool;
     /// Plays what is left of the queue in any order, or in its own again.
     fn set_shuffle(&mut self, on: bool);
+    /// How fast songs go, in percent of their own speed.
+    fn speed(&self) -> u16;
+    /// From 50 to 200, with the pitch kept.
+    fn set_speed(&mut self, percent: u16);
     /// The first look at any shelf begins to look for music.
     fn collection(&self) -> Collection;
     /// Goes over the card for what has changed, or stops doing so.

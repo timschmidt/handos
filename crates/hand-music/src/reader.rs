@@ -485,6 +485,9 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             let Some(now) = &self.now else { continue };
             let event = match what {
                 What::Start(s) if s.song == now.id => {
+                    if s.speed != s.wanted {
+                        self.complain(Complaint::Speed, &now.name);
+                    }
                     let length = s.frames.map(|n| (n / u64::from(s.rate.max(1))) as u32);
                     self.deck.with(|f| {
                         if let (Some(shown), Some(l)) = (&mut f.shown, length)
@@ -514,6 +517,12 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             let mut out = Actions::default();
             self.player.position(frame, &mut out);
             self.act(card, &out).await;
+            // What lies ready goes at the old speed: from here once more.
+            let goes = matches!(self.player.state(), State::Playing | State::Paused);
+            if goes && start.wanted != self.deck.sound.speed() {
+                let ms = (frame * 1000 / u64::from(start.rate.max(1))) as u32;
+                self.tell(card, Event::Command(Command::SeekMs(ms))).await;
+            }
         }
         match self.player.state() {
             State::Playing if passed > 0 => {
