@@ -6,7 +6,7 @@ use crate::csv;
 use crate::ics::{IcsWriter, Item, Reader};
 use crate::import::*;
 use crate::record::*;
-use crate::rule::Rule;
+use crate::rule::{End, Rule};
 use crate::store::*;
 use crate::testing::*;
 use crate::time::{Date, Local};
@@ -455,6 +455,53 @@ fn power_cut_during_delete_event() {
         );
         assert!(cuts > 10);
     }
+}
+
+/// A series becomes two at once or stays one.
+#[test]
+fn power_cut_during_split_series() {
+    let mut arena = small();
+    let mut flash = formatted(12);
+    let mut id = 0;
+    {
+        let (mut s, mut env) = (open(&mut flash, &mut arena).unwrap(), TestEnv::new());
+        let mut b = [0; 500];
+        let rule = Rule::parse("FREQ=DAILY;COUNT=9");
+        let e = Event { title: "All", start: Local::new(20_000, 9, 0), rule, ..Event::default() };
+        for _ in 0..3 {
+            id = run(s.add(Class::new(Kind::EVENT), e.encode(&mut b).unwrap(), &mut env)).unwrap();
+        }
+    }
+    let split = |s: &mut S| run(split_series(s, id, 20_004, &mut Box::new(Scratch::NEW), &mut TestEnv::new()));
+    let ends = |s: &mut S| {
+        let mut b = [0; 500];
+        let mut all: Vec<_> = events(s)
+            .iter()
+            .map(|(id, ..)| {
+                let e = Event::decode(run(s.read(*id, &mut b)).unwrap().1).unwrap();
+                (e.start.day - 20_000, e.rule.unwrap().end)
+            })
+            .collect();
+        all.sort_by_key(|(day, end)| (*day, *end != End::Count(4)));
+        all
+    };
+    let mut seen = [0; 2];
+    let cuts = cut_everywhere(
+        &flash,
+        |s| split(s).map(drop),
+        |s| {
+            let now = ends(s);
+            seen[usize::from(now.len() == 4)] += 1;
+            if now.len() == 3 {
+                assert!(now.iter().all(|e| *e == (0, End::Count(9))), "{now:?}");
+                split(s).unwrap();
+            }
+            let nine = (0, End::Count(9));
+            assert_eq!(ends(s), [(0, End::Count(4)), nine, nine, (4, End::Count(5))]);
+        },
+    );
+    println!("{cuts} cuts, {seen:?} before and after");
+    assert!(seen[0] > 5 && seen[1] > 0);
 }
 
 /// Into the trash and back, cut anywhere: a repeating event goes and comes

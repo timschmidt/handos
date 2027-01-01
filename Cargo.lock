@@ -1496,6 +1496,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-qr"
+version = "0.1.0"
+
+[[package]]
 name = "hand-radio"
 version = "0.1.0"
 dependencies = [

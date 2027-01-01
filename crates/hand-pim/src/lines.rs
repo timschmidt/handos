@@ -407,11 +407,17 @@ pub(crate) fn duration(text: &str) -> Option<i64> {
 pub(crate) struct Folder<'w, W> {
     out: &'w mut W,
     column: usize,
+    most: usize,
 }
 
 impl<'w, W: Write> Folder<'w, W> {
     pub fn new(out: &'w mut W) -> Self {
-        Folder { out, column: 0 }
+        Folder { out, column: 0, most: 75 }
+    }
+
+    /// Breaks none: not every program that reads QR codes knows broken lines.
+    pub fn whole(out: &'w mut W) -> Self {
+        Folder { out, column: 0, most: usize::MAX }
     }
 
     pub fn end(&mut self) -> fmt::Result {
@@ -438,7 +444,7 @@ impl<W: Write> Write for Folder<'_, W> {
     /// Whatever is written, it stays one line: control characters are left out.
     fn write_str(&mut self, s: &str) -> fmt::Result {
         for c in s.chars().filter(|c| !c.is_control() || *c == '\t') {
-            if self.column + c.len_utf8() > 75 {
+            if self.column + c.len_utf8() > self.most {
                 self.out.write_str("\r\n ")?;
                 self.column = 1;
             }

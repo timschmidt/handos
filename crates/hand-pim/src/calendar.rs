@@ -4,7 +4,10 @@
 //! from ([`Origin`]); that event lists the day as an exception.
 
 use crate::record::{Event, Exception, Exceptions, Kind, Origin};
+use crate::rule::{End, Rule};
 use crate::store::{Batch, Class, Env, Error, MAX_CONTENT, MOST_AT_ONCE, Store};
+use crate::time::Local;
+use crate::zone::ZoneRule;
 use embedded_storage_async::nor_flash::NorFlash;
 use zeroize::Zeroize;
 
@@ -91,6 +94,60 @@ pub(crate) async fn change_as<F: NorFlash>(
     let class = Class { kind: Kind::EVENT, category: meta.category, private: meta.private || private };
     let (new, old) = (single.encode(&mut scratch.other)?, event.encode(&mut scratch.write)?);
     store.add_linked(class, new, id, old, env).await
+}
+
+/// End a repeating event before its occurrence of `day`, and go on with a new
+/// one from there: its id. What was changed by then stays with the old one,
+/// also on later days. If nothing is before that day, it is the old one's id
+/// and nothing changes.
+///
+/// After a power cut either all of it is done or nothing.
+/// [`Error::NotFound`]: the event does not repeat by a rule that can be
+/// followed, or not on that day.
+pub async fn split_series<F: NorFlash>(
+    store: &mut Store<'_, F>,
+    id: u32,
+    day: i32,
+    scratch: &mut Scratch,
+    env: &mut impl Env,
+) -> Result<u32, Error> {
+    let (meta, content) = store.read(id, &mut scratch.read).await?;
+    let old = Event::decode(content)?;
+    let Some(rule) = old.rule.filter(|_| meta.kind == Kind::EVENT && old.other_rule.is_empty()) else {
+        return Err(Error::NotFound);
+    };
+    let zone = old.zone.rule(&ZoneRule::UTC);
+    let before = rule.count_before(old.start, zone, day);
+    // An extra day is no place to begin a rule at.
+    if rule.count_before(old.start, zone, day.saturating_add(1)) == before {
+        return Err(Error::NotFound);
+    }
+    if before == 0 {
+        // Extra days alone are no series that could be left behind.
+        return if old.extra.iter().all(|e| e.day >= day) { Ok(id) } else { Err(Error::NotFound) };
+    }
+    // All of them are within one record, and each half is no longer than it was.
+    let (days, more) = scratch.days.split_at_mut(old.except.stored().len().saturating_add(8).min(2048));
+    let new = Event {
+        start: Local { day, ..old.start },
+        rule: Some(rule.after(before)),
+        // The changed ones have records of their own, which belong to the old.
+        except: old.except.kept(|e| (e.day >= day).then_some(Exception { changed: false, ..e }), days)?,
+        extra: old.extra.kept(|e| (e.day >= day).then_some(e), more)?,
+        origin: None,
+        uid: "",
+        ..old
+    };
+    let class = Class { kind: Kind::EVENT, category: meta.category, private: meta.private };
+    let new = new.encode(&mut scratch.other)?;
+    let end = if let End::Count(_) = rule.end { End::Count(before) } else { End::Day(day.saturating_sub(1)) };
+    let left = Event {
+        rule: Some(Rule { end, ..rule }),
+        except: old.except.kept(|e| (e.day < day || e.changed).then_some(e), days)?,
+        extra: old.extra.kept(|e| (e.day < day).then_some(e), more)?,
+        ..old
+    };
+    store.add_linked(class, new, id, left.encode(&mut scratch.write)?, env).await
 }
 
 /// Delete an event for good, the way its owner means it: a changed occurrence

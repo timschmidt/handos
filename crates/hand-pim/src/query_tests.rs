@@ -1,6 +1,6 @@
 //! Queries against the slow way: read everything, decide one by one.
 
-use crate::calendar::{Scratch, change_occurrence, remove_occurrence};
+use crate::calendar::{Scratch, change_occurrence, remove_occurrence, split_series};
 use crate::phone::Digits;
 use crate::query::*;
 use crate::record::*;
@@ -238,6 +238,80 @@ fn single_occurrences() {
     assert_eq!(got, [(id, 0), (id, 3), (new, 11)]);
     let (_, c) = run(s.read(new, &mut b)).unwrap();
     assert_eq!(Event::decode(c).unwrap().origin, Some(Origin { event: id, day: first + 10 }));
+}
+
+/// All that happens, without saying which record it is from.
+fn happenings(s: &mut S<'_>, first: i32) -> Vec<(i64, i64, i32)> {
+    let mut b = vec![0; MAX_CONTENT];
+    let mut q = Agenda::days(first, 900, here(), None);
+    let mut got: Vec<_> = all(|| run(q.step(s, &mut b)).unwrap()).iter().map(|o| (o.start, o.end, o.day)).collect();
+    got.sort_unstable();
+    got
+}
+
+/// A series cut in two at any of its days happens on the same days as before,
+/// in each half its own, and neither part knows of the other.
+#[test]
+fn a_series_in_two_is_on_the_same_days() {
+    let first = day(2026, 12, 7);
+    let mut done = [0; 2];
+    for (n, rule) in [
+        "FREQ=DAILY;COUNT=20",
+        "FREQ=WEEKLY;BYDAY=MO,TH",
+        "FREQ=WEEKLY;INTERVAL=3;BYDAY=MO,WE,SU;UNTIL=20270701T000000Z",
+        "FREQ=WEEKLY;INTERVAL=2;WKST=SU;BYDAY=MO,SU;COUNT=30",
+        "FREQ=MONTHLY;BYDAY=1MO",
+        "FREQ=MONTHLY;INTERVAL=2;BYDAY=1MO,-1FR;COUNT=9",
+        "FREQ=MONTHLY;BYMONTHDAY=7,31",
+        "FREQ=YEARLY;UNTIL=20280101",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for nth in [0, 1, 2, 3, 7] {
+            let (mut a, mut env, mut scratch) = (arena(), TestEnv::new(), Box::new(Scratch::NEW));
+            let (mut s, mut b) = (store(&mut a), vec![0; MAX_CONTENT]);
+            let zone = Zone::by_name("Europe/Berlin").unwrap();
+            let (title, rule) = ("All", Rule::parse(rule));
+            let start = Local::new(first, 23, 30);
+            let e = Event { title, start, zone, length: 1800, rule, uid: "u", ..Event::default() };
+            let class = Class { private: n % 2 == 1, category: 3, ..Class::new(Kind::EVENT) };
+            let id = run(s.add(class, e.encode(&mut b).unwrap(), &mut env)).unwrap();
+            let days: Vec<_> = e.days(0, first + 900, &here()).collect();
+            // One left out and one changed, before or after the cut.
+            let at = |i: usize| days[i.min(days.len() - 1)];
+            run(remove_occurrence(&mut s, id, at(4), &mut scratch, &mut env)).unwrap();
+            let one = Event { start: Local::new(at(5) + 1, 12, 0), rule: None, ..e };
+            let own = run(change_occurrence(&mut s, id, at(5), &one, &mut scratch, &mut env)).unwrap();
+            let before = happenings(&mut s, first);
+            if nth >= days.len() {
+                continue;
+            }
+            let new = run(split_series(&mut s, id, days[nth], &mut scratch, &mut env)).unwrap();
+            assert_eq!(happenings(&mut s, first), before, "{rule:?} {nth}");
+            assert_eq!(new == id, nth == 0);
+            done[usize::from(nth > 0)] += 1;
+            let meta = run(s.meta(new)).unwrap();
+            assert_eq!((meta.private, meta.category), (class.private, 3));
+            let mut of = |id| {
+                let c = run(s.read(id, &mut b)).unwrap().1;
+                let e = Event::decode(c).unwrap();
+                (e.start.day, e.days(0, first + 900, &here()).collect::<Vec<_>>(), e.uid == "u")
+            };
+            assert!(of(own).2);
+            if nth > 0 {
+                let left = |part: &[i32]| part.iter().copied().filter(|d| ![at(4), at(5)].contains(d)).collect();
+                assert_eq!(of(id), (first, left(&days[..nth]), true), "{rule:?} {nth}");
+                assert_eq!(of(new), (days[nth], left(&days[nth..]), false), "{rule:?} {nth}");
+            }
+            // Not on a day between two, nor what does not repeat.
+            for (id, day) in [(new, days[nth] - 300), (own, at(5) + 1)] {
+                let no = run(split_series(&mut s, id, day, &mut scratch, &mut env));
+                assert!(matches!(no, Err(Error::NotFound)), "{no:?}");
+            }
+        }
+    }
+    assert!(done[0] == 8 && done[1] > 25, "{done:?}");
 }
 
 fn person(x: &mut Random) -> (String, String, String) {

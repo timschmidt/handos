@@ -6,7 +6,7 @@
 //! text. Find uses that. Fields the lists need come first, long text last.
 //! A field may be added; a tag may never change its meaning.
 
-use crate::rule::{Days, Rule};
+use crate::rule::{Days, End, Rule};
 use crate::time::{DAY, Date, Local};
 use crate::wire::{In, NoSpace, Out, text};
 use crate::zone::{Change, Summer, Zone, ZoneRule};
@@ -213,6 +213,19 @@ impl<'a> Exceptions<'a> {
     /// The same list with `new` added, or replaced if its day is there.
     pub fn with<'b>(&self, new: Exception, buf: &'b mut [u8]) -> Result<Exceptions<'b>, NoSpace> {
         self.rebuilt(new.day, Some(new), buf)
+    }
+
+    /// Those that `f` keeps, as it wants them.
+    pub(crate) fn kept<'b>(
+        &self,
+        f: impl Fn(Exception) -> Option<Exception>,
+        buf: &'b mut [u8],
+    ) -> Result<Exceptions<'b>, NoSpace> {
+        let (mut o, mut last) = (Out::new(buf), 0);
+        for e in self.iter().filter_map(f) {
+            put_exception(&mut o, &mut last, e)?;
+        }
+        Ok(Exceptions(o.finish()))
     }
 
     pub fn without<'b>(&self, day: i32, buf: &'b mut [u8]) -> Result<Exceptions<'b>, NoSpace> {
@@ -787,11 +800,16 @@ impl<'a> Task<'a> {
         }
         let next = self.rule.zip(from).and_then(|(r, due)| {
             let after = today.map_or(due, |t| t.max(due));
-            Some((r.next_after(due, after)?, due))
+            Some((r.next_after(due, after)?, due, r))
         });
-        let Some((next, due)) = next else { return Task { done: Some(now), ..*self } };
+        let Some((next, due, rule)) = next else { return Task { done: Some(now), ..*self } };
+        // One that comes so many times has fewer left, also by those missed.
+        let rule = match rule.end {
+            End::Count(_) => rule.after(rule.count_before(Local { day: due, secs: 0 }, ZoneRule::UTC, next)),
+            _ => rule,
+        };
         let remind = self.remind.map(|r| Local { day: r.day.saturating_add(next - due), ..r });
-        Task { due: Some(next), remind, ..*self }
+        Task { due: Some(next), remind, rule: Some(rule), ..*self }
     }
 }
 
@@ -999,6 +1017,16 @@ mod tests {
         // Without a clock it goes on from the day it has.
         assert_eq!((t.ticked(0, None).due, t.ticked(0, None).done), (Some(107), None));
         assert_eq!(Task::default().ticked(5, Some(1)).done, Some(5));
+        // Three times in all: the last one is done, and those missed are gone.
+        let mut left = Task { due: Some(100), rule: Rule::parse("FREQ=DAILY;COUNT=3"), ..Task::default() };
+        for (due, n) in [(101, 2), (102, 1)] {
+            left = left.ticked(5, None);
+            assert_eq!((left.due, left.done, left.rule.unwrap().end), (Some(due), None, End::Count(n)));
+        }
+        assert_eq!(left.ticked(5, None).done, Some(5));
+        let t = Task { due: Some(100), rule: Rule::parse("FREQ=WEEKLY;COUNT=9"), ..Task::default() };
+        let late = t.ticked(5, Some(120));
+        assert_eq!((late.due, late.rule.unwrap().end), (Some(121), End::Count(6)));
         assert_eq!(Task::default().ticked(0, None).done, Some(0));
         // Without a day it counts from today, and waits if nobody knows that.
         let t = Task { due: None, remind: None, ..t };
