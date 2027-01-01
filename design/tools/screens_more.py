@@ -234,6 +234,33 @@ def backup_making(c):
     c.para(8, y + 22, "Everything inside is being copied to the card. Leave it in.", 224, "ui", 16)
 
 
+def vault_file(c, title, head, small=None):
+    ui.title(c, title, back=True)
+    c.text(8, 32, head, "head")
+    if small:
+        c.text(8, 54, small, "small")
+    c.rect(0, 84, W, 1)
+
+
+@screen("63d-vault-export", "The whole vault in one file, under a password of its own. It is seen while it is typed, as it has to be written down; Suggest makes one of six words.", TOOL)
+def vault_out(c):
+    vault_file(c, "Export", "Vault", "12 entries")
+    y = c.para(8, 94, "One sealed .hve file in the folder HandOS/Export of the card. Only this password opens it.", 224, "ui", 16)
+    c.text(8, y + 8, "Password", "small")
+    ui.field(c, 8, y + 22, 224, "lamp orbit fern quiet sail tuba", True, 26)
+    c.para(8, y + 56, "Write it down: nobody can find it out again. You need it on another device too.", 224, "ui", 16)
+    ui.bar(c, ("Export", {"default": True}), right=("Suggest",))
+
+
+@screen("63e-vault-import", "Such a file, opened in Files. With its password the whole of it is read before anything is stored, and then the page says what is new.", TOOL)
+def vault_in(c):
+    vault_file(c, "Import", "Vault 2026-12-24.hve")
+    y = c.para(8, 94, "A vault, sealed with a password of its own.", 224, "ui", 16)
+    c.text(8, y + 10, "Password", "small")
+    ui.field(c, 8, y + 24, 224, "", True, 26)
+    ui.bar(c, ("Open", {"default": True, "disabled": True}))
+
+
 def backup_opened(c, day, about, words=None):
     ui.title(c, "Backup", back=True)
     c.text(8, 32, day, "head")
@@ -801,7 +828,7 @@ def logins(c):
     ui.bar(c, "Copy", "New", right=("icon:lock|Lock",))
 
 
-@screen("63c-keys", "Keys for SSH and signing. The private half never leaves the device.", TOOL)
+@screen("63c-keys", "Keys for SSH and signing. The private half leaves the device only sealed, in a backup or an export of the vault.", TOOL)
 def keys(c):
     ui.title(c, "Vault")
     ui.tabs(c, TOP, ("Codes", "Logins", "Keys"), 2)

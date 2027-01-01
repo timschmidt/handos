@@ -13,6 +13,11 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - Torn steps were not in our simulated flash until Orpheus, whose simulated chip has them, was compared with this. They found nothing wrong here.
   - Measured on the built firmware: @FLASH@; 8 KB of PSRAM, of which 42 KB stay free beside the reserve. No stack goes deeper.
   - Not known: how long it takes on the unit, what the night costs of the battery, and whether the picture of the restart stays while it copies. Nothing was compared with a damaged real card.
+- **The vault goes into a sealed file of its own and comes back from it.** In the simulator, not on the unit yet. Guide: [Vault](guide/tools.md#vault).
+  - Vault, Export: one `.hve` file on the card under a password that is typed for it, or six words that HandOS suggests. The form was there since the vault, with a program for computers that opens it; nobody had called it.
+  - Files opens such a file. The whole of it is opened with its password before anything is stored, and a file that was cut, changed or made longer brings nothing. What is here stays as it is; the same entry does not come twice, and another one of the same name comes beside it.
+  - The key of the file is made where codes are compared, and goes with the keys of the vault when that is locked. A file that asks for more memory than the device has is refused before it is tried.
+  - Not known: the password should take some 3 s on the unit, three times as long as the PIN. That was never measured.
 - **Appointments, contacts, tasks and notes come from files of the card and go into such, on the device itself.** In the simulator, not on the unit yet. Guide: [Import and export](guide/organiser.md#import-and-export).
   - Files opens `.ics`, `.vcf` and `.csv`; any text comes in as a note by "Open with". The whole file is read and compared first, and the page says what is new, newer, here already or left out. Only then, and if all of it has room, something is stored. Nothing is deleted.
   - Export is in the menus of the four apps. Private entries never go into a file, and the page says how many there are. A file gets its name only when it is whole, and takes the place of no other.

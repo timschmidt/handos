@@ -3,10 +3,11 @@
 use super::launcher::LookUp;
 use super::parts::{Chosen, choose, over, restore_list, save_list};
 use super::pictures::ASKED;
+use super::pin::what;
 use super::rename::What;
 use super::{Id, launcher};
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{Carried, Feature, FolderState, Part};
+use crate::services::{Carried, Feature, FolderState, Lock, Part};
 use crate::strings::size;
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::{Button, CONTENT, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
@@ -86,6 +87,11 @@ impl Files {
     }
 
     fn take_in(cx: &mut Cx<'_>, i: usize, as_note: bool) -> Nav {
+        let vault =
+            cx.sys.file(i).is_some_and(|f| f.name.rsplit('.').next().is_some_and(|k| k.eq_ignore_ascii_case("hve")));
+        if vault && !as_note && !cx.sys.is_open(Lock::Vault) {
+            return Nav::Go(Id::Pin, what::VAULT);
+        }
         if cx.sys.look_into(i, as_note) {
             return Nav::Go(Id::TakeIn, 0);
         }
@@ -117,7 +123,7 @@ fn app_for(cx: &Cx<'_>, name: &str) -> Option<Id> {
         () if is(&["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) => Id::Pictures,
         () if is(&["rn"]) => Id::Received,
         () if is(&["conf"]) => Id::VpnOpened,
-        () if is(&["ics", "vcf", "vcard", "csv"]) => Id::TakeIn,
+        () if is(&["ics", "vcf", "vcard", "csv", "hve"]) => Id::TakeIn,
         () if is(&["mp3", "flac", "wav", "opus", "ogg", "m4a"]) => Id::Music,
         () => return None,
     })

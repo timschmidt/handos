@@ -148,7 +148,7 @@ fn a_backup_is_of_one_moment() {
             let n = calls.get();
             if (3..20).contains(&n) {
                 // First the one, then the other, as a store and its list.
-                let mut f = if n % 2 == 0 { last.clone() } else { first.clone() };
+                let mut f = if n.is_multiple_of(2) { last.clone() } else { first.clone() };
                 let end = f.capacity() - SECTOR;
                 block_on(f.write((end + 16 * n as usize) as u32, &[n as u8; 16])).unwrap();
                 moments.push(snapshot.iter().flat_map(Flash::bytes).collect());

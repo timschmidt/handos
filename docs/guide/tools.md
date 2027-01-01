@@ -91,6 +91,13 @@ For passwords, one-time codes and SSH keys. Everything in it is encrypted, if th
 | `sym` `O` | **New secret note** |
 | `sym` `E` | **Edit** |
 | `sym` `T` | **Delete entry** |
+| `sym` `X` | **Export…** |
+
+**Export…** writes the whole vault, SSH keys too, into one file on the card. It is sealed under a password of its own, which has nothing to do with your PIN: type one of at least ten letters, or let **Suggest** make one of six words. Write it down. Nobody can find it out again, and whoever has the file can try passwords for as long as they like, so a short one is a bad one.
+
+![Export of the vault](../../design/screens/63d-vault-export.png)
+
+To bring it into this or another device, open the file, which ends in `.hve`, in **Files**, and type that password. HandOS reads all of it, says how many entries are new, and stores them when you choose **Import**. What is there already stays as it is: an entry of the same name with another password in it comes as a second one. On a computer the program `crates/hand-vault/tools/open_export.py` of the project opens such a file; what it shows is then open for anybody there.
 
 A deleted entry does not go to the trash. You can take it back for a moment only. The vault locks itself after a minute without a key; **Settings**, **Security**, **Lock vault** changes that. What the lock is worth stands in [its own chapter](lock.md).
 

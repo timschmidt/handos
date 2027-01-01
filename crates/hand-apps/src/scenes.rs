@@ -47,7 +47,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 256] = [
+pub static SCENES: [(&str, Scene); 258] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -623,6 +623,16 @@ pub static SCENES: [(&str, Scene); 256] = [
     ("63-vault", |s| s.vault(0)),
     ("63b-logins", |s| s.vault(1)),
     ("63c-keys", |s| s.vault(2)),
+    ("63d-vault-export", |s| {
+        s.vault(0);
+        s.open(Id::VaultOut, 0);
+        s.type_text("lamp orbit fern quiet sail tuba");
+    }),
+    ("63e-vault-import", |s| {
+        s.vault(0);
+        s.sys.exchange = ExchangeState::Sealed("Vault 2026-12-24.hve".into(), false);
+        s.open(Id::TakeIn, 0);
+    }),
     ("64-sync", |s| s.computer_asks(false, Some(&[(3, 1, 0), (0, 2, 0), (4, 0, 1), (1, 1, 0)]))),
     ("64b-computers", |s| {
         s.sys.vault.open = [true; 3];

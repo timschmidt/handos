@@ -15,9 +15,15 @@
 //! **Out.** Into a file with the day in its name, never in place of another one.
 //! It is made elsewhere and moved there when it is whole: see [`Put`]. Private
 //! records are left out. Anybody could read them there.
+//!
+//! **The vault** goes both ways in a file of its own, sealed under a password
+//! that the owner types for it: see `hand_vault::export`. Its key is made where
+//! codes are compared, and stays with [`crate::keeper`]; here are only the
+//! sealed pieces. Nothing of it is stored before the whole file was opened.
 
 use crate::bare::Rest;
 use crate::folder::{Path, find};
+use crate::keeper::{ENTRIES as SAFE, Keeper, Took};
 use crate::organiser::Writer;
 use crate::put::{self, Held, Old, PIECE, Put};
 use crate::{Joined, Work, finish};
@@ -29,10 +35,11 @@ use hand_pim::calendar::Scratch;
 use hand_pim::ics::{self, IcsWriter, Item};
 use hand_pim::import::{Counts, Doubt, Estimate, Importer, Known, category_for_kind, known_category, name_with_mark};
 use hand_pim::record::{Contact, Event, Kind, Note, Task};
-use hand_pim::store::{BODY, Error, Listed, Store};
+use hand_pim::store::{BODY, Class, Error, Listed, Room, Store};
 use hand_pim::zone::ZoneRule;
 use hand_pim::{csv, notes, vcard};
 use hand_ui::{Str, text};
+use hand_vault::export::HEADER;
 
 /// Where the files go.
 pub const FOLDER: &str = "/HandOS/Export";
@@ -122,6 +129,20 @@ enum Failed {
     Full,
     Flash,
     Busy,
+    Damaged,
+    TooHard,
+}
+
+impl From<hand_vault::Error> for Failed {
+    fn from(e: hand_vault::Error) -> Self {
+        use hand_vault::Error;
+        match e {
+            Error::Malformed | Error::Refused => Self::Damaged,
+            Error::Memory => Self::TooHard,
+            Error::NoSpace => Self::Full,
+            _ => Self::Flash,
+        }
+    }
 }
 
 impl From<put::Failed> for Failed {
@@ -153,6 +174,7 @@ impl<E> From<hand_fs::Error<E>> for Failed {
 }
 
 /// One of the readers of [`hand_pim`]. Between two steps without its memory.
+#[allow(clippy::large_enum_variant, reason = "there is one of them, in PSRAM")]
 enum Reader<'b> {
     Ics(ics::Reader<'b>),
     Vcard(vcard::Reader<'b>),
@@ -270,6 +292,8 @@ struct Reading {
     index: u32,
     name: Str<64>,
     as_note: bool,
+    /// The header of a file with a vault, once it was read.
+    sealed: Option<[u8; HEADER]>,
     file: Option<File>,
     pass: Pass,
     /// Looks through the store before it reads.
@@ -279,8 +303,18 @@ struct Reading {
     /// So much of the file is in the memory and waits for the reader.
     piece: (usize, usize),
     estimate: Estimate,
+    /// What the new entries of a vault take.
+    room: Room,
     found: Intake,
 }
+
+const _: () = assert!(SHORTEST_PASSWORD == hand_vault::export::MIN_PASSPHRASE);
+/// Instead of a place in [`KINDS`].
+const VAULT: usize = KINDS.len();
+/// The kind of its records.
+const SECRETS: Kind = Kind(hand_vault::entry::RECORD_KIND);
+/// The name of a file with a vault ends so.
+const SEALED: &str = "hve";
 
 struct Writing {
     what: usize,
@@ -295,6 +329,8 @@ struct Writing {
     put: Option<Put>,
     ics: Option<IcsWriter>,
     count: u32,
+    /// Those that cannot be read.
+    left: u32,
     /// Begun again so often, as the list had changed.
     again: u8,
     /// See [`name_with_mark`].
@@ -373,6 +409,10 @@ async fn store_entry<F: NorFlash>(
 }
 
 impl Reading {
+    fn is_vault(&self) -> bool {
+        !self.as_note && self.name.rsplit_once('.').is_some_and(|n| n.1.eq_ignore_ascii_case(SEALED))
+    }
+
     fn begin(&mut self, pass: Pass, here: ZoneRule) {
         (self.pass, self.piece) = (pass, (0, 0));
         self.reader = Some(Reader::new(&self.name, self.as_note, here));
@@ -454,6 +494,7 @@ impl Writing {
             (1, _) => ".vcf",
             (2, true) => ".csv",
             (3, _) => "",
+            (VAULT, _) => ".hve",
             _ => ".ics",
         }
     }
@@ -570,8 +611,15 @@ impl Writing {
             if !l.record || l.deleted || l.private || l.kind != KINDS[self.what] {
                 continue;
             }
-            self.add(store, l, here, m).await?;
-            self.count += 1;
+            match self.add(store, l, here, m).await {
+                Ok(()) => self.count += 1,
+                Err(e @ Error::Flash(_)) => return Err(e.into()),
+                // One that nobody can read does not keep the others here.
+                Err(_) => {
+                    self.left += 1;
+                    continue;
+                }
+            }
             if l.kind == Kind::NOTE {
                 let (_, content) = store.read(l.id, &mut m.scratch.read).await?;
                 let mut name = [0; 96];
@@ -588,7 +636,7 @@ impl Writing {
     /// The name, and the file with it unless each note has one.
     async fn begin<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, m: &mut Memory) -> Result<(), Failed> {
         self.path = Self::free_name(card, &self.stem, self.ending()).await?;
-        (self.at, self.count, self.ics, m.out.len) = (0, 0, None, 0);
+        (self.at, self.count, self.left, self.ics, m.out.len) = (0, 0, 0, None, 0);
         if self.what != 3 {
             self.put = Some(Put::begin_in(MAKES, &mut Held(card), &self.path, 0, Old::Stays, &mut m.put).await?);
         }
@@ -642,7 +690,9 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
     /// for that. When it is over, the memory has to be wiped.
     #[must_use]
     pub fn exchange_wants(&self) -> bool {
-        !matches!((&self.exchange.job, self.exchange.state), (Job::None, _) | (_, ExchangeState::Found(_)))
+        // The key of a vault's file is made in the same memory.
+        let waits = matches!(self.exchange.state, ExchangeState::Found(_) | ExchangeState::Sealed(..));
+        !matches!(self.exchange.job, Job::None) && !waits && !self.keeper.waits()
     }
 
     /// The memory is not there, and will not be before the next start.
@@ -666,10 +716,17 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
         // The memory is wanted for comparing the code, and has to be empty by then.
         self.exchange.stops |= !self.is_open(Lock::Device);
         let mut job = core::mem::take(&mut self.exchange.job);
+        let vault = match &job {
+            Job::Read(r) => r.is_vault(),
+            Job::Write(w) => w.what == VAULT,
+            Job::None => false,
+        };
+        self.exchange.stops |= vault && !self.is_open(Lock::Vault);
         if core::mem::take(&mut self.exchange.stops) {
             if let Job::Write(w) = &mut job {
                 w.stop(card).await;
             }
+            self.keeper.end_paper();
             self.exchange.state = ExchangeState::Rest;
             return Work::Changed;
         }
@@ -688,13 +745,16 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
         let state = match done {
             Ok(state) => state,
             Err(why) => {
+                self.keeper.end_paper();
                 self.exchange.fail(why, self.words);
                 return Work::Changed;
             }
         };
         use ExchangeState::{Looking, Stored, Storing, Writing, Written};
         self.exchange.state = state;
-        if !matches!(state, Stored(_) | Written(_)) {
+        if matches!(state, Stored(_) | Written(_)) {
+            self.keeper.end_paper();
+        } else {
             self.exchange.job = job;
         }
         match (before, state) {
@@ -711,6 +771,9 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
         m: &mut Memory,
         w: &mut Writing,
     ) -> Result<ExchangeState, Failed> {
+        if w.what == VAULT {
+            return self.seal_on(card, m, w).await;
+        }
         let Some(moves) = w.moves else {
             w.begin(card, m).await?;
             w.moves = Some(self.organiser.lend(|store, _, _| store.moves()));
@@ -735,7 +798,134 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
         }
         self.files_changed();
         let path = w.path.trim_start_matches('/').into();
-        Ok(ExchangeState::Written(Handed { path, count: few(w.count) }))
+        Ok(ExchangeState::Written(Handed { path, count: few(w.count), left: few(w.left) }))
+    }
+
+    fn write_out(&mut self, what: usize, table: bool, name: &str) {
+        let day = if self.rest.knows_time() {
+            let d = self.rest.now();
+            text!(" {:04}-{:02}-{:02}", d.year, d.month, d.day)
+        } else {
+            Str::<16>::new()
+        };
+        self.exchange.job = Job::Write(Writing {
+            what,
+            table,
+            at: 0,
+            moves: None,
+            stem: text!("{FOLDER}/{name}{day}"),
+            path: Path::new(),
+            put: None,
+            ics: None,
+            count: 0,
+            left: 0,
+            again: 0,
+            mark: self.mark(),
+        });
+        (self.exchange.state, self.exchange.stops) = (ExchangeState::Writing(0), false);
+    }
+
+    /// The next piece of the vault's file.
+    async fn seal_on<D: BlockDevice>(
+        &mut self,
+        card: &mut Volume<'_, D>,
+        m: &mut Memory,
+        w: &mut Writing,
+    ) -> Result<ExchangeState, Failed> {
+        // So many pieces beside the entries: the header and the end.
+        let all = self.keeper.entries() + 2;
+        if !self.keeper.has_paper() {
+            return Err(Failed::TooHard);
+        }
+        if w.moves.is_none() {
+            w.begin(card, m).await?;
+            w.moves = Some(all as u32);
+        }
+        // Nobody changes the vault while its page is not there.
+        if w.moves != Some(all as u32) {
+            return Err(Failed::Busy);
+        }
+        m.out.len = match self.keeper.write_paper(&self.organiser, w.at, &mut m.out.bytes) {
+            Ok(len) => len.unwrap_or(0),
+            Err(_) => return Err(Failed::Flash),
+        };
+        w.at += 1;
+        let over = w.at == all;
+        w.put_down(card, m, (over, Str::new())).await?;
+        if !over {
+            return Ok(ExchangeState::Writing(mille(w.at as u64, all as u64).min(999)));
+        }
+        self.files_changed();
+        let path = w.path.trim_start_matches('/').into();
+        Ok(ExchangeState::Written(Handed { path, count: few(all as u32 - 2), left: 0 }))
+    }
+
+    /// The same of one that comes in. First its header is read, then somebody
+    /// has to type the password.
+    async fn unseal_on<D: BlockDevice>(
+        &mut self,
+        card: &mut Volume<'_, D>,
+        m: &mut Memory,
+        r: &mut Reading,
+    ) -> Result<ExchangeState, Failed> {
+        let Some(file) = &mut r.file else { return Err(Failed::Gone) };
+        if r.sealed.is_none() {
+            let mut header = [0; HEADER];
+            if card.read_exact_or_eof(file, &mut header).await? < HEADER {
+                return Err(Failed::Nothing);
+            }
+            match Keeper::<F>::can_read(&header) {
+                Err(hand_vault::Error::Malformed) => return Err(Failed::Nothing),
+                can => _ = can?,
+            }
+            r.sealed = Some(header);
+            return Ok(ExchangeState::Sealed(r.name, false));
+        }
+        if !self.keeper.has_paper() {
+            return Err(Failed::TooHard);
+        }
+        let stores = r.pass == Pass::Store;
+        for _ in 0..ENTRIES {
+            let mut front = [0; 4];
+            if card.read_exact_or_eof(file, &mut front).await? < front.len() {
+                return Err(Failed::Damaged);
+            }
+            let size = self.keeper.piece_of_paper(front)?;
+            let piece = m.out.bytes.get_mut(..size).ok_or(Failed::Damaged)?;
+            if card.read_exact_or_eof(file, piece).await? < size {
+                return Err(Failed::Damaged);
+            }
+            let first = self.keeper.is_paper_new();
+            let x = &mut r.found;
+            match self.keeper.read_paper(&mut self.organiser, front, &mut m.out.bytes, stores) {
+                Err(hand_vault::Error::Refused) if first => {
+                    self.keeper.end_paper();
+                    return Ok(ExchangeState::Sealed(r.name, true));
+                }
+                Ok(Took::Same) => x.same += 1,
+                Ok(Took::New(bytes)) => {
+                    x.new += 1;
+                    // Only how long it is matters for that.
+                    let one = Room::of(Class::new(SECRETS), m.out.bytes.get(..bytes).unwrap_or(&[]));
+                    (r.room.bytes, r.room.records) = (r.room.bytes + one.bytes, r.room.records + one.records);
+                }
+                // Something after the end: two files in one, or worse.
+                Ok(Took::End) if file.position() != file.size() => return Err(Failed::Damaged),
+                Ok(Took::End) if stores => return Ok(ExchangeState::Stored(r.found)),
+                Ok(Took::End) => {
+                    x.sealed = x.new + x.same;
+                    let fits = self.organiser.lend(|store, _, _| store.fits(r.room));
+                    if self.keeper.entries() + usize::from(x.new) > SAFE {
+                        return Err(Failed::Full);
+                    }
+                    fits?;
+                    return Ok(ExchangeState::Found(r.found));
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+        let at = mille(file.position(), file.size()).min(999);
+        Ok(if stores { ExchangeState::Storing(at) } else { ExchangeState::Looking(at) })
     }
 
     /// The state after the next piece.
@@ -749,6 +939,9 @@ impl<F: NorFlash, R: Rest> Joined<'_, F, R> {
             let e = self.folder.scratch();
             find(card, &r.folder, r.index, &r.name, e).await?;
             r.file = Some(card.open_entry(e)?);
+        }
+        if r.is_vault() {
+            return self.unseal_on(card, m, r).await;
         }
         let seq = match (r.seq, &r.to) {
             (_, None) => Some(0),
@@ -839,6 +1032,8 @@ impl<F: NorFlash, R: Rest> CardRecords for Joined<'_, F, R> {
             index,
             name,
             as_note,
+            sealed: None,
+            room: Room::default(),
             file: None,
             pass: Pass::Look,
             seq: None,
@@ -857,6 +1052,13 @@ impl<F: NorFlash, R: Rest> CardRecords for Joined<'_, F, R> {
             return;
         }
         (r.found.locked, r.pass) = (0, Pass::Store);
+        if r.is_vault() {
+            (r.found.new, r.found.same) = (0, 0);
+            self.keeper.rewind_paper();
+            if let Some(f) = &mut r.file {
+                f.set_position(HEADER as u64);
+            }
+        }
         self.exchange.state = ExchangeState::Storing(0);
     }
     fn to_hand_out(&self, what: Record) -> (u16, u16) {
@@ -867,26 +1069,28 @@ impl<F: NorFlash, R: Rest> CardRecords for Joined<'_, F, R> {
             return;
         }
         let name = self.words.export_names[what as usize];
-        let day = if self.rest.knows_time() {
-            let d = self.rest.now();
-            text!(" {:04}-{:02}-{:02}", d.year, d.month, d.day)
-        } else {
-            Str::<16>::new()
-        };
-        self.exchange.job = Job::Write(Writing {
-            what: what as usize,
-            table,
-            at: 0,
-            moves: None,
-            stem: text!("{FOLDER}/{name}{day}"),
-            path: Path::new(),
-            put: None,
-            ics: None,
-            count: 0,
-            again: 0,
-            mark: self.mark(),
-        });
-        (self.exchange.state, self.exchange.stops) = (ExchangeState::Writing(0), false);
+        self.write_out(what as usize, table, name);
+    }
+    fn hand_out_vault(&mut self, password: &str) {
+        if self.exchange_wants() || !self.is_open(Lock::Vault) {
+            return;
+        }
+        match self.keeper.begin_paper(None, password) {
+            Ok(()) => self.write_out(VAULT, false, self.words.vault),
+            Err(e) => self.exchange.fail(e.into(), self.words),
+        }
+    }
+    fn unseal(&mut self, password: &str) {
+        let Job::Read(r) = &mut self.exchange.job else { return };
+        let (Some(header), ExchangeState::Sealed(..)) = (&r.sealed, self.exchange.state) else { return };
+        if let Some(f) = &mut r.file {
+            f.set_position(HEADER as u64);
+        }
+        (r.found.new, r.found.same, r.room) = (0, 0, Room::default());
+        match self.keeper.begin_paper(Some(header), password) {
+            Ok(()) => self.exchange.state = ExchangeState::Looking(0),
+            Err(e) => self.exchange.fail(e.into(), self.words),
+        }
     }
     fn end_exchange(&mut self) {
         // Only a file that is half written needs somebody to take it away.
@@ -894,6 +1098,7 @@ impl<F: NorFlash, R: Rest> CardRecords for Joined<'_, F, R> {
             Job::Write(_) => self.exchange.stops = true,
             _ => self.exchange.job = Job::None,
         }
+        self.keeper.end_paper();
         self.exchange.state = ExchangeState::Rest;
     }
 }

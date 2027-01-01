@@ -22,7 +22,7 @@ fn part(cx: &Cx<'_>, id: u32, what: Piece) -> Long {
 }
 
 /// The locked vault. True if it is to be opened.
-fn closed(ui: &mut Ui<'_>, cx: &Cx<'_>) -> bool {
+pub fn closed(ui: &mut Ui<'_>, cx: &Cx<'_>) -> bool {
     let s = cx.s;
     ui.empty(&icons::APP_VAULT, s.vault_closed, s.vault_closed_why, Some(s.unlock_word))
 }
@@ -175,6 +175,7 @@ impl Screen for Vault {
         if self.id(cx).is_some() {
             m.group().item(s.edit, 'E', 1).item(s.delete_secret, 'T', 2);
         }
+        m.group().item(s.export, 'X', 4);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -186,6 +187,7 @@ impl Screen for Vault {
                 self.tab = 1;
                 return Nav::Go(Id::SecretEdit, new_of(SecretKind::Note));
             }
+            (Message::Command(4), _) => return Nav::Go(Id::VaultOut, 0),
             (Message::Command(1), Some(id)) => return Nav::Go(Id::SecretEdit, id),
             (Message::Command(2), Some(id)) => ask_delete(cx, id),
             (Message::Confirmed(id), _) => {

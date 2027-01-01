@@ -772,9 +772,20 @@ strings! {
     ],
     export_table: &'static str = "One .csv file in the folder HandOS/Export of the card, for a spreadsheet.",
     export_open: &'static str = "Whoever has the card can read it.",
+    export_left: [&'static str; 2] = ["1 cannot be read and is not in it.", " cannot be read and are not in it."],
     export_private: [&'static str; 2] = ["1 private one is not in it.", " private ones are not in it."],
+    entry_counts: [&'static str; 2] = ["1 entry", "entries"],
+    vault_out: &'static str = "One sealed .hve file in the folder HandOS/Export of the card. Only this password opens it.",
+    vault_out_why: &'static str = "Write it down: nobody can find it out again. You need it on another device too.",
+    vault_making: &'static str = "The password is made into a key first, which takes some seconds. Leave the card in.",
+    vault_password: &'static str = "Password",
+    vault_short: &'static str = "At least 10 letters",
+    vault_suggest: &'static str = "Suggest",
+    vault_in: &'static str = "A vault, sealed with a password of its own.",
+    vault_wrong: &'static str = "This is not its password, or the file is damaged.",
+    vault_open: &'static str = "Open",
     // In the order of `hand_system::exchange::Failed`.
-    exchange_failed: [&'static str; 9] = [
+    exchange_failed: [&'static str; 11] = [
         "There is no card, or it is another one now.",
         "The card cannot be read or written.",
         "There is not enough room on the card.",
@@ -784,6 +795,8 @@ strings! {
         "There is not enough room inside for all of it. Nothing more was stored.",
         "The memory of the device did not take it.",
         "A computer is changing the records, or too much else. Try again in a moment.",
+        "This file is damaged or not whole. Nothing more was stored.",
+        "This file wants more memory than the device has.",
     ],
 
     // Backup

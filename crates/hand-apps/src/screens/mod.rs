@@ -192,6 +192,8 @@ screens! {
     TakeIn: exchange::TakeIn,
     /// Argument: the kind of record.
     HandOut: exchange::HandOut,
+    /// The whole vault, into one sealed file.
+    VaultOut: exchange::VaultOut,
     Calculator: calculator::Calculator,
     Games: games::Games,
     /// Argument of these: the game, as its place in `Strings::games`.

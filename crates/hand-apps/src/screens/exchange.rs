@@ -3,10 +3,12 @@
 use super::Id;
 use super::backup::progress;
 use super::parts::choose;
+use super::pin::what;
+use super::vault::closed;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{ExchangeState, Intake, Part, Record};
+use crate::services::{ExchangeState, Handed, Intake, Lock, Part, Recipe, Record, SHORTEST_PASSWORD};
 use hand_ui::font::{HEAD, SMALL, UI, UI_BOLD};
-use hand_ui::{Button, Ink, Menu, SCREEN, Str, Ui, icons, text};
+use hand_ui::{Button, Edit, Ink, Menu, Rect, SCREEN, Str, Ui, icons, text};
 
 /// Below the name of what it is about.
 const RULE: i32 = 84;
@@ -20,16 +22,45 @@ fn refused(ui: &mut Ui<'_>, why: &str) {
 /// "212 events, 3 tasks"
 fn what_it_has(cx: &Cx<'_>, x: &Intake) -> Str<96> {
     let mut all = Str::new();
-    for (n, forms) in x.counts.iter().zip(cx.s.change_counts).filter(|c| *c.0 > 0) {
+    let kinds = x.counts.iter().zip(cx.s.change_counts);
+    for (n, forms) in kinds.chain([(&x.sealed, cx.s.entry_counts)]).filter(|c| *c.0 > 0) {
         all.push_str(if all.is_empty() { "" } else { ", " });
         all.push_str(&cx.s.count(usize::from(*n), forms));
     }
     all
 }
 
+/// The password of a vault's file. It is seen while it is typed, as nobody
+/// could find it out again.
+#[derive(Default)]
+struct Password {
+    text: Str<96>,
+    edit: Edit,
+}
+
+impl Password {
+    fn field(&mut self, ui: &mut Ui<'_>, cx: &Cx<'_>, y: i32) {
+        ui.c.text(8, y, cx.s.vault_password, &SMALL, Ink::Black);
+        ui.autofocus().secret_field(Rect::new(8, y + 14, 224, 26), &mut self.edit, &mut self.text, "");
+    }
+
+    fn forget(&mut self) {
+        self.text.wipe();
+        self.edit = Edit::default();
+    }
+
+    /// A button for it, which works once it is long enough.
+    fn button(&self, cx: &Cx<'_>, name: &'static str) -> Button<'static> {
+        let b = Button::new(name).enter();
+        if self.text.len() < SHORTEST_PASSWORD { b.disabled(cx.s.vault_short) } else { b }
+    }
+}
+
 /// What a file would bring, before anything of it is stored.
 #[derive(Default)]
-pub struct TakeIn;
+pub struct TakeIn {
+    password: Password,
+}
 
 impl TakeIn {
     fn found(ui: &mut Ui<'_>, cx: &Cx<'_>, x: &Intake, done: bool) {
@@ -61,9 +92,13 @@ impl Screen for TakeIn {
         let s = cx.s;
         ui.title_back(s.import_title);
         let state = cx.sys.exchange_state();
-        let (mut takes, mut ends) = (false, false);
+        let (mut takes, mut ends, mut asks) = (false, false, false);
         match &state {
-            ExchangeState::Looking(n) => progress(ui, 44, *n, s.import_looking),
+            ExchangeState::Looking(n) => {
+                progress(ui, 44, *n, s.import_looking);
+                // If the password was wrong, the field is there again.
+                ui.refocus();
+            }
             ExchangeState::Storing(n) => progress(ui, 44, *n, s.import_storing),
             ExchangeState::Found(x) => {
                 Self::found(ui, cx, x, false);
@@ -72,6 +107,14 @@ impl Screen for TakeIn {
             ExchangeState::Stored(x) => {
                 Self::found(ui, cx, x, true);
                 ends = true;
+            }
+            ExchangeState::Sealed(name, wrong) => {
+                ui.c.text_fit(8, 32, 224, name, &HEAD, Ink::Black);
+                ui.c.hline(0, RULE, SCREEN.w);
+                let words = if *wrong { s.vault_wrong } else { s.vault_in };
+                let y = ui.c.paragraph(8, RULE + 10, 224, 16, words, &UI, Ink::Black);
+                self.password.field(ui, cx, y + 10);
+                asks = true;
             }
             ExchangeState::Failed(why) => {
                 refused(ui, why);
@@ -84,6 +127,10 @@ impl Screen for TakeIn {
             }
         }
         let mut bar = ui.bar();
+        if asks && bar.left(self.password.button(cx, s.vault_open)) {
+            cx.sys.unseal(&self.password.text);
+            self.password.forget();
+        }
         if takes && bar.left(Button::new(s.import_it).enter()) {
             cx.sys.take_in();
         }
@@ -94,8 +141,90 @@ impl Screen for TakeIn {
     }
 
     fn leave(&mut self, cx: &mut Cx<'_>) {
+        self.password.forget();
         cx.sys.end_exchange();
     }
+}
+
+/// `63d-vault-export`: the whole vault in one sealed file.
+#[derive(Default)]
+pub struct VaultOut {
+    password: Password,
+}
+
+impl Screen for VaultOut {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(s.export_title);
+        let (mut asks, mut ends) = (false, false);
+        match cx.sys.exchange_state() {
+            ExchangeState::Writing(n) => progress(ui, 44, n, s.vault_making),
+            ExchangeState::Written(h) => {
+                written(ui, cx, &h, s.entry_counts);
+                ends = true;
+            }
+            ExchangeState::Failed(why) => {
+                refused(ui, why);
+                ends = true;
+            }
+            // It closes while the page is there.
+            _ if !cx.sys.is_open(Lock::Vault) => {
+                let opens = closed(ui, cx);
+                _ = ui.bar();
+                return if opens { Nav::Go(Id::Pin, what::VAULT) } else { Nav::Stay };
+            }
+            _ => {
+                let count: usize = (0..3).map(|tab| cx.sys.secrets(tab)).sum();
+                ui.c.text(8, 32, s.vault, &HEAD, Ink::Black);
+                ui.c.text(8, 54, &s.count(count, s.entry_counts), &SMALL, Ink::Black);
+                ui.c.hline(0, RULE, SCREEN.w);
+                let y = ui.c.paragraph(8, RULE + 10, 224, 16, s.vault_out, &UI, Ink::Black);
+                self.password.field(ui, cx, y + 8);
+                ui.c.paragraph(8, y + 56, 224, 16, s.vault_out_why, &UI, Ink::Black);
+                asks = true;
+            }
+        }
+        let mut bar = ui.bar();
+        let go = self.password.button(cx, s.export_it);
+        let go = if cx.sys.has(Part::Card) { go } else { go.disabled(s.no_card) };
+        if asks && bar.left(go) {
+            cx.sys.hand_out_vault(&self.password.text);
+            self.password.forget();
+        }
+        if asks && bar.right(s.vault_suggest) {
+            let mut made = cx.sys.make_password(&WORDS);
+            self.password = Password { text: made.as_str().into(), edit: Edit::default() };
+            made.wipe();
+        }
+        if ends && bar.left(Button::new(s.done).enter()) {
+            return Nav::Back;
+        }
+        Nav::Stay
+    }
+
+    fn leave(&mut self, cx: &mut Cx<'_>) {
+        self.password.forget();
+        cx.sys.end_exchange();
+    }
+}
+
+/// Six words: 66 bits, and short enough to be written down.
+const WORDS: Recipe = Recipe { words: true, length: 6, capitals: false, digits: false, signs: false };
+
+/// What was written, and where it is.
+fn written(ui: &mut Ui<'_>, cx: &Cx<'_>, h: &Handed, forms: [&'static str; 2]) {
+    ui.c.text(8, 32, cx.s.export_done, &HEAD, Ink::Black);
+    ui.c.text(8, 54, &cx.s.count(h.count.into(), forms), &SMALL, Ink::Black);
+    ui.c.hline(0, RULE, SCREEN.w);
+    let y = ui.c.paragraph(8, RULE + 10, 224, 16, &h.path, &UI, Ink::Black);
+    if h.left > 0 {
+        ui.c.paragraph(8, y + 8, 224, 16, &so_many(h.left, cx.s.export_left), &UI, Ink::Black);
+    }
+}
+
+/// "3 private ones are not in it."
+fn so_many(n: u16, [one, more]: [&str; 2]) -> Str<96> {
+    if n == 1 { one.into() } else { text!("{n}{more}") }
 }
 
 /// The page for one kind of records, from its app.
@@ -134,11 +263,7 @@ impl Screen for HandOut {
                 (0, 0)
             }
             ExchangeState::Written(h) => {
-                ui.c.text(8, 32, s.export_done, &HEAD, Ink::Black);
-                let forms = s.change_counts[self.what];
-                ui.c.text(8, 54, &s.count(usize::from(h.count), forms), &SMALL, Ink::Black);
-                ui.c.hline(0, RULE, SCREEN.w);
-                ui.c.paragraph(8, RULE + 10, 224, 16, &h.path, &UI, Ink::Black);
+                written(ui, cx, &h, s.change_counts[self.what]);
                 ends = true;
                 (0, 0)
             }
@@ -160,8 +285,7 @@ impl Screen for HandOut {
             let y = ui.c.paragraph(8, RULE + 10, 224, 16, why, &UI, Ink::Black);
             let y = ui.c.paragraph(8, y + 8, 224, 16, s.export_open, &UI, Ink::Black);
             if private > 0 {
-                let [one, more] = s.export_private;
-                let words: Str<96> = if private == 1 { one.into() } else { text!("{private}{more}") };
+                let words = so_many(private, s.export_private);
                 ui.c.paragraph(8, y + 8, 224, 16, &words, &UI, Ink::Black);
             }
         }

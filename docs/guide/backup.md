@@ -38,6 +38,8 @@ Your PIN belongs to one device: a backup does not open on another one with it, n
 - **With it:** choose the backup, then **Recovery code…**, and type it, then the PIN of the device in your hand. Everything opens, under that PIN. From then on the recovery code is that of the backup.
 - **Without it:** **Restore…** brings calendar, contacts, tasks, open notes, settings, hosts, games and apps. The vault, private notes, messages and passwords stay out, and nobody can ever open them, HandOS neither.
 
+The vault alone can also go to another device without a recovery code, by an [export](tools.md#vault) under a password of its own, as long as you can still open it here.
+
 So if you have no recovery code yet, make one in **Settings**, **Security**, and make a backup after that.
 
 ## The sync

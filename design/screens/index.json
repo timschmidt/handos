@@ -947,8 +947,22 @@
  {
   "id": "63c-keys",
   "group": "Tools",
-  "note": "Keys for SSH and signing. The private half never leaves the device.",
+  "note": "Keys for SSH and signing. The private half leaves the device only sealed, in a backup or an export of the vault.",
   "black": 0.173,
+  "grey": false
+ },
+ {
+  "id": "63d-vault-export",
+  "group": "Tools",
+  "note": "The whole vault in one file, under a password of its own. It is seen while it is typed, as it has to be written down; Suggest makes one of six words.",
+  "black": 0.1,
+  "grey": false
+ },
+ {
+  "id": "63e-vault-import",
+  "group": "Tools",
+  "note": "Such a file, opened in Files. With its password the whole of it is read before anything is stored, and then the page says what is new.",
+  "black": 0.073,
   "grey": false
  },
  {

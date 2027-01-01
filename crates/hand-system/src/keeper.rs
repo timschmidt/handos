@@ -25,7 +25,8 @@ use hand_apps::services::{
 use hand_otp::Kind as OtpKind;
 use hand_ssh::key::PrivateKey;
 use hand_ui::{Str, TextBuf};
-use hand_vault::entry::{Entry, Field, Head, HeadBuffer, Kind, List, MAX_SEALED, Role, Row, open_head};
+use hand_vault::entry::{Entry, Field, Head, HeadBuffer, Kind, List, MAX_ENTRY, MAX_SEALED, Role, Row, open_head};
+use hand_vault::export::{self, Export, Import};
 use hand_vault::generate;
 use hand_vault::kdf::Cost;
 use hand_vault::keys::{Keys, Purpose, Sealer, State};
@@ -162,6 +163,24 @@ enum Job {
         backup: [u8; BACKUP],
         of: usize,
     },
+    /// The password of the [`Paper`], which has nothing to do with the lock.
+    File(Typed),
+}
+
+/// A file with the whole vault, under a password of its own.
+enum Paper {
+    Out(Export),
+    In(Import),
+}
+
+/// What became of an entry in such a file.
+pub(crate) enum Took {
+    /// It is the last piece: no more follow.
+    End,
+    /// It is here already, just the same.
+    Same,
+    /// It was not here. So many bytes of flash, if it was not stored yet.
+    New(usize),
 }
 
 /// How a backup of another lock can be opened here.
@@ -206,6 +225,9 @@ pub struct Keeper<'m, F> {
     /// It waits until the owner has that code on paper.
     unproven: Option<Unproven>,
     adopted: Option<Adopted>,
+    paper: Option<Paper>,
+    /// The key of it is there.
+    paper_open: bool,
     /// The present code, typed before the pages of the lock, and since when.
     held: Option<(Typed, u64)>,
     /// The device was unlocked.
@@ -311,6 +333,8 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             recovery: Str::new(),
             unproven: None,
             adopted: None,
+            paper: None,
+            paper_open: false,
             held: None,
             device: false,
             unwiped: false,
@@ -387,6 +411,10 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             Job::Change { style, .. } => present.max(new(*style)),
             Job::Recover { style, .. } => new(*style),
             Job::Adopt { .. } => present.max(new(self.lock.style())),
+            Job::File(_) => match &self.paper {
+                Some(Paper::In(i)) => i.cost().kib,
+                _ => self.cost.kib,
+            },
         };
         kib as usize
     }
@@ -395,6 +423,17 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
     /// locked goes, if the owner wishes that.
     pub(crate) fn work(&mut self, organiser: &mut Organiser<'_, F>, memory: &mut [Block]) -> bool {
         let Some(job) = self.job.take() else { return false };
+        if let Job::File(password) = job {
+            // It opens nothing of the device, so nobody counts the tries.
+            self.paper_open = match &mut self.paper {
+                Some(Paper::Out(x)) => x.derive(password.0.as_bytes(), memory),
+                Some(Paper::In(i)) => i.derive(password.0.as_bytes(), memory),
+                None => Err(Error::Locked),
+            }
+            .is_ok();
+            self.unwiped = true;
+            return false;
+        }
         if memory.len() < self.needs(&job) {
             // Before anything is counted: tries that nobody could get right
             // would make the owner wait, and in the end erase what is locked.
@@ -466,6 +505,8 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
                 self.adopted = Some(Adopted { of, sheet, stamp: Stamp::of(&theirs)? });
                 theirs.forget();
             }
+            // Before this.
+            Job::File(_) => {}
         }
         Ok(())
     }
@@ -541,6 +582,7 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
 
     fn lock_keys(&mut self) {
         self.keys.lock();
+        self.end_paper();
         self.unwiped = true;
         while let Some(id) = self.list.rows().last().map(|r| r.id) {
             self.list.remove(id);
@@ -894,6 +936,142 @@ impl<'m, F: NorFlash> Keeper<'m, F> {
             }
         });
         list.sort();
+    }
+
+    // -- a file with all of it ------------------------------------------------
+
+    /// The next [`Joined::check_code`](crate::Joined::check_code) makes the key
+    /// of a new file, or with `header` that of one that is there.
+    ///
+    /// # Errors
+    /// [`Error::Malformed`] if it is no such file, [`Error::Memory`] if it wants
+    /// more than the device has.
+    pub(crate) fn begin_paper(&mut self, header: Option<&[u8; export::HEADER]>, password: &str) -> Result<(), Error> {
+        self.end_paper();
+        self.paper = Some(match header {
+            // As much memory as for the lock, and three times the passes:
+            // that is `Cost::EXPORT` but for tests.
+            None => {
+                let cost = Cost { passes: self.cost.passes * 3, ..self.cost };
+                Paper::Out(Export::new(cost, &mut self.random)?)
+            }
+            Some(h) => Paper::In(Self::can_read(h)?),
+        });
+        self.job = Some(Job::File(password.into()));
+        Ok(())
+    }
+
+    /// # Errors
+    /// As [`Keeper::begin_paper`].
+    pub(crate) fn can_read(header: &[u8; export::HEADER]) -> Result<Import, Error> {
+        let i = Import::new(header)?;
+        if i.cost().kib > Cost::UNLOCK.kib { Err(Error::Memory) } else { Ok(i) }
+    }
+
+    /// The key is there.
+    pub(crate) fn has_paper(&self) -> bool {
+        self.paper.is_some() && self.paper_open
+    }
+
+    /// Forgets the key.
+    pub(crate) fn end_paper(&mut self) {
+        if matches!(self.job, Some(Job::File(_))) {
+            self.job = None;
+        }
+        self.unwiped |= self.paper_open;
+        (self.paper, self.paper_open) = (None, false);
+    }
+
+    /// Entries of the vault.
+    pub(crate) fn entries(&self) -> usize {
+        self.list.rows().len()
+    }
+
+    /// Piece `i` of the file into `out`: first the header, then the entries,
+    /// then the end. Its length; `None` after the end.
+    ///
+    /// # Errors
+    /// If there is no key, or an entry cannot be read: a file that lacks one
+    /// would be believed.
+    pub(crate) fn write_paper(
+        &mut self,
+        organiser: &Organiser<'_, F>,
+        i: usize,
+        out: &mut [u8],
+    ) -> Result<Option<usize>, Error> {
+        let Some(Paper::Out(x)) = self.paper.as_mut().filter(|_| self.paper_open) else { return Err(Error::Locked) };
+        let (rows, keys, dice) = (self.list.rows(), &self.keys, &mut self.random);
+        if i == 0 {
+            let to = out.get_mut(..export::HEADER).ok_or(Error::NoSpace)?;
+            to.copy_from_slice(x.header());
+            return Ok(Some(export::HEADER));
+        }
+        if let Some(row) = rows.get(i - 1) {
+            let seal = |record: &[u8], room: &mut [u8]| {
+                let e = Entry::open(keys, record, room)?;
+                x.entry(&e, out, dice).map(<[u8]>::len)
+            };
+            return organiser.open_sealed(row.id, seal).ok_or(Error::Malformed)?.map(Some);
+        }
+        if i == rows.len() + 1 { x.finish(out, dice).map(|p| Some(p.len())) } else { Ok(None) }
+    }
+
+    /// From its first entry on again.
+    pub(crate) fn rewind_paper(&mut self) {
+        if let Some(Paper::In(i)) = &mut self.paper {
+            i.again();
+        }
+    }
+
+    /// Nothing of the file was opened yet.
+    pub(crate) fn is_paper_new(&self) -> bool {
+        matches!(&self.paper, Some(Paper::In(i)) if i.is_at_start())
+    }
+
+    /// How long the piece is that has these bytes in front of it.
+    pub(crate) fn piece_of_paper(&self, front: [u8; 4]) -> Result<usize, Error> {
+        let Some(Paper::In(i)) = &self.paper else { return Err(Error::Locked) };
+        i.piece(front).map(|p| p.size())
+    }
+
+    /// Opens the piece that `buf` begins with, and stores it if that is wanted
+    /// and it is not here. Entries that are here stay as they are: one of the
+    /// same name with something else in it becomes a second one.
+    pub(crate) fn read_paper(
+        &mut self,
+        organiser: &mut Organiser<'_, F>,
+        front: [u8; 4],
+        buf: &mut [u8],
+        store: bool,
+    ) -> Result<Took, Error> {
+        let Some(Paper::In(i)) = self.paper.as_mut().filter(|_| self.paper_open) else { return Err(Error::Locked) };
+        let piece = i.piece(front)?;
+        let Some(e) = i.open(piece, buf)? else { return Ok(Took::End) };
+        let head = e.head()?;
+        let keys = &self.keys;
+        let like = |r: &&Row| (r.kind, r.title(), r.subtitle()) == (head.kind, head.title, head.subtitle);
+        for id in self.list.rows().iter().filter(like).map(|r| r.id) {
+            let same = |record: &[u8], room: &mut [u8]| {
+                Entry::open(keys, record, room).is_ok_and(|ours| ours.fields().eq(e.fields()))
+            };
+            if organiser.open_sealed(id, same) == Some(true) {
+                return Ok(Took::Same);
+            }
+        }
+        if !store {
+            return Ok(Took::New(piece.size() + MAX_SEALED - MAX_ENTRY));
+        }
+        if self.list.rows().len() >= ENTRIES {
+            return Err(Error::NoSpace);
+        }
+        let dice = &mut self.random;
+        let id = organiser.rewrite_sealed(0, |r| {
+            let mut new = Entry::new(r.new, &head)?;
+            e.fields().try_for_each(|f| new.push(&f))?;
+            new.seal(keys, r.out, dice).map(<[u8]>::len)
+        })?;
+        self.show_again(organiser, id.ok_or(Error::NoSpace)?);
+        Ok(Took::New(0))
     }
 
     // -- made here ------------------------------------------------------------

@@ -4,9 +4,12 @@
 
 use hand_apps::Id;
 use hand_apps::services::*;
+use hand_pim::record::Kind;
+use hand_pim::store::{Class, Env};
 use hand_sim::card::Card;
 use hand_sim::machine::{Disk, Sim, Unit, audio_model, start_unit_with};
 use hand_sim::script;
+use hand_system::finish;
 
 const PIN: &str = "2468";
 /// 24 December 2026, 10:41.
@@ -227,6 +230,31 @@ fn what_was_exported_comes_in_elsewhere_and_is_known_at_home() {
     assert!(events(&s, TODAY + 1).contains(&"Swim late".to_string()));
 }
 
+struct Now;
+
+impl Env for Now {
+    fn now(&mut self) -> u32 {
+        START as u32
+    }
+    fn random(&mut self, out: &mut [u8]) {
+        out.fill(3);
+    }
+}
+
+/// A newer HandOS has written it. The others go out all the same, and the page
+/// says so.
+#[test]
+fn what_nobody_can_read_is_left_out_and_counted() {
+    let mut s = boot(&Disk::new(), Card::empty());
+    note(&mut s, "Plain words", false);
+    let class = Class::new(Kind::NOTE);
+    finish(s.stage.sys.organiser.store().add(class, b"\x09what is this", &mut Now)).unwrap();
+    let h = export(&mut s, "notes");
+    assert_eq!((h.count, h.left), (1, 1));
+    assert!(s.stage.says("1 cannot be read and is not in it."));
+    assert_eq!(s.helpers.names("/HandOS/Export/Notes 2026-12-24"), ["Plain words.md"]);
+}
+
 /// Tasks as a table, chosen in the bar by a finger.
 #[test]
 fn tasks_go_into_a_table_as_well() {
@@ -374,6 +402,147 @@ fn damaged_files_do_no_harm() {
         assert!(matches!(settle(&mut s), ExchangeState::Failed(_)), "{name}");
         assert!(s.stage.says("There is nothing in this file that HandOS knows."));
     }
+}
+
+fn secrets(s: &Owned) -> Vec<(String, String)> {
+    let all = (0..3).flat_map(|tab| (0..s.stage.sys.secrets(tab)).map(move |i| (tab, i)));
+    let mut all: Vec<_> = all.map(|(tab, i)| s.stage.sys.secret(tab, i).unwrap()).collect();
+    all.sort_by_key(|x| x.title.to_string());
+    let password = |id| {
+        let mut p = String::new();
+        s.stage.sys.reveal(id, Piece::Password, &mut p);
+        p
+    };
+    all.iter().map(|x| (x.title.to_string(), password(x.id))).collect()
+}
+
+fn add_secret(s: &mut Owned, title: &str, password: &str) {
+    play(
+        s,
+        &format!(
+            "open vault 1; tap 95 303; type {title}; key down; type sam; key down; type {password}; key enter; wait 500"
+        ),
+    );
+    assert!(secrets(s).iter().any(|x| x.0 == title && x.1 == password), "{:?}", secrets(s));
+}
+
+const WORDS: &str = "lamp orbit fern";
+
+/// From the vault's menu, with a password that is typed. What is in the file.
+fn seal(s: &mut Owned) -> Vec<u8> {
+    play(s, &format!("open vault; wait 300; press sym x; wait 300; type {WORDS}; key enter; wait 1000"));
+    let ExchangeState::Written(h) = settle(s) else { panic!("{:?}", state(s)) };
+    assert_eq!(h.path.as_str(), "HandOS/Export/Vault 2026-12-24.hve");
+    s.helpers.contents(&format!("/{}", h.path)).unwrap()
+}
+
+/// Opens the vault's file and types this password.
+fn unseal(s: &mut Owned, name: &str, password: &str) -> ExchangeState {
+    open(s, name);
+    assert!(matches!(settle(s), ExchangeState::Sealed(..)), "{:?}", state(s));
+    play(s, &format!("type {password}; key enter; wait 1000"));
+    settle(s)
+}
+
+#[test]
+fn the_vault_goes_to_another_device_under_its_own_password() {
+    let mut s = boot(&Disk::new(), Card::empty());
+    add_secret(&mut s, "Forge", "x-7");
+    add_secret(&mut s, "Attic", "y-8");
+    play(&mut s, "open vault 2; tap 30 303; type laptop; key enter; wait 1000");
+    let key = (0..s.stage.sys.secrets(2)).map(|i| s.stage.sys.secret(2, i).unwrap().id).next();
+    let public = |s: &Owned, id| {
+        let mut p = String::new();
+        s.stage.sys.reveal(id, Piece::PublicKey, &mut p);
+        p
+    };
+    let all = secrets(&s);
+    let file = seal(&mut s);
+    // Nothing of it can be read there.
+    for word in ["Forge", "Attic", "x-7", "y-8", "sam", "lamp"] {
+        assert!(!file.windows(word.len()).any(|w| w == word.as_bytes()), "{word}");
+    }
+
+    let mut other = boot(&Disk::new(), Card::empty());
+    add_secret(&mut other, "Forge", "x-7");
+    add_secret(&mut other, "Attic", "another");
+    assert!(other.helpers.lay("/v.hve", &file));
+    // A wrong one is no end: the next may be right.
+    assert!(matches!(unseal(&mut other, "v.hve", "lamp orbit ferm"), ExchangeState::Sealed(_, true)));
+    assert!(other.stage.says("This is not its password, or the file is damaged."));
+    play(&mut other, &format!("type {WORDS}; tap 30 303; wait 1000"));
+    let ExchangeState::Found(x) = settle(&mut other) else { panic!("{:?}", state(&other)) };
+    assert_eq!((usize::from(x.sealed), usize::from(x.new), x.same), (all.len(), all.len() - 1, 1));
+    assert_eq!(secrets(&other).len(), 2, "nothing is stored before the yes");
+    agree(&mut other);
+    // What was there stays beside it.
+    let now = secrets(&other);
+    assert_eq!(now.len(), all.len() + 1);
+    assert!(all.iter().all(|x| now.contains(x)) && now.contains(&("Attic".into(), "another".into())), "{now:?}");
+    if let Some(id) = key {
+        let there = other.stage.sys.secret(2, 0).unwrap().id;
+        assert_eq!(public(&s, id), public(&other, there));
+    }
+    // And once more nothing.
+    assert!(matches!(unseal(&mut other, "v.hve", WORDS), ExchangeState::Found(x) if !x.brings()));
+}
+
+/// Whatever is wrong with it, nothing of it is stored.
+#[test]
+fn a_damaged_vault_brings_nothing() {
+    let mut s = boot(&Disk::new(), Card::empty());
+    add_secret(&mut s, "Forge", "x-7");
+    add_secret(&mut s, "Attic", "y-8");
+    let file = seal(&mut s);
+    let mut other = boot(&Disk::new(), Card::empty());
+    let end = file.len();
+    let damaged = |at: usize| {
+        let mut f = file.clone();
+        f[at] ^= 4;
+        f
+    };
+    let cases = [
+        damaged(end - 60),
+        damaged(end - 1),
+        file[..end - 1].to_vec(),
+        file[..end - 53].to_vec(),
+        [&file[..], b"more"].concat(),
+    ];
+    for (i, f) in cases.iter().enumerate() {
+        assert!(other.helpers.lay("/v.hve", f));
+        let done = unseal(&mut other, "v.hve", WORDS);
+        assert!(matches!(done, ExchangeState::Failed(w) if w.starts_with("This file is damaged")), "{i} {done:?}");
+        assert!(secrets(&other).is_empty(), "{i}");
+    }
+    for f in [&file[..30], b"no vault at all, but long enough for one to be there"] {
+        assert!(other.helpers.lay("/v.hve", f));
+        open(&mut other, "v.hve");
+        assert!(matches!(settle(&mut other), ExchangeState::Failed(_)));
+    }
+    // It asks for more memory than there is.
+    let mut f = file.clone();
+    f[12..16].copy_from_slice(&65_536u32.to_le_bytes());
+    assert!(other.helpers.lay("/v.hve", &f));
+    open(&mut other, "v.hve");
+    assert!(matches!(settle(&mut other), ExchangeState::Failed(w) if w.contains("more memory")));
+}
+
+/// The key of the file goes with those of the vault.
+#[test]
+fn a_locked_vault_neither_goes_nor_comes() {
+    let mut s = boot(&Disk::new(), Card::empty());
+    add_secret(&mut s, "Forge", "x-7");
+    let file = seal(&mut s);
+    assert!(s.helpers.lay("/v.hve", &file));
+    assert!(matches!(unseal(&mut s, "v.hve", WORDS), ExchangeState::Found(_)));
+    s.stage.sys.close(Lock::Vault);
+    s.stage.sys.take_in();
+    s.wait(500);
+    assert_eq!(state(&s), ExchangeState::Rest);
+    open(&mut s, "v.hve");
+    assert_eq!(s.stage.shell.screen(), Id::Pin);
+    play(&mut s, "key back; open vaultout; wait 300");
+    assert!(s.stage.says("The vault is locked"));
 }
 
 /// It says so before anything is stored.
