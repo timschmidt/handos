@@ -210,7 +210,7 @@ pub fn far_away(work: impl Future<Output = ()> + 'static) -> Far {
 /// The task for one of those. One place too few shows itself only on the
 /// device, as a fall at the start; so `tools/test_places.py` counts who asks,
 /// and wants one place to spare.
-#[embassy_executor::task(pool_size = 28)]
+#[embassy_executor::task(pool_size = 30)]
 pub async fn far(work: Far) {
     work.await;
 }

@@ -91,13 +91,13 @@ type Work = core::pin::Pin<&'static mut dyn Future<Output = ()>>;
 fn reading() -> Work {
     // The recorder is here because it needs the card in the same way, and one
     // more thread or task would cost internal memory.
-    if PLAYER {
-        memory::far_away(async {
+    memory::far_away(async {
+        if PLAYER {
             join(read(), mic::record()).await;
-        })
-    } else {
-        memory::far_away(mic::record())
-    }
+        } else {
+            mic::record().await;
+        }
+    })
 }
 
 #[inline(never)]

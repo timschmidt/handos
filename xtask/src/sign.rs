@@ -32,7 +32,7 @@ const OLD_HEAD: &str = "HandOS private signing key, Ed25519.";
 /// A firmware slot of the partition table.
 const SLOT: usize = 0x50_0000;
 /// What the partition `rune` has for the image.
-const RUNE: usize = (3 << 20) - RUNE_KEPT as usize;
+const RUNE: usize = 0x28_0000 - RUNE_KEPT as usize;
 const USAGE: &str = "cargo xtask sign new-key FILE | public-key FILE | \
     update OUT.hup [--firmware FW.bin] [--rune RUNE.bin] --key FILE --build N --version TEXT | \
     poster FILE.hup --key FILE [--notes TEXT-FILE] | \
@@ -453,6 +453,14 @@ mod tests {
         sealed(v)
     }
 
+    /// What is signed has to fit into the places that `fw/partitions.csv` gives.
+    #[test]
+    fn the_places_are_those_of_the_table() {
+        let table = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fw/partitions.csv");
+        let room = crate::gate::sizes::Room::read(&table).unwrap();
+        assert_eq!((SLOT as u64, RUNE as u64), (room.slot, room.rune));
+    }
+
     #[test]
     fn a_key_signs_what_the_device_accepts() {
         let d = Folder::new("whole");
@@ -488,7 +496,7 @@ mod tests {
             assert_eq!(made.is_ok(), with_r, "{made:?}");
             if with_r {
                 let p = fs::read(&place).unwrap();
-                assert_eq!((p.len(), &p[..r.len()]), (3 << 20, &r[..]));
+                assert_eq!((p.len(), &p[..r.len()]), (RUNE + RUNE_KEPT as usize, &r[..]));
                 assert_eq!(p[RUNE..][..HEADER_LEN], file[..HEADER_LEN]);
                 fs::remove_file(&place).unwrap();
             }

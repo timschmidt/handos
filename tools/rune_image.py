@@ -15,7 +15,7 @@ import sys
 
 # The partition's last four sectors are not for the image: crates/hand-update,
 # src/device.rs, keeps there which image it is.
-ROOM = (3 << 20) - 4 * 4096
+ROOM = 0x280000 - 4 * 4096
 
 
 def main(objcopy, elf, out):
