@@ -389,10 +389,23 @@ impl Wakes {
         }
     }
 
-    /// Adds one behind the last, or in a gap if there is no room behind it.
+    /// An id for an alarm that was stored in this place: [`Wakes::add`] puts it there again. Otherwise the alarms
+    /// behind a gap would move up after a restart, and one would ring twice if the power goes while they are written.
+    #[must_use]
+    pub fn id_for(place: usize) -> u32 {
+        (Self::MOST + place) as u32
+    }
+
+    /// Adds one behind the last, or in a gap if there is no room behind it. One with an id goes to the place of that,
+    /// if nobody is there.
     pub fn add(&mut self, w: &Wake) -> Option<u32> {
         let behind = self.places.iter().rposition(Option::is_some).map_or(0, |p| p + 1);
-        let place = if behind < Self::MOST { behind } else { self.places.iter().position(Option::is_none)? };
+        let own = Some(Self::place(w.id)).filter(|p| w.id != 0 && self.places[*p].is_none());
+        let place = match own {
+            Some(p) => p,
+            None if behind < Self::MOST => behind,
+            None => self.places.iter().position(Option::is_none)?,
+        };
         self.made += 1;
         let id = self.made * Self::MOST as u32 + place as u32;
         self.places[place] = Some(Wake { id, again: None, ..*w });

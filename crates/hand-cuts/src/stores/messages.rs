@@ -102,10 +102,13 @@ impl Store for Chats {
                     let done = run(s.post(&new, &mut b, env));
                     let of = &mut next.get_mut(&c).expect("it was there").2;
                     of.insert(done.as_ref().copied().unwrap_or(NEW), (Sum::of(&text), state as u8));
-                    // It is there before an old one goes.
-                    truth.begins(next.clone());
-                    let of = &mut next.get_mut(&c).expect("it was there").2;
-                    while of.len() > IN_ONE_CHAT {
+                    // It is there before an old one goes, and these go one by one.
+                    loop {
+                        truth.begins(next.clone());
+                        let of = &mut next.get_mut(&c).expect("it was there").2;
+                        if of.len() <= IN_ONE_CHAT {
+                            break;
+                        }
                         // What waits never goes, and the new one does not.
                         let new = of.keys().next_back().copied();
                         let Some(old) = of.iter().find(|m| m.1.1 != 1 && Some(*m.0) != new).map(|m| *m.0) else {
@@ -118,7 +121,8 @@ impl Store for Chats {
                 _ if chats.len() > 7 => Ok(()),
                 _ => {
                     let name = text(dice);
-                    let new = Chat { form: Form::Person, address: &name.as_bytes()[..1], name: &name, ..Chat::default() };
+                    let new =
+                        Chat { form: Form::Person, address: &name.as_bytes()[..1], name: &name, ..Chat::default() };
                     let done = run(s.put_chat(None, &new, &mut b, env));
                     next.insert(done.as_ref().copied().unwrap_or(NEW), (Sum::of(&name), 0, BTreeMap::new()));
                     done.map(drop)

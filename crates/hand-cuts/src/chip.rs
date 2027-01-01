@@ -2,9 +2,7 @@
 //! or a sector erased.
 use crate::flash::Flash;
 use crate::{Dice, Medium, Tear};
-use embedded_storage_async::nor_flash::{
-    ErrorType, MultiwriteNorFlash, NorFlash, NorFlashErrorKind, ReadNorFlash,
-};
+use embedded_storage_async::nor_flash::{ErrorType, MultiwriteNorFlash, NorFlash, NorFlashErrorKind, ReadNorFlash};
 use std::cell::RefCell;
 use std::rc::Rc;
 

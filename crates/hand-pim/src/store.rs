@@ -872,7 +872,8 @@ impl<'m, F: NorFlash> Store<'m, F> {
         self.read_whole(newest).await?;
         // A mark for each of its frames, which does not depend on the place. As many as fit into a sector fit here.
         const { assert!((SECTOR - SECTOR_HEAD) / FRAME_HEAD * 4 <= FRAME) };
-        let mark = |sector: &[u8; SECTOR], f: &Frame| frame_crc(0, 0, &sector[f.offset..f.offset + f.len]).to_le_bytes();
+        let mark =
+            |sector: &[u8; SECTOR], f: &Frame| frame_crc(0, 0, &sector[f.offset..f.offset + f.len]).to_le_bytes();
         let (mut offset, mut n) = (SECTOR_HEAD, 0);
         while let Some(f) = Frame::next(&self.work.sector, &mut offset, seq, &mut false) {
             self.work.frame[n..n + 4].copy_from_slice(&mark(&self.work.sector, &f));

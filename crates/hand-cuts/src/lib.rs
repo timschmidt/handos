@@ -34,7 +34,9 @@ mod testing;
 pub mod card;
 pub mod chip;
 pub mod stores;
+mod unit;
 
+use critical_section as _;
 pub use flash::{Random as Dice, Tear};
 pub use stores::{ALL, Entry};
 
@@ -64,7 +66,11 @@ impl Sum {
         use std::hash::{DefaultHasher, Hasher};
         let (b, mut h) = (bytes.as_ref(), DefaultHasher::new());
         h.write(b);
-        Self(b.len(), h.finish(), b.iter().take(6).flat_map(|b| std::ascii::escape_default(*b)).map(char::from).collect())
+        Self(
+            b.len(),
+            h.finish(),
+            b.iter().take(6).flat_map(|b| std::ascii::escape_default(*b)).map(char::from).collect(),
+        )
     }
 }
 
@@ -209,7 +215,11 @@ pub fn cut<S: Store>(name: &str, seed: u64, least: u64) -> Count {
                 m.power_on();
                 if own.below(3) == 0 {
                     // And once more, while it starts.
-                    m.cut(m.steps() + 1 + own.below(4) as u64, S::Medium::TEARS[own.below(S::Medium::TEARS.len())], own.next());
+                    m.cut(
+                        m.steps() + 1 + own.below(4) as u64,
+                        S::Medium::TEARS[own.below(S::Medium::TEARS.len())],
+                        own.next(),
+                    );
                     _ = store.read(&m);
                     count.twice += u64::from(m.is_off());
                     m.power_on();

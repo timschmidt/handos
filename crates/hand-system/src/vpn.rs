@@ -261,6 +261,10 @@ impl Vpn {
             None if store.get(CONF, &mut buf).is_some() => Head { there: true, on: true, all: true, end: 0 },
             None => Head::default(),
         };
+        if !self.head.there && store.get(CONF, &mut buf).is_some() {
+            // The power went while it was being deleted, or before a new one was there.
+            self.failed |= store.remove(CONF).is_err();
+        }
     }
 
     fn keep_head<F: NorFlash>(&mut self, store: Option<&mut Drawer<F>>) {
@@ -529,11 +533,12 @@ impl<F: NorFlash, R: Rest> Service for Joined<'_, F, R> {
     fn forget_vpn(&mut self) {
         let v = &mut self.vpn;
         let mut store = self.nets.drawer();
-        v.failed |= store.as_deref_mut().is_some_and(|s| s.remove(CONF).is_err());
         // The time stays: the server still knows it if the same keys come back.
         v.head = Head { end: v.head.end, ..Head::default() };
         (v.keys, v.shown, v.news) = (Keys::Sealed, VpnState::default(), true);
-        v.keep_head(store);
+        // First: a tunnel without its keys would let nothing through, and `open` deletes keys without a tunnel.
+        v.keep_head(store.as_deref_mut());
+        v.failed |= store.is_some_and(|s| s.remove(CONF).is_err());
     }
 
     fn open_vpn_file(&mut self, i: usize) -> bool {
@@ -626,6 +631,18 @@ mod tests {
         v.exchange(&line, Some(&mut store), None, (1, 1));
         assert!(line.is_shut());
         assert_eq!(v.way(), VpnWay::Locked);
+    }
+
+    /// The power went between the two writes of deleting it.
+    #[test]
+    fn keys_without_a_tunnel_are_deleted() {
+        let mut store = drawer();
+        store.put(CONF, &[7; 99]).unwrap();
+        store.put(HEAD, &Head { end: 5, ..Head::default() }.encode()).unwrap();
+        let mut v = Vpn::default();
+        v.open(Some(&mut store));
+        assert!(!v.head.there && v.head.end == 5 && !v.is_alone());
+        assert_eq!(store.get(CONF, &mut [0; 512]), None);
     }
 
     /// Nothing is said to the task about a tunnel that nobody has made.

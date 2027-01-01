@@ -73,7 +73,10 @@ impl Store for Games {
                 next[part] = Sum::of(s.shelf.out(part as u8));
                 // A game must not be gone while its result is not there.
                 let gone = part < SCORES && next[part].0 == 0;
-                assert!(!(counted && gone) || next[SCORES] == Sum::of(s.shelf.out(SCORES as u8)), "a result may get lost");
+                assert!(
+                    !(counted && gone) || next[SCORES] == Sum::of(s.shelf.out(SCORES as u8)),
+                    "a result may get lost"
+                );
                 now += 1 << 30;
                 truth.begins(next);
                 let written = s.written;

@@ -184,7 +184,7 @@ impl<F: NorFlash> Settings<F> {
         }
         for i in 0..Wakes::MOST {
             if let Some(w) = d.get(WAKE + i as u16, &mut buf).and_then(read_wake) {
-                sys.add_wake(&w);
+                sys.add_wake(&Wake { id: Wakes::id_for(i), ..w });
             }
         }
         for zone in d.get(CITIES, &mut buf).unwrap_or(&[]).as_chunks().0 {

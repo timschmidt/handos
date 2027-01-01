@@ -556,6 +556,17 @@ impl Shelf {
         source: impl Iterator<Item = &'s str> + Clone,
     ) -> Option<u32> {
         let len: usize = source.clone().map(str::len).sum();
+        let id = self.add_head(org, p, len)?;
+        if !self.put_text(org, id, source) {
+            self.remove(org, id);
+            return None;
+        }
+        Some(id)
+    }
+
+    /// Makes the head of a program whose text of `len` bytes comes next. If the power goes before that, there is no
+    /// program.
+    pub fn add_head<F: NorFlash>(&mut self, org: &mut Organiser<'_, F>, p: Project, len: usize) -> Option<u32> {
         let slot = self.list.iter().position(Option::is_none)?;
         if len > LONGEST || self.count == PARTS || !org.has_room(len + 2 * START + 1024) {
             return None;
@@ -568,11 +579,6 @@ impl Shelf {
             w.done().map(<[u8]>::len)
         })?;
         self.list[slot] = Some(Project { head: Program { id, ..p.head }, changed: at, dirty: false, ..p });
-        if !self.put_text(org, id, source) {
-            org.delete_of_rune(id);
-            self.list[slot] = None;
-            return None;
-        }
         Some(id)
     }
 

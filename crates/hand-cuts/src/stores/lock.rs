@@ -2,9 +2,9 @@
 use crate::chip::{Area, Chip};
 use crate::flash::run;
 use crate::{Dice, Medium, Store, Truth};
-use hand_vault::lock::{Lock, NewCode, RecoveryCode, Style};
 use hand_vault::kdf::Cost;
 use hand_vault::keys::Keys;
+use hand_vault::lock::{Lock, NewCode, RecoveryCode, Style};
 use hand_vault::{Block, Error, NoRandom, Random};
 
 const COST: Cost = Cost { kib: 8, passes: 1 };
@@ -179,6 +179,8 @@ impl Store for Codes {
     fn fits(&self, now: &State, truth: &Truth<State>) -> bool {
         // An entry that was cut short counts as a wrong try, whatever it was to be.
         let torn = |s: &State| State { failures: s.failures + 1, ..s.clone() } == *now;
-        *now == truth.sure || truth.maybe.contains(now) || !truth.maybe.is_empty() && (torn(&truth.sure) || truth.maybe.iter().any(torn))
+        *now == truth.sure
+            || truth.maybe.contains(now)
+            || !truth.maybe.is_empty() && (torn(&truth.sure) || truth.maybe.iter().any(torn))
     }
 }

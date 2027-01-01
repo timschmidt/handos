@@ -27,6 +27,8 @@ hand-ui = { path = "../hand-ui" }
 hand-update = { path = "../hand-update" }
 hand-vault = { path = "../hand-vault" }
 
+# The global one that the players share needs somebody who makes it: here the standard library.
+critical-section = { version = "1.2", features = ["std"] }
 embassy-sync = "0.8"
 embedded-io-async = "0.7"
 embedded-storage-async = "0.4.1"
