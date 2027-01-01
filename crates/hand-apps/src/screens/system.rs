@@ -8,7 +8,7 @@ use crate::strings::Strings;
 use crate::zones::Place;
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, TITLE_BAR};
-use hand_ui::{Button, Dialog, Edit, Ink, Key, Rect, Row, SCREEN, Str, Ui, draw_option, icons, text};
+use hand_ui::{BAR_TOP, Button, Dialog, Edit, Ink, Key, Rect, Row, SCREEN, Str, Ui, draw_option, icons, text};
 
 /// The last six apps. The one that is open is not listed: Enter goes to the
 /// one before it.
@@ -38,8 +38,9 @@ impl Screen for Switcher {
             launcher::draw_icon(&mut ui.c, cx, r.app, 8, y + 4, ink);
             let two = !r.place.is_empty();
             let name = launcher::name(cx, r.app);
-            ui.c.text(50, if two { y + 9 } else { y + 15 }, &name, &UI_BOLD, ink);
-            ui.c.text_fit(50, y + 24, 182, &r.place, &SMALL, ink);
+            let (first, second) = ui.c.two_lines(Rect::new(0, y, SCREEN.w, ROW), (9, 24));
+            ui.c.label(50, if two { first } else { y + 15 }, 182, &name, &UI_BOLD, ink);
+            ui.c.label(50, second, 182, &r.place, &SMALL, ink);
             if k > 0 {
                 ui.c.dots(8, y + ROW - 1, 224, Ink::Black);
             }
@@ -58,7 +59,7 @@ impl Screen for Switcher {
             ui.c.fill(home, Ink::Black);
         }
         ui.c.image(8, home.y + 4, &icons::APP_APPS, ink);
-        ui.c.text(50, home.y + 15, cx.s.home_word, &UI_BOLD, ink);
+        ui.c.label(50, home.y + 15, 182, cx.s.home_word, &UI_BOLD, ink);
         if hit.clicked {
             return Nav::Home;
         }
@@ -108,8 +109,8 @@ impl Screen for PowerMenu {
                     ui.c.fill(row, Ink::Black);
                 }
                 ui.c.image(r.x + 14, y + 10, im, ink);
-                ui.c.text(r.x + 40, y + 6, a, &UI_BOLD, ink);
-                ui.c.text(r.x + 40, y + 21, b, &SMALL, ink);
+                ui.c.label(r.x + 40, y + 6, 232 - (r.x + 40), a, &UI_BOLD, ink);
+                ui.c.label(r.x + 40, y + 21, 232 - (r.x + 40), b, &SMALL, ink);
                 if i < last {
                     ui.c.dots(r.x + 12, y + 35, r.w - 24, Ink::Black);
                 }
@@ -249,9 +250,9 @@ impl Screen for Setup {
         ui.c.text(48, 14, head, &HEAD, Ink::Black);
         let count = |to: usize| (0..=to).filter(|i| Self::is_asked(*i, cx)).count();
         let place: Str<24> = text!("{} {} {} {}", s.step, count(self.step), s.of, count(PIN));
-        ui.c.text(48, 34, &place, &SMALL, Ink::Black);
+        ui.c.label(48, 34, 184, &place, &SMALL, Ink::Black);
         ui.c.fill(Rect::new(0, 50, SCREEN.w, 2), Ink::Black);
-        let y = ui.c.paragraph(8, 62, 224, 16, body, &UI, Ink::Black);
+        let y = ui.c.prose((8, 62), 224, 16, body, &UI, Ink::Black, if self.step == 0 { 200 } else { 110 });
         let mut nav = Nav::Stay;
         if let Some((i, options)) = Self::choices(self.step, s)
             && let Some(picked) = self.picked.get_mut(i)
@@ -363,13 +364,15 @@ impl Screen for Crash {
             ui.title(s.no_store);
             ui.c.image(10, 34, &icons::APP_FILES, Ink::Black);
         }
-        ui.c.paragraph(52, 36, 180, 16, &body, &UI, Ink::Black);
+        ui.c.prose((52, 36), 180, 16, &body, &UI, Ink::Black, 95);
         ui.c.hline(0, 96, SCREEN.w);
-        ui.c.text(8, 104, s.for_report, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, 104, 224, s.for_report, &SMALL_BOLD, Ink::Black);
+        let large = ui.c.is_large();
+        let (lead, low) = if large { (16, 4) } else { (14, 0) };
         for (i, line) in info.lines.iter().enumerate() {
-            ui.c.text_fit(8, 122 + i as i32 * 14, 224, line, &TERM6, Ink::Black);
+            ui.c.label(8, 122 + i as i32 * lead, 224, line, &TERM6, Ink::Black);
         }
-        ui.c.paragraph(8, 218, 224, 13, s.report_note, &SMALL, Ink::Black);
+        ui.c.prose((8, 218 + low), 224, 13, s.report_note, &SMALL, Ink::Black, BAR_TOP - 3);
         let mut bar = ui.bar();
         if of_app && bar.left(Button::new(s.reopen).enter()) {
             return launcher::screen(info.app).map_or(Nav::Home, |(id, arg)| Nav::Replace(id, arg));

@@ -243,7 +243,7 @@ impl Screen for GameRules {
         let event = ui.autofocus().list(area, ROW, rows.len(), &mut self.list, |c, r, i, on| {
             draw_row(c, r, &Row::new(rows[i].name).second(rows[i].note).value(value(i)), on);
         });
-        ui.c.text(8, BAR_TOP - 16, s.game_from_next, &SMALL, Ink::Black);
+        ui.c.label(8, BAR_TOP - 16, 224, s.game_from_next, &SMALL, Ink::Black);
         if let Some(ListEvent::Open(i) | ListEvent::Hold(i)) = event {
             choose(cx, ROW_BASE, rows[i].options, Some(rules[i].into()));
         }
@@ -331,7 +331,7 @@ impl Screen for GameScores {
             for (i, (n, word)) in all.iter().enumerate().take(shown) {
                 let x = 40 + 80 * i as i32;
                 ui.c.text_centre(x, CONTENT.y + 12, n, &NUM26, Ink::Black);
-                ui.c.text_centre(x, CONTENT.y + 38, word, &SMALL, Ink::Black);
+                ui.c.label_centre(x, CONTENT.y + 38, 60, word, &SMALL, Ink::Black);
             }
             ui.section(CONTENT.y + 52, s.game_results);
             let area = Rect::new(0, HEAD, CONTENT.w, (BAR_TOP - HEAD) / ROW * ROW);
@@ -399,7 +399,15 @@ impl Screen for GameHelp {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let (s, guide) = (cx.s, &cx.s.game_guides[self.game]);
         ui.title_back(s.game_help);
-        let y = ui.c.paragraph(8, CONTENT.y + 8, 224, 16, guide.rules, &UI, Ink::Black);
+        let y = ui.c.prose(
+            (8, CONTENT.y + 8),
+            224,
+            16,
+            guide.rules,
+            &UI,
+            Ink::Black,
+            BAR_TOP - 54 - 18 * guide.keys.len() as i32 - 16 * UI.lines(guide.touch, 224).count() as i32,
+        );
         let mut y = ui.section(y + 1, s.game_keys);
         for (keys, what) in guide.keys {
             let mut x = 8;
@@ -407,11 +415,11 @@ impl Screen for GameHelp {
                 draw_keycap(&mut ui.c, x, y + 1, k, Ink::Black);
                 x += hand_ui::font::SMALL_BOLD.width(k).max(8) + 10;
             }
-            ui.c.text(x.max(66), y + 4, what, &UI, Ink::Black);
+            ui.c.label(x.max(66), y + 4, 232 - x.max(66), what, &UI, Ink::Black);
             y += 18;
         }
         let y = ui.section(y + 2, s.game_touch);
-        ui.c.paragraph(8, y + 3, 224, 16, guide.touch, &UI, Ink::Black);
+        ui.c.prose((8, y + 3), 224, 16, guide.touch, &UI, Ink::Black, BAR_TOP - 3);
         let mut bar = ui.bar();
         if bar.left(s.game_settings) {
             return Nav::Replace(Id::GameRules, self.game as u32);

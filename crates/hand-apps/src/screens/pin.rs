@@ -6,7 +6,7 @@ use super::parts::{Face, pad_key, pad_place};
 use crate::screen::{Cx, Message, Nav, Notice, Screen};
 use crate::services::{Check, ERASE_AFTER, LONGEST_CODE, Lock, LockStyle, Pref, Tries};
 use hand_ui::font::{HEAD, SMALL, TERM6, UI, UI_BOLD};
-use hand_ui::{Button, CONTENT, Edit, Ink, Key, Mode, Rect, Str, TextBuf, Ui, icons, text};
+use hand_ui::{BAR_TOP, Button, CONTENT, Edit, Ink, Key, Mode, Rect, Str, TextBuf, Ui, icons, text};
 
 /// Arguments of [`Id::Pin`] and [`Id::Recover`].
 pub mod what {
@@ -90,7 +90,7 @@ fn ask_for(ui: &mut Ui<'_>, cx: &Cx<'_>, style: LockStyle, t: &mut Typed, a: &Ar
     }
     if style == LockStyle::Phrase {
         ui.autofocus().secret_field(Rect::new(8, 70, 224, 26), &mut t.edit, &mut t.text, "");
-        ui.c.paragraph(8, 108, 224, 13, a.line, &SMALL, Ink::Black);
+        ui.c.prose((8, 108), 224, 13, a.line, &SMALL, Ink::Black, 148);
         let leave = ui.button(Rect::new(8, 150, 106, 26), cx.s.cancel);
         if ui.button(Rect::new(126, 150, 106, 26), enter) {
             return Act::Accept;
@@ -111,7 +111,7 @@ fn ask_for(ui: &mut Ui<'_>, cx: &Cx<'_>, style: LockStyle, t: &mut Typed, a: &Ar
             ui.c.ring(r, 1, Ink::Black);
         }
     }
-    ui.c.text_centre(120, 96, a.line, &SMALL, Ink::Black);
+    ui.c.label_centre(120, 96, 232, a.line, &SMALL, Ink::Black);
     let mut key = match ui.press().map(|p| p.key) {
         Some(Key::Char(c)) if c.is_ascii_digit() => Some(c),
         Some(Key::Backspace) => Some('<'),
@@ -430,17 +430,17 @@ impl LockSetup {
             let hit = ui.target_in(r, r);
             let (ink, paper) = if hit.lit { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
             ui.c.card(r, 4, 1, Ink::Black, paper);
-            ui.c.text(r.x + 9, y + 7, name, &UI_BOLD, ink);
+            ui.c.label(r.x + 9, y + 7, 232 - (r.x + 9), name, &UI_BOLD, ink);
             if style == now {
                 ui.c.image(r.right() - 22, y + 6, &icons::TICK, ink);
             }
-            ui.c.paragraph(r.x + 9, y + 22, 208, 13, why, &SMALL, ink);
+            ui.c.prose((r.x + 9, y + 22), 208, 13, why, &SMALL, ink, y + r.h - 3);
             y += r.h + 5;
             if hit.clicked {
                 return self.picked(cx, style);
             }
         }
-        ui.c.paragraph(8, y + 3, 224, 13, s.never_sealed, &SMALL, Ink::Black);
+        ui.c.prose((8, y + 3), 224, 13, s.never_sealed, &SMALL, Ink::Black, BAR_TOP - 3);
         let mut bar = ui.bar();
         if now != LockStyle::Off && bar.right(s.recovery_word) {
             return Nav::Go(Id::Recovery, 1);
@@ -454,8 +454,15 @@ impl LockSetup {
         let s = cx.s;
         ui.title_back(s.lock_kinds[1].0);
         let own = self.made.text.is_empty();
-        let y =
-            ui.c.paragraph(8, CONTENT.y + 10, 224, 16, if own { s.phrase_own } else { s.phrase_made }, &UI, Ink::Black);
+        let y = ui.c.prose(
+            (8, CONTENT.y + 10),
+            224,
+            16,
+            if own { s.phrase_own } else { s.phrase_made },
+            &UI,
+            Ink::Black,
+            if own { 180 } else { 140 },
+        );
         let mut top = y + 6;
         if !own {
             let r = Rect::new(8, top, 224, 58);
@@ -530,12 +537,12 @@ impl Screen for LockSetup {
             }
             Step::Work => {
                 ui.title_back(s.lock_title);
-                ui.c.text_centre(120, 140, s.one_moment, &UI, Ink::Black);
+                ui.c.label_centre(120, 140, 232, s.one_moment, &UI, Ink::Black);
                 return Nav::Stay;
             }
             Step::Offer => {
                 ui.title_back(s.recovery_word);
-                ui.c.paragraph(8, CONTENT.y + 12, 224, 16, s.recovery_why, &UI, Ink::Black);
+                ui.c.prose((8, CONTENT.y + 12), 224, 16, s.recovery_why, &UI, Ink::Black, BAR_TOP - 3);
                 let mut bar = ui.bar();
                 let make = bar.left(Button::new(s.make_one).enter());
                 if !make && !bar.right(s.without_it) {
@@ -636,20 +643,20 @@ impl Screen for Recovery {
         }
         if code.is_empty() {
             let busy = check == Check::Busy;
-            ui.c.text_centre(120, 140, if busy { s.one_moment } else { s.no_recovery }, &UI, Ink::Black);
+            ui.c.label_centre(120, 140, 232, if busy { s.one_moment } else { s.no_recovery }, &UI, Ink::Black);
             if self.first && !busy && ui.bar().left(Button::new(s.back).enter()) {
                 return Self::again(cx);
             }
             return Nav::Stay;
         }
-        let y = ui.c.paragraph(8, CONTENT.y + 10, 224, 16, s.recovery_write, &UI, Ink::Black);
+        let y = ui.c.prose((8, CONTENT.y + 10), 224, 16, s.recovery_write, &UI, Ink::Black, 140);
         let r = Rect::new(8, y + 6, 224, 76);
         ui.c.frame(r, 1, Ink::Black);
         for (i, group) in code.split('-').enumerate() {
             let (x, y) = (r.x + 16 + i as i32 % 3 * 68, r.y + 12 + i as i32 / 3 * 22);
             ui.c.secret(x, y, group, &HEAD, Ink::Black);
         }
-        ui.c.text(8, r.bottom() + 14, s.recovery_proof, &SMALL, Ink::Black);
+        ui.c.label(8, r.bottom() + 14, 224, s.recovery_proof, &SMALL, Ink::Black);
         ui.autofocus().secret_field(Rect::new(8, r.bottom() + 28, 80, 26), &mut self.edit, &mut self.proof, "");
         let end = code.len().checked_sub(4).and_then(|n| code.get(n..)).unwrap_or("");
         let right = end.eq_ignore_ascii_case(self.proof.trim());
@@ -806,12 +813,12 @@ impl Screen for Recover {
                     }
                 }
             }
-            Step::Work => ui.c.text_centre(120, 140, s.one_moment, &UI, Ink::Black),
+            Step::Work => ui.c.label_centre(120, 140, 232, s.one_moment, &UI, Ink::Black),
             _ => {
                 ui.c.image(112, 16, &icons::LOCK, Ink::Black);
                 ui.c.text_centre(120, 42, s.recovery_word, &HEAD, Ink::Black);
                 let words = if of_backup.is_some() { s.backup_type_code } else { s.recovery_type };
-                let y = ui.c.paragraph(8, 66, 224, 16, words, &UI, Ink::Black);
+                let y = ui.c.prose((8, 66), 224, 16, words, &UI, Ink::Black, 118);
                 ui.autofocus().secret_field(
                     Rect::new(8, y + 6, 224, 26),
                     &mut self.written.edit,

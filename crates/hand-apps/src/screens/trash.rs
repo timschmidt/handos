@@ -98,7 +98,7 @@ impl Screen for Trash {
             };
             draw_row(c, r, &Row::new(&title(cx, &t)).second(&second).corner(&left).bold(), on);
         });
-        ui.c.text(8, BAR_TOP - 16, if deleting { s.deleting } else { s.trash_note }, &SMALL, Ink::Black);
+        ui.c.label(8, BAR_TOP - 16, 224, if deleting { s.deleting } else { s.trash_note }, &SMALL, Ink::Black);
         let mut bar = ui.bar();
         // The button names what it does; a row alone does not, so it asks.
         if bar.left(s.trash_restore)

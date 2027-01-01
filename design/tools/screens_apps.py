@@ -296,6 +296,23 @@ def note_find(c):
     find_line(c, "mhz")
 
 
+@screen("27c-voice-note", "A recording in a note is a line that names its file. With the caret there the bar has Play, and while it is recorded, Stop.", PIM)
+def note_voice(c):
+    lines = ["Voice note 24 Dec 10:41", "[REC-20261224-104100.flac]", "Ask for the long bolts"]
+    ui.title(c, lines[0], back=True)
+    for i in range(12):
+        y = TOP + 22 + i * 21
+        if y < BOT:
+            c.dots(8, y, 224)
+        if i < len(lines):
+            c.text(8, y - 12, lines[i], "uib" if i == 0 else "ui")
+    # Below it the caret stood behind the last word.
+    f, below = F["ui"], F["ui"].width(lines[2])
+    at = min(range(len(lines[1])), key=lambda i: abs(f.width(lines[1][:i]) - below))
+    c.rect(7 + f.width(lines[1][:at]), TOP + 22 + 21 - 15, 2, 15)
+    ui.bar(c, "Done", "icon:find", right=("icon:play|Play",))
+
+
 # -- Communication -------------------------------------------------------------
 @screen("30-messages", "Messages. One inbox for mesh and, on the 4G model drawn here, SMS; the icon says how each one travels.", COM)
 def messages(c, only_heard=None):
@@ -827,16 +844,18 @@ def track_numbers(c, word, fast):
 
 
 # -- Terminal ------------------------------------------------------------------
+CONSOLE = ["pi@attic:~$ uptime", " 10:41:07 up 12 days, 3:18, 1 user,", "  load average: 0.08, 0.05, 0.01", "pi@attic:~$ ls -l logs", "total 48",
+           "-rw-r--r-- 1 pi pi 18231 Dec 24 mesh.lo", "g", "-rw-r--r-- 1 pi pi  9042 Dec 23 wx.csv", "pi@attic:~$ tail -4 logs/wx.csv", "10:10,1.8,71,1013.2", "10:20,1.9,70,1013.2",
+           "10:30,2.0,70,1013.1", "10:40,2.0,69,1013.1", "pi@attic:~$ git -C site status -sb", "## main...origin/main", " M map/style.toml", "?? notes/ridge.md", "pi@attic:~$ "]
+
+
 @screen("50-terminal", "Terminal. 40 columns by 21 rows at 6 x 12; the strip holds the keys a shell needs and the keyboard lacks.", TOOL)
 def terminal(c):
     ui.title(c, "pi@attic")
-    t = ["pi@attic:~$ uptime", " 10:41:07 up 12 days, 3:18, 1 user,", "  load average: 0.08, 0.05, 0.01", "pi@attic:~$ ls -l logs", "total 48",
-         "-rw-r--r-- 1 pi pi 18231 Dec 24 mesh.lo", "g", "-rw-r--r-- 1 pi pi  9042 Dec 23 wx.csv", "pi@attic:~$ tail -4 logs/wx.csv", "10:10,1.8,71,1013.2", "10:20,1.9,70,1013.2",
-         "10:30,2.0,70,1013.1", "10:40,2.0,69,1013.1", "pi@attic:~$ git -C site status -sb", "## main...origin/main", " M map/style.toml", "?? notes/ridge.md", "pi@attic:~$ "]
     y = TOP + 3
-    for i, s in enumerate(t):
+    for i, s in enumerate(CONSOLE):
         c.text(0, y + i * 12, s[:40], "term")
-    x = len(t[-1]) * 6
+    x = len(CONSOLE[-1]) * 6
     c.rect(x, y + 17 * 12, 6, 12)
     ui.key_strip(c)
 
@@ -1302,7 +1321,7 @@ def book_find(c):
 
 
 @screen("73-pictures", "Pictures, the only place that uses the panel's four grey levels. Shown with the driver's exact mode after the page has settled. The bin deletes the picture, and the next one takes its place.", MED)
-def pictures(c):
+def pictures(c, zoom=1):
     from PIL import Image
     w, h = W, 236
     im = Image.new("L", (w, h))
@@ -1310,8 +1329,9 @@ def pictures(c):
     r = random.Random(5)
     ridge = [118 + 26 * math.sin(x / 31) + 12 * math.sin(x / 11 + 1) for x in range(w)]
     ridge2 = [160 + 16 * math.sin(x / 40 + 2) + 6 * math.sin(x / 9) for x in range(w)]
-    for y in range(h):
-        for x in range(w):
+    for sy in range(h):
+        for sx in range(w):
+            x, y = (w - w // zoom) // 2 + sx // zoom, (h - h // zoom) // 2 + sy // zoom
             v = 250 - 60 * (1 - y / 130) if y < 130 else 220
             if (x - 178) ** 2 + (y - 48) ** 2 < 18 ** 2:
                 v = 255
@@ -1319,7 +1339,7 @@ def pictures(c):
                 v = 150 - (y - ridge[x]) * .5 + 18 * math.sin((x + y) / 7)
             if y > ridge2[x]:
                 v = 70 - (y - ridge2[x]) * .4 + 12 * math.sin(x / 5)
-            p[x, y] = max(0, min(255, int(v)))
+            p[sx, sy] = max(0, min(255, int(v)))
     pal = [0, 85, 170, 255]
     e = [[float(p[x, y]) for x in range(w)] for y in range(h)]
     for y in range(h):
@@ -1335,7 +1355,14 @@ def pictures(c):
     ui.title(c, "ridge.jpg", back=True)
     c.rect(0, TOP + h, W, BOT - TOP - h, Wh)
     c.text(8, TOP + h + 10, "1 of 14 · 22 Dec 2026, 15:06", "small")
+    if zoom > 1:
+        c.text(232, TOP + h + 10, f"{zoom}.0 ×", "small", align="r")
     ui.bar(c, "icon:back", "icon:forward", "icon:trash", right=("icon:share|Send",))
+
+
+@screen("73c-picture-near", "A picture twice as near, by two fingers, by O or by Enter. A finger or the arrows move it then, and the edge of the picture stops at the edge of the page. The file is read again for it, so it is as sharp as it can be.", MED)
+def picture_near(c):
+    pictures(c, 2)
 
 
 @screen("35-channel", "A channel. Shows what protects it in plain words, and who can read it.", COM)

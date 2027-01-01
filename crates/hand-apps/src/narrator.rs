@@ -14,6 +14,9 @@
 //! * another focus: what has it now;
 //! * the same one: what changed of it, in a text field only what was typed or
 //!   deleted;
+//! * a list or Home that a finger moved: the first and the last name in sight,
+//!   and whether that is the top or the end; of a text that was moved, what has
+//!   come into sight;
 //! * news at the edge: once, before all else.
 //!
 //! Of a program it says the line of the caret, and of a terminal what is new:
@@ -29,7 +32,7 @@
 
 use crate::strings::Strings;
 use hand_ui::tokens::layout;
-use hand_ui::{Rect, Surface, Told};
+use hand_ui::{Extent, Rect, Surface, Told};
 
 /// Bytes of text on one picture, and of what is said at once.
 const TEXT: usize = 1536;
@@ -94,6 +97,8 @@ struct Scene {
     count: usize,
     layers: [Layer; LAYERS],
     depth: usize,
+    /// What was moved last, and on which layer.
+    view: Option<(u8, Rect, Extent)>,
     /// The owner asked: letter by letter, and with what is hidden.
     asked: Option<(bool, bool)>,
 }
@@ -114,6 +119,7 @@ impl Scene {
             count: 0,
             layers: [EMPTY; LAYERS],
             depth: 0,
+            view: None,
             asked: None,
         }
     }
@@ -121,7 +127,7 @@ impl Scene {
     /// Nothing of the old text stays in memory.
     fn clear(&mut self) {
         self.text[..self.len].fill(0);
-        (self.len, self.count, self.depth) = (0, 0, 0);
+        (self.len, self.count, self.depth, self.view) = (0, 0, 0, None);
     }
 
     /// Neither does what is hidden, once it was said.
@@ -165,6 +171,7 @@ impl Scene {
             Told::News => self.open(None),
             Told::Focus(at) => top.into_iter().for_each(|l| (l.focus, l.typing) = (Some(at), false)),
             Told::Field(at) => top.into_iter().for_each(|l| (l.focus, l.typing) = (Some(at), true)),
+            Told::View { at, part } => self.view = Some((self.depth.saturating_sub(1) as u8, at, part)),
             Told::Switch { at, on } => self.add(at, What::Switch(on)),
             Told::Level { at, percent } => self.add(at, What::Level(percent)),
             Told::Speak { letters, secrets } => self.asked = Some((letters, secrets)),
@@ -255,6 +262,23 @@ impl Scene {
         let bare = !named || self.layers.get(usize::from(layer)).is_some_and(|l| l.typing);
         let row = Rect::new(0, focus.y, focus.x, focus.h);
         self.read(places, |_, p| inside(p) || bare && p.layer == layer && row.contains(p.at.centre()))
+    }
+
+    /// The names of the first and the last thing in whole rows.
+    fn ends(&self, (layer, at, part): (u8, Rect, Extent)) -> Option<(&str, &str)> {
+        let hidden = (-part.first).rem_euclid(part.row);
+        let rows = (0..(at.h - hidden) / part.row)
+            .map(|i| Rect::new(at.x, at.y + hidden + i * part.row, at.w, part.row))
+            .map(|r| if part.across > 1 { Rect::new(r.x, r.y + r.h / 2, r.w, r.h - r.h / 2) } else { r });
+        let name = |r: Rect, last: bool| {
+            let mut places = [0; PIECES];
+            let is_name =
+                |p: &Piece| p.layer == layer && matches!(p.what, What::Text { .. }) && r.contains(p.at.centre());
+            let all = self.read(&mut places, |_, p| is_name(p));
+            let one = if last && part.across > 1 { all.last() } else { all.first() };
+            one.map(|i| self.text(&self.pieces[usize::from(*i)]))
+        };
+        Some((rows.clone().find_map(|r| name(r, false))?, rows.rev().find_map(|r| name(r, true))?))
     }
 
     fn is_same(&self, a: &Piece, other: &Self, b: &Piece) -> bool {
@@ -466,8 +490,12 @@ impl Narrator {
         match self.now.asked.take() {
             Some((letters, _)) => self.again(letters, words),
             None => {
+                let news = self.words.len;
                 if self.screen(words) {
                     self.lines(words);
+                    if self.words.len == news {
+                        self.moved(words);
+                    }
                 }
             }
         }
@@ -565,6 +593,49 @@ impl Narrator {
                 () => self.words.line(l.1),
             }
             line = next(Some(l.0));
+        }
+    }
+
+    /// What came into sight on the same screen, as somebody moved it.
+    fn moved(&mut self, words: &Strings) {
+        let (new, old) = (&self.now, &self.said);
+        let (Some((layer, _)), Some((was, _))) = (new.top(), old.top()) else { return };
+        let (Some(a), Some(b)) = (new.view.filter(|v| v.0 == layer), old.view.filter(|v| v.0 == was)) else { return };
+        let (part, before) = (a.2, b.2);
+        if (part.group, part.first) == (before.group, before.first) || (part.row == 0) != (before.row == 0) {
+            return;
+        }
+        if part.row > 0 {
+            // Rows that came or went above it have not moved it.
+            let Some((first, last)) =
+                new.ends(a).filter(|e| part.group != before.group || old.ends(b).is_none_or(|o| o.0 != e.0))
+            else {
+                return;
+            };
+            self.words.add(first, false);
+            if first != last {
+                self.words.add(words.up_to, true);
+                self.words.add(last, true);
+            }
+        } else {
+            let by = part.first.saturating_sub(before.first);
+            let known = |p: &Piece| {
+                let is_there = |q: &Piece| q.at == p.at || (q.at.x, q.at.y) == (p.at.x, p.at.y.saturating_add(by));
+                old.all().iter().any(|q| q.layer == was && is_there(q) && new.is_same(p, old, q))
+            };
+            let is_new = |p: &Piece| p.layer == layer && !p.at.intersect(&a.1).is_empty() && !known(p);
+            let mut places = [0; PIECES];
+            let came = new.read(&mut places, |_, p| is_new(p));
+            if came.is_empty() {
+                return;
+            }
+            came.iter().for_each(|i| self.words.piece(new, &new.pieces[usize::from(*i)], words));
+        }
+        match () {
+            () if part.is_top && part.is_end => {}
+            () if part.is_top => self.words.add(words.at_top, false),
+            () if part.is_end => self.words.add(words.at_end, false),
+            () => {}
         }
     }
 

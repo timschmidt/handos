@@ -86,6 +86,14 @@ def thumb(n, u, v):
     return not sun and u % 4 == 0 and v % 4 == 0
 
 
+def hills(n, u, v):
+    """A pixel of picture n as the firmware's fake has it: two ridges under a light sky."""
+    d = v - 170 + _wave(u + 29 * n, 90, 40)
+    if d >= 0:
+        return True
+    return (u + v) % 2 == 0 if d >= -40 else u % 4 == 0 and v % 4 == 0
+
+
 # 30 s of acceleration, 1/128 g, a value for each pixel.
 MOTION = [[15 + _wave(i, 23, 14) - _wave(i, 61, 22) for i in range(222)], [-40 + _wave(i + 9, 35, 18) - _wave(i, 17, 8) for i in range(222)],
           [120 - _wave(i, 41, 12) for i in range(222)]]

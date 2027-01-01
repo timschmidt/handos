@@ -168,15 +168,15 @@ fn draw_carried(ui: &mut Ui<'_>, cx: &Cx<'_>, c: &Carried) {
     let mut end = 232;
     let what = match (c.done, c.copy) {
         (Some(done), _) => {
-            end = ui.c.text_right(end, y + 8, &size(done), &SMALL, Ink::Black) - 8;
+            end = ui.c.label_right(end, y + 8, end - 8, &size(done), &SMALL, Ink::Black) - 8;
             s.copying
         }
         (None, true) => s.to_copy,
         (None, false) => s.to_move,
     };
     ui.c.hline(0, y, CONTENT.w);
-    let x = ui.c.text(8, y + 8, what, &SMALL, Ink::Black) + 5;
-    ui.c.text_fit(x, y + 8, end - x, &c.name, &SMALL_BOLD, Ink::Black);
+    let x = ui.c.label(8, y + 8, 224, what, &SMALL, Ink::Black) + 5;
+    ui.c.label(x, y + 8, end - x, &c.name, &SMALL_BOLD, Ink::Black);
 }
 
 impl Screen for Files {
@@ -203,8 +203,8 @@ impl Screen for Files {
         if cx.sys.is_deleting() {
             items = s.deleting.into();
         }
-        let left = ui.c.text_right(232, CONTENT.y + 8, &items, &SMALL, Ink::Black);
-        ui.c.text_fit(8, CONTENT.y + 8, left - 16, &Self::path(cx), &SMALL_BOLD, Ink::Black);
+        let left = ui.c.label_right(232, CONTENT.y + 8, 224, &items, &SMALL, Ink::Black);
+        ui.c.label(8, CONTENT.y + 8, left - 16, &Self::path(cx), &SMALL_BOLD, Ink::Black);
         ui.c.hline(0, CONTENT.y + 23, CONTENT.w);
         // Back leads to the folder above first.
         let at_root = cx.sys.folder().is_empty();

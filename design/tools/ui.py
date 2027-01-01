@@ -25,13 +25,22 @@ def app_icon(name, cache={}):
     return cache[name]
 
 
-def status_row(c, right, y, icons=STATE, pct=72, charging=False, clock=CLOCK, ink=B, sign=None):
+# Set while a screen with large text is drawn: see screens_large.py.
+LARGE = False
+
+
+def status_w(icons, clock=CLOCK, sign=None, large=False, **_):
+    return 18 + 5 + F["head" if large else "uib"].width(clock) + 15 * len(icons) + (keycap_w(sign) + 4 if sign else 0)
+
+
+def status_row(c, right, y, icons=STATE, pct=72, charging=False, clock=CLOCK, ink=B, sign=None, large=None):
     """Right to left: battery, clock, then what is switched on."""
+    f = "head" if (LARGE if large is None else large) else "uib"
     x = right - 18
     c.icon(I.battery(pct, charging), x, y, ink)
     x -= 5
-    x -= F["uib"].width(clock)
-    c.text(x, y, clock, "uib", ink)
+    x -= F[f].width(clock)
+    c.text(x, y - (F[f].cap - 9) // 2, clock, f, ink)
     for n in icons:
         x -= 15
         c.icon(I.cells(3) if n == "cell" else I.status(n), x, y - 1, ink)
@@ -47,7 +56,7 @@ def system_line(c, status=True):
     which it covers."""
     c.rect(0, 0, W, TITLE)
     c.icon(I.png(I.HAND_SMALL, 16), 6, 3, Wh)
-    c.text(27, 5, "HandOS", "uib", Wh)
+    c.text(27, 3 if LARGE else 5, "HandOS", "head" if LARGE else "uib", Wh)
     if status:
         icons, kw = getattr(c, "status", (STATE, {}))
         status_row(c, W - 4, 5, icons, ink=Wh, **kw)
@@ -58,11 +67,18 @@ def title(c, name, icons=STATE, back=False, mark=None, **kw):
     before the name, for apps in Rune: "own" for one of the owner, and "person"
     in a white tab for one from someone else."""
     c.status = icons, kw
-    left = status_row(c, W - 4, 5, icons, **kw)
     before = 20 if mark else 0
     extra = 16 + (12 if back else 0) + before
-    name = fit(name, "uib", left - 6 - extra)
-    tw = F["uib"].width(name) + extra
+
+    def room(large):
+        return W - 4 - status_w(icons, large=large, **kw) - 6 - extra
+
+    # The clock is large only where that takes nothing from the name.
+    big = LARGE and [F[f].width(name) <= room(True) for f in ("head", "uib")] == [F[f].width(name) <= room(False) for f in ("head", "uib")]
+    status_row(c, W - 4, 5, icons, large=big, **kw)
+    face = "head" if LARGE and not F["head"].width(name) > room(big) >= F["uib"].width(name) else "uib"
+    name = fit(name, face, room(big))
+    tw = F[face].width(name) + extra
     c.rrect(0, 0, tw, TITLE, T["layout"]["radius_tab"])
     c.rect(0, 0, 6, TITLE)
     c.rect(0, TITLE - 6, tw, 6)
@@ -78,23 +94,25 @@ def title(c, name, icons=STATE, back=False, mark=None, **kw):
     x = 8 + (8 if back else 0)
     if mark:
         c.icon(act(mark), x - 2, (TITLE - 16) // 2, ink)
-    c.text(x + before, 5, name, "uib", ink)
+    c.text(x + before, 5 - (F[face].cap - 9) // 2, name, face, ink)
 
 
-def button(c, x, y, w, label=None, icon=None, on=False, h=26, default=False, disabled=False):
+def button(c, x, y, w, label=None, icon=None, on=False, h=26, default=False, disabled=False, f=None):
     c.frame(x, y, w, h, 1, r=T["layout"]["radius"], fill=B if on else Wh)
     if default:
         c.frame(x - 2, y - 2, w + 4, h + 4, 1, r=6)
         c.frame(x, y, w, h, 1, r=4, fill=B if on else Wh)
     ink = Wh if on else B
     iw = 16 if icon else 0
-    lw = F["ui"].width(label) if label else 0
+    if not f:
+        f = "large" if LARGE and h >= 20 and label and F["large"].width(label) + (iw + 4 if iw else 0) + 8 <= w else "ui"
+    lw = F[f].width(label) if label else 0
     gx = x + (w - iw - lw - (4 if iw and lw else 0)) // 2
     if icon:
         c.icon(act(icon), gx, y + (h - 16) // 2, ink)
         gx += iw + 4
     if label:
-        c.text(gx, y + (h - 9) // 2, label, "ui", ink)
+        c.text(gx, y + (h - F[f].cap) // 2, label, f, ink)
     if disabled:
         for j in range(y + 1, y + h - 1):
             for i in range(x + 1, x + w - 1):
@@ -114,23 +132,44 @@ def bar(c, *items, right=()):
         ic = None
         if lab.startswith("icon:"):
             ic, _, lab = lab[5:].partition("|")
-        w = o.pop("w", None) or (F["ui"].width(lab) + 18 if lab else 0) + (18 if ic else 0) + (12 if ic and not lab else 0)
-        return lab or None, ic, w, o
+        fixed = o.pop("w", None)
+        w, big = (fixed or (F[f].width(lab) + 18 if lab else 0) + (18 if ic else 0) + (12 if ic and not lab else 0) for f in ("ui", "large"))
+        return lab or None, ic, w, big, o
+
+    def need(it):
+        if isinstance(it, str) and it.startswith("pop:"):
+            return F["ui"].width(it[4:]) + 14, F["large"].width(it[4:]) + 14
+        # Widths only: what is taken out of the options stays for the drawing.
+        return norm((it[0], dict(it[1])) if isinstance(it, tuple) else it)[2:4]
+
+    # The first ones are large, as far as all still stand beside each other.
+    faces = []
+    widths = [need(it) for it in (*items, *reversed(right))]
+    free = W - 7 - sum(w + 5 for w, _ in widths)
+    for w, big in widths:
+        faces.append("large" if LARGE and big - w <= free else "ui")
+        free -= big - w if faces[-1] == "large" else 0
+    faces = iter(faces)
 
     x = 6
     for it in items:
-        lab, ic, w, o = norm(it)
-        button(c, x, BOT + 5, w, lab, ic, **o)
+        lab, ic, w, big, o = norm(it)
+        f = next(faces)
+        w = big if f == "large" else w
+        button(c, x, BOT + 5, w, lab, ic, f=f, **o)
         x += w + 5
     x = W - 6
     for it in reversed(right):
         if isinstance(it, str) and it.startswith("pop:"):
             lab = it[4:]
-            w = F["ui"].width(lab) + 14
-            popup(c, x - w, BOT + 14, lab)
+            f = next(faces)
+            w = F[f].width(lab) + 14
+            popup(c, x - w, BOT + 14, lab, f=f)
         else:
-            lab, ic, w, o = norm(it)
-            button(c, x - w, BOT + 5, w, lab, ic, **o)
+            lab, ic, w, big, o = norm(it)
+            f = next(faces)
+            w = big if f == "large" else w
+            button(c, x - w, BOT + 5, w, lab, ic, f=f, **o)
         x -= w + 5
 
 
@@ -138,7 +177,7 @@ def popup(c, x, y, label, ink=B, f="ui"):
     """A pop-up trigger: a triangle, then the current value."""
     for i in range(4):
         c.rect(x + i, y + 3 + i, 7 - 2 * i, 1, ink)
-    return c.text(x + 11, y, label, f, ink)
+    return c.text(x + 11, y - (F[f].cap - 9) // 2, label, f, ink)
 
 
 def row(c, y, text, sub=None, value=None, icon=None, sel=False, h=ROW, chev=False, bold=False, x0=0, w=W, rule=True, check=None, toggle=None, status=None, corner=None):
@@ -318,14 +357,19 @@ def menu(c, groups, x=6, y=TITLE - 2, sel=None, corner=False, mark=None):
             yy, k = yy + 24, k + 1
 
 
+def keycap_f(k):
+    return "uib" if LARGE and len(k) == 1 else "smallb"
+
+
 def keycap_w(k):
-    return max(15, F["smallb"].width(k) + 7)
+    return max(15, F[keycap_f(k)].width(k) + 7)
 
 
 def keycap(c, x, y, k, ink=B):
     w = keycap_w(k)
     c.frame(x, y, w, 14, 1, ink, 3)
-    c.text(x + (w + 1) // 2, y + 4, k, "smallb", ink, "c")
+    f = keycap_f(k)
+    c.text(x + (w + 1) // 2, y + (15 - F[f].cap) // 2, k, f, ink, "c")
     return x + w
 
 

@@ -16,7 +16,7 @@ pub struct Boot;
 pub fn draw_off(c: &mut Canvas<'_>, s: &Strings) {
     c.image(52, 66, &icons::HAND_128, Ink::Black);
     c.text_centre(120, 214, s.is_off, &HEAD, Ink::Black);
-    c.text_centre(120, 246, s.how_on, &SMALL, Ink::Black);
+    c.label_centre(120, 246, 232, s.how_on, &SMALL, Ink::Black);
 }
 
 impl Screen for Boot {
@@ -24,7 +24,7 @@ impl Screen for Boot {
         let c = &mut ui.c;
         c.image(52, 66, &icons::HAND_128, Ink::Black);
         c.text_centre(120, 214, cx.s.home, &NUM26, Ink::Black);
-        c.text_centre(120, 246, cx.sys.version(), &SMALL, Ink::Black);
+        c.label_centre(120, 246, 232, cx.sys.version(), &SMALL, Ink::Black);
         draw_progress(c, Rect::new(60, 282, 120, 8), i32::from(cx.sys.started()), 100);
         Nav::Stay
     }

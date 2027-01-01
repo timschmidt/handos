@@ -86,6 +86,8 @@ For everything else. The first line is the title.
 | `sym` `K` | **Category…** |
 | `sym` `L` | **Show category…**, in the list |
 | `sym` `P` | [**Private**](#private) |
+| `sym` `R` | **Record voice** and **Stop recording**, on the page of a note |
+| `sym` `L` | **Play recording**, in its line |
 | `sym` `T` | **Delete note…** |
 
 While you search a note, `⏎` goes to the next place. `⌫` in the empty line ends it.
@@ -142,6 +144,12 @@ If an entry was changed on both sides and nobody can say which is newer, you get
 ![Export](../../design/screens/62j-export.png)
 
 An export is for other programs. To be safe from a loss, make a [backup](backup.md#backups-on-the-card): that has everything.
+
+**Record voice** records for the note that is open, and you can go on writing. The recording gets a line in the text, such as `[REC-20261224-104100.flac]`. Tap that line, or go there by keys, and **Play** stands at the lower right; while it is recorded, **Stop** does.
+
+![A voice note](../../design/screens/27c-voice-note.png)
+
+The sound itself lies on the card, in the folder `Recordings`, and is not encrypted, also if the note is private; HandOS asks you then. Deleting the line or the note keeps the sound, and if you rename the file, write the new name into the line. If the [recorder](media.md#recorder) is running already, **Add the recording** writes its line into the note.
 
 ## Categories
 

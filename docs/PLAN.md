@@ -198,7 +198,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - `hand-ui` draws into the driver's 1-bit frame and hands over whole frames; the driver finds the changes.
 - Key or touch to first changed pixel: at most 50 ms. App open: at most 150 ms, or at most 300 ms from SD.
 - Dragging runs at 30 fps. After it stops, the driver's own clean-up removes ghosts.
-- The four grey levels are used in Pictures only. The driver's newest commit reports that its grey test now passes under night light; its documents still list it as failing, so re-check before use.
+- The four grey levels are used in Pictures only. The driver's newest commit reports that its grey test now passes under night light; its documents still list it as failing, so re-check before use. Not used yet: it would take two grey frames, some 38 KB of PSRAM, and only the real glass can show whether it is any good.
 - Fonts are rasterised on the PC from the same sources as the packet: Latin, Greek and Cyrillic in 1.0.
 - Text input: sticky modifiers, symbol sheet, key repeat, selection, clipboard, undo, optional word completion.
 - Each packet screen becomes a golden image. A changed image needs a reviewed update of the packet.
@@ -220,8 +220,8 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **Clock.** World, alarms, timer, stopwatch. *Done when* a timer survives sleep and restart.
 - **Calculator.** Scientific, tape, units, hex and binary. *Done when* it matches a high-precision reference over generated input.
 - **Reader.** EPUB, text, Markdown; bookmarks; remembers place. *Done when* a page turns within 100 ms and a 10 MB book opens within 2 s.
-- **Pictures.** JPEG, PNG, BMP; zoom, pan; set as lock image.
-- **Recorder.** Opus or WAV, markers, attach to a note. *Done when* one hour records without a gap while the screen is used.
+- **Pictures.** JPEG, PNG, BMP, GIF, QOI; zoom by fingers and keys, pan, turn; one for the lock page. *Built,* without the greys: see "Display".
+- **Recorder.** FLAC, ADPCM or WAV (no Opus: none of our libraries has an encoder; ADPCM takes 8 KB a second), markers, a line in a note. *Done when* one hour records without a gap while the screen is used.
 - **Music** (audio model). Orpheus player, library and codecs. *Done when* FLAC plays without gaps during map dragging and Wi-Fi traffic. If quad PSRAM is too slow, codec state moves to internal memory.
 - **Games.** 4096, Solitaire, Blocks, Bricks, Salvo, re-laid for this screen. One is in memory, and each is kept where it was left. *Done when* all five can be played by keys alone and by touch alone, a restart, the lock or an alarm loses no game, and an hour of play makes at most some 150 records in the flash.
 - **Sensors and hardware test.** Motion, steps, light, radio levels, GPS detail, battery; a guided test of every part with a saved result, also as a text on the card.
@@ -451,7 +451,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - R.4 to R.6 are built in the simulator first. R.3 must come before the first release, because the flash layout cannot change later without erasing the device. The sizes were looked at once more on 2026-12-31, and 384 KB moved from Rune's place to the slots.
 
 ### M9 Refinement
-- **9.1 (M)** Power tuning against measurements. **9.2 (M)** Speed tuning. **9.3 (M)** Large text, screen reader, reduced motion. **9.4 (S)** German and French as a test of translation. **9.5 (M)** A second week of daily use, then fixes.
+- **9.1 (M)** Power tuning against measurements. **9.2 (M)** Speed tuning. **9.3 (M)** Large text, screen reader, reduced motion: built, for somebody with weak eyes and somebody who listens to try. **9.4 (S)** German and French as a test of translation. **9.5 (M)** A second week of daily use, then fixes.
 
 ### M10 Release 1.0
 - **10.1 (L)** Coverage, long fuzzing, 72 h soak: `cargo xtask coverage`, `cuts` and `soak` are there, and a soak goes on after a stop; the 72 hours themselves are still to come. **10.2 (M)** Security review by someone who did not write the code. **10.3 (M)** User guide, site with the simulator, browser installer. **10.4 (S)** Licence and attribution check. **10.5 (S)** Signed release after your approval.

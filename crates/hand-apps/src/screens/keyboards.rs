@@ -59,7 +59,7 @@ impl Screen for Bluetooth {
         if on {
             area.h -= NOTE;
             ui.c.hline(0, area.bottom(), area.w);
-            ui.c.paragraph(8, area.bottom() + 5, 224, 13, s.bluetooth_note, &SMALL, Ink::Black);
+            ui.c.prose((8, area.bottom() + 5), 224, 13, s.bluetooth_note, &SMALL, Ink::Black, hand_ui::BAR_TOP - 3);
         }
         let opened = ui.autofocus().list(area, ROW, count, &mut self.list, |c, r, i, sel| {
             let Some(k) = cx.sys.keyboard(i) else { return };

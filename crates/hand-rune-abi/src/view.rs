@@ -721,6 +721,7 @@ impl AppView {
         });
         if most > 0 {
             if ui.drawing() {
+                ui.c.tell_part(area, 0, scroll, layout.all);
                 hand_ui::draw_scrollbar(&mut ui.c, area, scroll, area.h, layout.all);
             }
             if let Some((_, dy)) = ui.pulled(area, Some(area.h - ROW)) {

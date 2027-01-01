@@ -19,6 +19,8 @@ pub struct MapView {
     pub y: i32,
     pub w: i32,
     pub h: i32,
+    /// Names in large letters.
+    pub large: bool,
 }
 
 /// Where we are.

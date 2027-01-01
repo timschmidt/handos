@@ -11,8 +11,8 @@ use hand_samples::SAMPLES;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
-    Button, CONTENT, Canvas, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_radio, draw_row,
-    icons, text,
+    BAR_TOP, Button, CONTENT, Canvas, Edit, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_radio,
+    draw_row, icons, text,
 };
 
 /// Name, what it is good for, and the text.
@@ -267,7 +267,7 @@ impl Screen for NewProject {
         if step != 0 {
             self.choose((self.on as i32 + step).max(0) as usize);
         }
-        ui.c.text(8, CONTENT.y + 14, s.name, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, CONTENT.y + 14, 224, s.name, &SMALL_BOLD, Ink::Black);
         if ui.autofocus().field(Rect::new(50, CONTENT.y + 6, 182, 26), &mut self.edit, &mut self.name, "") {
             self.named = !self.name.is_empty();
         }
@@ -278,10 +278,10 @@ impl Screen for NewProject {
             }
             draw_radio(&mut ui.c, 8, r.y + 12, i == self.on, Ink::Black);
             tiny(&mut ui.c, 30, r.y + 4, i);
-            ui.c.text(62, r.y + 8, name, &UI_BOLD, Ink::Black);
-            ui.c.text(62, r.y + 23, what, &SMALL, Ink::Black);
+            ui.c.label(62, r.y + 8, 170, name, &UI_BOLD, Ink::Black);
+            ui.c.label(62, r.y + 23, 170, what, &SMALL, Ink::Black);
             let lines = s.count(t.text.lines().count(), s.lines);
-            ui.c.text_right(232, r.y + 9, &lines, &SMALL, Ink::Black);
+            ui.c.label_right(232, r.y + 9, 224, &lines, &SMALL, Ink::Black);
             ui.c.dots(8, r.y, 224, Ink::Black);
         }
         let mut bar = ui.bar();
@@ -324,17 +324,17 @@ impl Screen for Samples {
                 c.fill(r, Ink::Black);
             }
             crate::workshop::draw_icon(c, 8, r.y + 5, app.icon, ink);
-            c.text(50, r.y + 9, name, &UI_BOLD, ink);
+            c.label(50, r.y + 9, 130, name, &UI_BOLD, ink);
             let have = (0..cx.sys.programs()).filter_map(|i| cx.sys.program(i)).any(|p| !p.foreign && p.name == name);
             if have {
-                c.text_right(232, r.y + 9, s.sample_yours, &SMALL, ink);
+                c.label_right(232, r.y + 9, 48, s.sample_yours, &SMALL, ink);
             }
-            c.text_fit(50, r.y + 25, 182, s.sample_about.get(i).copied().unwrap_or(""), &SMALL, ink);
+            c.label(50, r.y + 25, 182, s.sample_about.get(i).copied().unwrap_or(""), &SMALL, ink);
             if !on {
                 c.dots(8, r.bottom() - 1, 224, Ink::Black);
             }
         });
-        ui.c.paragraph(8, area.bottom() + 10, 224, 13, s.samples_note, &SMALL, Ink::Black);
+        ui.c.prose((8, area.bottom() + 10), 224, 13, s.samples_note, &SMALL, Ink::Black, BAR_TOP);
         if ui.bar().left(s.sample_add) {
             event = Some(ListEvent::Open(self.list.sel()));
         }
@@ -417,7 +417,7 @@ impl Screen for RenameProject {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         ui.title_back(s.rename);
-        ui.c.text(8, CONTENT.y + 14, s.name, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, CONTENT.y + 14, 224, s.name, &SMALL_BOLD, Ink::Black);
         ui.autofocus().field(Rect::new(50, CONTENT.y + 6, 182, 26), &mut self.edit, &mut self.name, "");
         let mut bar = ui.bar();
         let done = bar.left(Button::new(s.done).enter());

@@ -90,6 +90,8 @@ strings! {
     space_word: &'static str = "space",
     capital: &'static str = "capital",
     empty_line: &'static str = "empty line",
+    at_top: &'static str = "top",
+    at_end: &'static str = "end",
     // Of buttons that show only a picture
     previous: &'static str = "Previous",
     zoom_in: &'static str = "Zoom in",
@@ -298,7 +300,7 @@ strings! {
     // Power
     power: &'static str = "Power",
     // Under how long it lasts: so many hours were measured for it. And under "Not measured yet".
-    as_in_the_last: &'static str = "as in the last",
+    as_in_the_last: &'static str = "by the last",
     not_measured_why: &'static str = "1 % must go first",
     charging: &'static str = "Charging",
     on_usb: &'static str = "On USB",
@@ -392,6 +394,14 @@ strings! {
     duplicate: &'static str = "Duplicate",
     delete_note: &'static str = "Delete note…",
     find_in_note: &'static str = "Find in note",
+    // Begins the line of a recording in a note that was empty.
+    voice_note: &'static str = "Voice note",
+    record_voice: &'static str = "Record voice",
+    add_recording: &'static str = "Add the recording",
+    stop_recording: &'static str = "Stop recording",
+    play_recording: &'static str = "Play recording",
+    voice_private_head: &'static str = "Record for a private note?",
+    voice_private_why: &'static str = "The recording goes to the card and is not encrypted. Whoever has the card can hear it.",
     find_in_book: &'static str = "Find in this book",
     send_by_mesh: &'static str = "Send by mesh…",
     copy_all: &'static str = "Copy all",
@@ -681,12 +691,13 @@ strings! {
         item("Light on pick-up", "Uses a little battery", &[]),
         item("External keyboard", "What is printed on it", &["US", "UK", "German"]),
     ],
-    security: [Item; 5] = [
+    security: [Item; 6] = [
         item("PIN", "Six digits", &[]),
         item("Lock after", "Without touch or key", &["1 min", "5 min", "15 min", "Never"]),
         item("News on lock screen", "Names only, never text", &[]),
         item("Erase after 10 wrong", "Vault, private entries; rest stays", &[]),
         item("Lock vault", "Also when the screen locks", &["1 min", "5 min", "15 min"]),
+        item("Lock screen picture", "Everybody can see it", &[]),
     ],
     card: &'static str = "Card",
     inside: &'static str = "Inside",
@@ -1837,6 +1848,17 @@ strings! {
     opening_picture: &'static str = "Opening the picture",
     bad_picture: &'static str = "This picture cannot be shown",
     picture_deleted: &'static str = "Picture deleted",
+    // A menu has room for some 20 letters beside the key.
+    nearer: &'static str = "Nearer",
+    farther: &'static str = "Farther",
+    turn_picture: &'static str = "Turn",
+    to_lock_screen: &'static str = "On lock screen…",
+    lock_picture_head: &'static str = "On the lock screen?",
+    lock_picture_ask: &'static str = "Everybody who sees the device sees this picture, without a PIN. The clock, news and the next event stand below it.",
+    lock_picture_yes: &'static str = "Use it",
+    lock_picture_set: &'static str = "It is on the lock screen now",
+    lock_picture_failed: &'static str = "The picture could not be kept",
+    lock_picture_gone: &'static str = "Gone from the lock screen",
 
     weekdays: [&'static str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
     weekdays_short: [&'static str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],

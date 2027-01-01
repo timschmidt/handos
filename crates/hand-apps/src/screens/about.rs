@@ -5,7 +5,7 @@ use super::Id;
 use super::parts::{restore_list, save_list};
 use crate::screen::{Cx, Nav, Resume, Screen};
 use hand_about::{PARTS, Page, page};
-use hand_ui::font::{SMALL, UI};
+use hand_ui::font::{Font, LARGE, SMALL, UI};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
     BAR_TOP, CONTENT, Dir, Gesture, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_progress, draw_row, text,
@@ -39,8 +39,10 @@ impl Screen for Licences {
     }
 }
 
-const LEAD: i32 = 16;
-const LINES: usize = ((BAR_TOP - CONTENT.y - 8) / LEAD) as usize;
+/// The letters of a licence, and from one line to the next.
+fn letters(large: bool) -> (&'static Font, i32) {
+    if large { (&LARGE, 20) } else { (&UI, 16) }
+}
 
 #[derive(Default)]
 pub struct Licence {
@@ -48,6 +50,8 @@ pub struct Licence {
     at: usize,
     /// The page `at`. Finding it measures the whole text.
     page: Option<Page>,
+    /// It was found for large letters.
+    large: bool,
 }
 
 impl Screen for Licence {
@@ -58,6 +62,11 @@ impl Screen for Licence {
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let Some(part) = PARTS.get(self.part as usize) else { return Nav::Back };
         ui.title_back(part.name);
+        let (font, lead) = letters(ui.c.is_large());
+        let lines = ((BAR_TOP - CONTENT.y - 8) / lead) as usize;
+        if ui.c.is_large() != self.large {
+            (self.large, self.at, self.page) = (ui.c.is_large(), 0, None);
+        }
         // As in a book.
         let mut by = match ui.press().map(|p| p.key) {
             Some(Key::Char(' ') | Key::Right | Key::Down | Key::PageDown | Key::Enter) => 1,
@@ -75,7 +84,7 @@ impl Screen for Licence {
         }
         let mut end = false;
         let there = cx.sys.licence(self.part as usize, &mut |t| {
-            let find = |n| page(t, n, LINES, |s| UI.break_line(s, 224));
+            let find = |n| page(t, n, lines, |s| font.break_line(s, 224));
             let mut p = *self.page.get_or_insert_with(|| find(self.at));
             match self.at.checked_add_signed(by).filter(|n| *n < p.count) {
                 _ if by == 0 => {}
@@ -86,13 +95,13 @@ impl Screen for Licence {
                 None => end = true,
             }
             let shown = t.get(p.start..p.end).unwrap_or("");
-            for (line, y) in UI.lines(shown, 224).take(LINES).zip((CONTENT.y + 8..).step_by(LEAD as usize)) {
-                ui.c.text(8, y, line, &UI, Ink::Black);
+            for (line, y) in font.lines(shown, 224).take(lines).zip((CONTENT.y + 8..).step_by(lead as usize)) {
+                ui.c.text(8, y, line, font, Ink::Black);
             }
         });
         let Some(p) = self.page.filter(|_| there) else {
             // A book is being unpacked in the same memory.
-            ui.c.text(8, CONTENT.y + 8, cx.s.one_moment, &UI, Ink::Black);
+            ui.c.label(8, CONTENT.y + 8, 224, cx.s.one_moment, &UI, Ink::Black);
             ui.wake_at(ui.now + 1000);
             return Nav::Stay;
         };
@@ -100,10 +109,10 @@ impl Screen for Licence {
             cx.toast(if by < 0 { cx.s.first_page } else { cx.s.last_page });
         }
         ui.c.hline(0, BAR_TOP, CONTENT.w);
+        ui.c.tell_page(CONTENT, self.at as i32 + 1, p.count as i32);
         draw_progress(&mut ui.c, Rect::new(8, BAR_TOP + 9, 224, 6), self.at as i32 + 1, p.count as i32);
         let place: Str<32> = text!("{} {} {} {}", cx.s.page, self.at + 1, cx.s.of, p.count);
-        ui.c.text(8, BAR_TOP + 21, &place, &SMALL, Ink::Black);
-        ui.c.text_right(232, BAR_TOP + 21, part.licence, &SMALL, Ink::Black);
+        ui.c.label_ends((8, 232), BAR_TOP + 21, [&place, part.licence], [&SMALL; 2], Ink::Black);
         Nav::Stay
     }
 

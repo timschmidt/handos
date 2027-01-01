@@ -1,7 +1,7 @@
 //! The title bar with its status area, and the command bar.
 
 use super::controls::Button;
-use crate::font::{UI, UI_BOLD};
+use crate::font::{Font, HEAD, LARGE, UI, UI_BOLD};
 use crate::geom::Rect;
 use crate::image::{Image, icons};
 use crate::string::Str;
@@ -63,20 +63,33 @@ pub fn signal_bars(n: u8) -> &'static Image {
     }
 }
 
+/// The face of the clock.
+fn clock_face(s: &Status) -> &'static Font {
+    if s.large { &HEAD } else { &UI_BOLD }
+}
+
+/// How wide [`draw_status`] is.
+fn status_width(s: &Status) -> i32 {
+    let sign = s.sign.map_or(0, |k| super::controls::keycap_width(k, s.large) + 4);
+    18 + 5 + clock_face(s).width(&s.clock) + 15 * s.icons.iter().flatten().count() as i32 + sign
+}
+
 /// Draws the status from right to left, ending at `right`: battery, clock,
-/// then what is switched on. Returns its left edge.
+/// then what is switched on. `y` is the top of normal capitals. Returns its
+/// left edge.
 pub fn draw_status(c: &mut Canvas<'_>, right: i32, y: i32, s: &Status, ink: Ink) -> i32 {
     let mut x = right - 18;
     draw_battery(c, x, y, s.percent, s.charging, ink);
-    x -= 5 + UI_BOLD.width(&s.clock);
-    c.quiet_text(x, y, &s.clock, &UI_BOLD, ink);
+    let face = clock_face(s);
+    x -= 5 + face.width(&s.clock);
+    c.quiet_text(x, y - (face.cap - UI_BOLD.cap) / 2, &s.clock, face, ink);
     for im in s.icons.iter().flatten() {
         x -= 15;
         c.image(x, y - 1, im, ink);
     }
     if let Some(sign) = s.sign {
-        x -= super::controls::keycap_width(sign) + 4;
-        super::draw_keycap(c, x, y - 2, sign, ink);
+        x -= super::controls::keycap_width(sign, s.large) + 4;
+        super::controls::keycap_in(c, x, y - 2, sign, s.large, ink);
     }
     x
 }
@@ -99,8 +112,7 @@ impl<'a> Ui<'a> {
         let h = layout::TITLE_BAR;
         let bar = Rect::new(0, 0, screen::WIDTH, h);
         self.c.fill(bar, Ink::White);
-        let status = Status { sign: self.sign.or(self.status.sign), ..*self.status };
-        let left = draw_status(&mut self.c, screen::WIDTH - 4, 5, &status, Ink::Black);
+        let mut status = Status { sign: self.sign.or(self.status.sign), ..*self.status };
         let start = if back { 16 } else { 8 };
         // One of somebody else is told from the others by its colour, not only
         // by a small picture.
@@ -111,9 +123,18 @@ impl<'a> Ui<'a> {
         };
         let before = mark.map_or(0, |m| m.w + 4);
         let extra = start + 8 + before + if back { 4 } else { 0 };
-        let room = left - 6 - extra;
-        let (head, cut) = UI_BOLD.fit(name, room);
-        let w = UI_BOLD.width(head) + if cut { UI_BOLD.advance('…') } else { 0 } + extra;
+        let room = |s: &Status| screen::WIDTH - 4 - status_width(s) - 6 - extra;
+        // The clock is large only where that takes nothing from the name.
+        let whole = |s: &Status| [&HEAD, &UI_BOLD].map(|f| f.width(name) <= room(s));
+        let small = Status { large: false, ..status };
+        if whole(&status) != whole(&small) {
+            status = small;
+        }
+        let room = room(&status);
+        draw_status(&mut self.c, screen::WIDTH - 4, 5, &status, Ink::Black);
+        let face = self.c.face_for(&UI_BOLD, name, room);
+        let (head, cut) = face.fit(name, room);
+        let w = face.width(head) + if cut { face.advance('…') } else { 0 } + extra;
         // Rounded at the top right only.
         self.c.round(Rect::new(0, 0, w, h), layout::RADIUS_TAB, Ink::Black);
         self.c.fill(Rect::new(0, 0, 6, h), Ink::Black);
@@ -132,7 +153,7 @@ impl<'a> Ui<'a> {
         if let Some(m) = mark {
             self.c.image(start - 2, (h - m.h) / 2, m, ink);
         }
-        self.c.text_fit(start + before, 5, room, name, &UI_BOLD, ink);
+        self.c.label(start + before, 5, room, name, &UI_BOLD, ink);
 
         let reach = h + touch::SLOP;
         if let Some(Gesture::Drop { swipe: Some(Dir::Down), .. }) = self.gesture(bar) {
@@ -162,7 +183,7 @@ impl<'a> Ui<'a> {
         let w = self.screen().w;
         self.c.fill(Rect::new(0, 0, w, layout::TITLE_BAR), Ink::Black);
         self.c.image(6, 3, &icons::HAND_16, Ink::White);
-        self.c.text(27, 5, "HandOS", &UI_BOLD, Ink::White);
+        self.c.label(27, 5, 80, "HandOS", &UI_BOLD, Ink::White);
         if with_status {
             let status = Status { sign: self.sign.or(self.status.sign), ..*self.status };
             draw_status(&mut self.c, w - 4, 5, &status, Ink::White);
@@ -174,6 +195,7 @@ impl<'a> Ui<'a> {
     pub fn bar(&mut self) -> Bar<'_, 'a> {
         self.c.fill(Rect::new(0, BAR_TOP, screen::WIDTH, layout::COMMAND_BAR), Ink::White);
         self.c.hline(0, BAR_TOP, screen::WIDTH);
+        self.st.bar.begin();
         Bar { ui: self, left: 6, right: screen::WIDTH - 6 }
     }
 }
@@ -187,10 +209,19 @@ pub struct Bar<'u, 'a> {
 }
 
 impl Bar<'_, '_> {
+    /// The button in its size, and its width.
+    fn size<'b>(&mut self, b: Button<'b>) -> (Button<'b>, i32) {
+        let large = b.large(true);
+        if self.ui.c.is_large() && self.ui.st.bar.next(b.bar_width(), large.bar_width()) {
+            (large, large.bar_width())
+        } else {
+            (b, b.bar_width())
+        }
+    }
+
     /// The next action from the left.
     pub fn left<'b>(&mut self, b: impl Into<Button<'b>>) -> bool {
-        let b = b.into();
-        let w = b.bar_width();
+        let (b, w) = self.size(b.into());
         let r = Rect::new(self.left, BAR_TOP + 5, w, 26);
         self.left += w + 5;
         self.ui.button(r, b)
@@ -198,8 +229,7 @@ impl Bar<'_, '_> {
 
     /// The next action from the right.
     pub fn right<'b>(&mut self, b: impl Into<Button<'b>>) -> bool {
-        let b = b.into();
-        let w = b.bar_width();
+        let (b, w) = self.size(b.into());
         let r = Rect::new(self.right - w, BAR_TOP + 5, w, 26);
         self.right -= w + 5;
         self.ui.button(r, b)
@@ -207,9 +237,11 @@ impl Bar<'_, '_> {
 
     /// The next choice from the right: its present value with a triangle.
     pub fn pop(&mut self, value: &str) -> bool {
-        let w = UI.width(value) + 14;
-        self.right -= w;
-        let used = self.ui.bar_popup(self.right, BAR_TOP + 14, value);
+        let wide = |f: &Font| f.width(value) + 14;
+        let large = self.ui.c.is_large() && self.ui.st.bar.next(wide(&UI), wide(&LARGE));
+        let face = if large { &LARGE } else { &UI };
+        self.right -= wide(face);
+        let used = self.ui.bar_popup(self.right, BAR_TOP + 14, value, face);
         self.right -= 5;
         used
     }

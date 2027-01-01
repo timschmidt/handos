@@ -67,9 +67,9 @@ fn draw_ferry(ui: &mut Ui<'_>, cx: &Cx<'_>, f: &Ferry) {
     if let Some(w) = f.done.min(f.all).saturating_mul(CONTENT.w as u64).checked_div(f.all) {
         ui.c.fill(Rect::new(0, y, w as i32, 3), Ink::Black);
     }
-    let end = ui.c.text_right(232, y + 8, &far, &SMALL, Ink::Black) - 8;
-    let x = ui.c.text(8, y + 8, if f.up { cx.s.far_sending } else { cx.s.far_getting }, &SMALL, Ink::Black) + 5;
-    ui.c.text_fit(x, y + 8, end - x, &f.name, &SMALL_BOLD, Ink::Black);
+    let end = ui.c.label_right(232, y + 8, 60, &far, &SMALL, Ink::Black) - 8;
+    let x = ui.c.label(8, y + 8, 90, if f.up { cx.s.far_sending } else { cx.s.far_getting }, &SMALL, Ink::Black) + 5;
+    ui.c.label(x, y + 8, end - x, &f.name, &SMALL_BOLD, Ink::Black);
 }
 
 fn put_here(cx: &mut Cx<'_>, replace: bool) {
@@ -135,9 +135,9 @@ impl Screen for HostFiles {
         } else if cx.sys.more_host_files() {
             items = text!("{} {items}", s.more_items);
         }
-        let left = ui.c.text_right(232, CONTENT.y + 8, &items, &SMALL, Ink::Black);
+        let left = ui.c.label_right(232, CONTENT.y + 8, 130, &items, &SMALL, Ink::Black);
         let (cut, rest) = tail(&path, &SMALL_BOLD, left - 16);
-        ui.c.text_fit(8, CONTENT.y + 8, left - 16, &text!("{cut}{rest}") as &Str<100>, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, CONTENT.y + 8, left - 16, &text!("{cut}{rest}") as &Str<100>, &SMALL_BOLD, Ink::Black);
         ui.c.hline(0, CONTENT.y + 23, CONTENT.w);
         // Back leads to the folder above first.
         let head = Rect::new(0, CONTENT.y, CONTENT.w, 23);
@@ -154,8 +154,8 @@ impl Screen for HostFiles {
             draw_ferry(ui, cx, f);
         } else if let Some(c) = &carried {
             ui.c.hline(0, y, CONTENT.w);
-            let x = ui.c.text(8, y + 8, s.to_copy, &SMALL, Ink::Black) + 5;
-            ui.c.text_fit(x, y + 8, 232 - x, &c.name, &SMALL_BOLD, Ink::Black);
+            let x = ui.c.label(8, y + 8, 110, s.to_copy, &SMALL, Ink::Black) + 5;
+            ui.c.label(x, y + 8, 232 - x, &c.name, &SMALL_BOLD, Ink::Black);
         }
         let strip = if ferry.is_some() || carried.is_some() { STRIP } else { 0 };
         let area = Rect::new(0, CONTENT.y + 24, CONTENT.w, CONTENT.h - 24 - strip);

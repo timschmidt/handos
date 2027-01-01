@@ -11,7 +11,7 @@ use crate::services::{
     Cycle, DateTime, Day, Field, MOST_CYCLES, MOST_TIMES, Moment, Pref, Record, Spot, Unit, Until, place_in_month,
 };
 use hand_ui::font::{SMALL, SMALL_BOLD, UI_BOLD};
-use hand_ui::{Button, Edit, Ink, Rect, Str, Ui, text};
+use hand_ui::{BAR_TOP, Button, Edit, Ink, Rect, Str, Ui, text};
 
 const UNIT: u16 = 0;
 const SPOT: u16 = 8;
@@ -119,7 +119,7 @@ impl<const TASK: bool> Screen for Page<TASK> {
             let every = self.read(0, MOST_CYCLES);
             self.change(cx, |c, _| c.every = every);
         }
-        if ui.popup(130, 40, s.repeat_units[c.unit as usize][usize::from(c.every != 1)]) {
+        if ui.wide_popup(130, 40, 102, s.repeat_units[c.unit as usize][usize::from(c.every != 1)]) {
             choose(cx, UNIT, s.repeat_units.map(|u| u[1]), Some(c.unit as usize));
         }
         let mut y = 62;
@@ -169,12 +169,12 @@ impl<const TASK: bool> Screen for Page<TASK> {
             y += 30;
         }
         // All of it once more, as the page before says it.
-        y = ui.c.paragraph(8, y + 16, 224, 16, &s.repeat(c.repeat(day), day), &UI_BOLD, Ink::Black);
+        y = ui.c.prose((8, y + 16), 224, 16, &s.repeat(c.repeat(day), day), &UI_BOLD, Ink::Black, BAR_TOP - 48);
         let begins = text!("{} {}.", s.repeat_begins, s.day(day)) as Str<48>;
-        y = ui.c.paragraph(8, y + 4, 224, 13, &begins, &SMALL, Ink::Black);
+        y = ui.c.prose((8, y + 4), 224, 13, &begins, &SMALL, Ink::Black, BAR_TOP - 30);
         let date = DateTime::at(Moment { day, minute: 0 }).day;
         if c.spot == Spot::Date && date > if c.unit == Unit::Month { 28 } else { 99 } {
-            ui.c.paragraph(8, y + 4, 224, 13, s.repeat_short, &SMALL, Ink::Black);
+            ui.c.prose((8, y + 4), 224, 13, s.repeat_short, &SMALL, Ink::Black, BAR_TOP);
         }
         if ui.bar().left(s.done) { Nav::Back } else { Nav::Stay }
     }

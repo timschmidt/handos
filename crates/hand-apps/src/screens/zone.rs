@@ -8,7 +8,9 @@ use crate::services::Pref;
 use crate::zones::{Hit, Hits, NEAR, NONE, Place, is_open, near, places};
 use hand_ui::font::UI;
 use hand_ui::tokens::layout::ROW;
-use hand_ui::{Button, CONTENT, Edit, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text};
+use hand_ui::{
+    BAR_TOP, Button, CONTENT, Edit, Ink, Key, ListEvent, ListState, Rect, Row, Str, Ui, draw_row, icons, text,
+};
 
 /// The argument with which the page asks by itself.
 pub const FIRST_TIME: u32 = 1;
@@ -89,7 +91,7 @@ impl Screen for Zone {
         ui.title_back(if self.city { s.add_city } else { s.zone });
         let mut area = CONTENT;
         if self.asks {
-            let y = ui.c.paragraph(8, area.y + 8, 224, 16, s.zone_ask, &UI, Ink::Black);
+            let y = ui.c.prose((8, area.y + 8), 224, 16, s.zone_ask, &UI, Ink::Black, 100);
             area.take_top(y - area.y);
         }
         // The field takes letters; the arrows are for the list.
@@ -129,8 +131,8 @@ impl Screen for Zone {
         });
         self.list = list;
         if count == 0 {
-            ui.c.text(8, area.y + 10, s.nothing_found, &UI, Ink::Black);
-            ui.c.paragraph(8, area.y + 30, 224, 16, s.zone_tip, &UI, Ink::Black);
+            ui.c.label(8, area.y + 10, 224, s.nothing_found, &UI, Ink::Black);
+            ui.c.prose((8, area.y + 30), 224, 16, s.zone_tip, &UI, Ink::Black, BAR_TOP - 3);
         }
         let mut bar = ui.bar();
         let choose = Button::new(if self.city { s.add } else { s.zone_use }).enter();

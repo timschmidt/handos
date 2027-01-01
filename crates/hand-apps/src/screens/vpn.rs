@@ -89,7 +89,7 @@ impl Screen for Vpn {
         };
         if !why.is_empty() {
             ui.c.dots(8, y, 224, Ink::Black);
-            ui.c.paragraph(8, y + 7, 224, 13, why, &SMALL, Ink::Black);
+            ui.c.prose((8, y + 7), 224, 13, why, &SMALL, Ink::Black, hand_ui::BAR_TOP - 3);
         }
         let mut bar = ui.bar();
         let change = bar.left(s.vpn_change);
@@ -169,7 +169,7 @@ impl VpnEdit {
         let y = field(4).y + 4;
         ui.c.dots(8, y, 224, Ink::Black);
         if old.key.is_empty() {
-            ui.c.paragraph(8, y + 8, 224, 14, s.vpn_own_why, &SMALL, Ink::Black);
+            ui.c.prose((8, y + 8), 224, 14, s.vpn_own_why, &SMALL, Ink::Black, hand_ui::BAR_TOP - 3);
         } else {
             draw_key(ui, y + 10, s.vpn_key, &old.key);
         }
@@ -288,7 +288,7 @@ impl Screen for VpnFiles {
             );
         });
         let why = if state == VpnSearch::Full { s.vpn_more_files } else { s.vpn_files_why };
-        ui.c.paragraph(8, area.bottom() + 10, 224, 13, why, &SMALL, Ink::Black);
+        ui.c.prose((8, area.bottom() + 10), 224, 13, why, &SMALL, Ink::Black, hand_ui::BAR_TOP - 3);
         match opened {
             Some(ListEvent::Open(i)) if cx.sys.open_vpn_found(i) => Nav::Replace(Id::VpnOpened, 1),
             _ => Nav::Stay,
@@ -352,7 +352,7 @@ impl Screen for VpnOpened {
         line(ui, &mut y, s.vpn_shared_key, s.vpn_shared[usize::from(v.shared)]);
         ui.c.dots(8, y + 2, 224, Ink::Black);
         let there = cx.sys.vpn().is_some();
-        ui.c.paragraph(8, y + 12, 224, 15, s.vpn_take_why[usize::from(there)], &UI, Ink::Black);
+        ui.c.prose((8, y + 12), 224, 15, s.vpn_take_why[usize::from(there)], &UI, Ink::Black, hand_ui::BAR_TOP - 3);
         let mut bar = ui.bar();
         if bar.left(Button::new(s.vpn_take).enter()) {
             match cx.sys.take_vpn_file() {

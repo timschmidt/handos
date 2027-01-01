@@ -20,6 +20,8 @@ pub struct Media {
     words: Str<32>,
     trashed: Option<usize>,
     take_gone: Option<usize>,
+    /// The one on the lock page.
+    pub on_lock: Option<(usize, Look)>,
     pub collection: Collection,
     pub trouble: Option<(MusicFault, &'static str)>,
     shuffled: bool,
@@ -104,6 +106,7 @@ impl Media {
             page: 62,
             trashed: None,
             take_gone: None,
+            on_lock: None,
             collection: Collection::Ready,
             trouble: None,
             shuffled: false,
@@ -134,7 +137,8 @@ impl Media {
             *l = (6 + wave(i, 14, 30) + wave(i * 5, 9, 14)) as u8;
         }
         let (name, format) = ("Hut meeting 24 Dec".into(), "FLAC 16 kHz".into());
-        self.recording = Some(Recording { name, format, seconds: 258, paused: false, levels, marks: 2 });
+        let file = "REC-20261224-104100.flac".into();
+        self.recording = Some(Recording { name, file, format, seconds: 258, paused: false, levels, marks: 2 });
     }
 }
 
@@ -279,6 +283,13 @@ impl Recorder for Fake {
         self.media.play();
         if let (Some(t), Some(r)) = (&mut self.media.track, TAKES.get(i)) {
             (t.title, t.length, t.at) = (r.0.into(), r.1, 0);
+        }
+        true
+    }
+    fn play_recording(&mut self, file: &str) -> bool {
+        self.media.play();
+        if let Some(t) = &mut self.media.track {
+            (t.title, t.length, t.at) = (file.into(), 258, 0);
         }
         true
     }
@@ -472,12 +483,22 @@ impl Pictures for Fake {
         }
         row
     }
-    fn picture_row(&self, i: usize, y: i32) -> [u32; 8] {
+    fn picture_size(&self, _: usize) -> Option<(u32, u32)> {
+        Some((4000, 3933))
+    }
+    fn look_at_picture(&self, _: usize, _: Look) -> bool {
+        true
+    }
+    /// Hills. Turned ones are not drawn so.
+    fn picture_row(&self, i: usize, look: Look, y: i32) -> [u32; 8] {
         let n = self.picture_place(i) as i32;
-        core::array::from_fn(|w| {
+        let ((w, h), (left, top)) = (look.paper((4000, 3933)), look.corner((4000, 3933)));
+        let v = (y - top) * PICTURE.1 / h;
+        core::array::from_fn(|i| {
             (0..32).fold(0, |row, b| {
-                let x = w as i32 * 32 + b;
-                let black = match y - 170 + wave(x + 29 * n, 90, 40) {
+                let x = i as i32 * 32 + b;
+                let u = (x - left) * PICTURE.0 / w;
+                let black = match v - 170 + wave(u + 29 * n, 90, 40) {
                     0.. => true,
                     -40..0 => (x + y) % 2 == 0,
                     _ => x % 4 == 0 && y % 4 == 0,
@@ -485,6 +506,20 @@ impl Pictures for Fake {
                 row << 1 | u32::from(black)
             })
         })
+    }
+    fn set_lock_picture(&mut self, i: usize, look: Look) -> bool {
+        self.media.on_lock = Some((i, look));
+        true
+    }
+    fn has_lock_picture(&self) -> bool {
+        self.media.on_lock.is_some()
+    }
+    fn lock_picture_row(&self, y: i32) -> [u32; 8] {
+        let above = (PICTURE.1 - LOCK_PICTURE.1) / 2;
+        self.media.on_lock.map_or([0; 8], |(i, look)| self.picture_row(i, look, y + above))
+    }
+    fn drop_lock_picture(&mut self) {
+        self.media.on_lock = None;
     }
     fn trash_picture(&mut self, i: usize) -> Option<u32> {
         self.media.trashed = Some(i);

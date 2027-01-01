@@ -20,7 +20,7 @@ pub struct Power;
 fn chart(c: &mut Canvas<'_>, r: Rect, n: usize, value: impl Fn(usize) -> Option<u8>) {
     c.frame(r, 1, Ink::Black);
     for (i, s) in ["100", "50", "0"].iter().enumerate() {
-        c.text_right(r.x - 4, r.y + i as i32 * (r.h - 8) / 2, s, &SMALL, Ink::Black);
+        c.label_right(r.x - 4, r.y + i as i32 * (r.h - 8) / 2, r.x - 4 - 8, s, &SMALL, Ink::Black);
     }
     c.dots(r.x, r.y + r.h / 2, r.w, Ink::Black);
     let steps = (n as i32 - 1).max(1);
@@ -80,27 +80,27 @@ impl Screen for Power {
         };
         // As wide as it may be beside the number.
         let font = if UI_BOLD.width(&head) > 100 { &SMALL_BOLD } else { &UI_BOLD };
-        c.text(134, 40, &head, font, Ink::Black);
-        c.text(134, 56, note, &SMALL, Ink::Black);
+        c.label(134, 40, 98, &head, font, Ink::Black);
+        c.label(134, 56, 102, note, &SMALL, Ink::Black);
         let sign = if b.milliamps < 0 { "−" } else { "+" };
         let (v, cv) = (b.millivolts / 1000, b.millivolts % 1000 / 10);
         let amps = b.milliamps.unsigned_abs();
         if known {
-            c.text(134, 72, &text!("{v}.{cv:02} V   {sign}{amps} mA") as &Str<32>, &SMALL, Ink::Black);
+            c.label(134, 72, 98, &text!("{v}.{cv:02} V   {sign}{amps} mA") as &Str<32>, &SMALL, Ink::Black);
         }
         c.hline(0, 92, 240);
         // An empty chart would promise one.
         let charted = has_history(cx, TWO_DAYS + 1);
         let below = if charted { 211 } else { 93 };
         if charted {
-            c.text(8, 100, s.last_48_hours, &SMALL_BOLD, Ink::Black);
+            c.label(8, 100, 224, s.last_48_hours, &SMALL_BOLD, Ink::Black);
             let value = |i: usize| cx.sys.hour(TWO_DAYS - i).map(|h| h.percent);
             chart(c, Rect::new(30, 116, 200, 76), TWO_DAYS + 1, value);
             if cx.sys.knows_time() {
-                c.text(30, 196, s.weekday((now.weekday + 5) % 7), &SMALL, Ink::Black);
-                c.text_centre(130, 196, s.weekday((now.weekday + 6) % 7), &SMALL, Ink::Black);
+                c.label(30, 196, 202, s.weekday((now.weekday + 5) % 7), &SMALL, Ink::Black);
+                c.label_centre(130, 196, 216, s.weekday((now.weekday + 6) % 7), &SMALL, Ink::Black);
             }
-            c.text_right(230, 196, s.now_word, &SMALL, Ink::Black);
+            c.label_right(230, 196, 222, s.now_word, &SMALL, Ink::Black);
         }
 
         let saver = cx.sys.flag(Flag::Saver);
@@ -203,10 +203,10 @@ impl Screen for PowerPast {
             // The last day of a week has no room beside "Now".
             for d in 0..days.min(6) {
                 let day = (usize::from(now.weekday) + 7 - (days - d)) % 7;
-                c.text(at(d * 24), 138, s.weekday(day as u8), &SMALL, Ink::Black);
+                c.label(at(d * 24), 138, at(24) - at(0), s.weekday(day as u8), &SMALL, Ink::Black);
             }
         }
-        c.text_right(HOURS_X + HOURS_W + 1, 138, s.now_word, &SMALL, Ink::Black);
+        c.label_right(HOURS_X + HOURS_W + 1, 138, 32, s.now_word, &SMALL, Ink::Black);
         let radio = |r| cx.sys.radio(r).on.is_some();
         let there = |w: Was| match w {
             Was::Used | Was::Usb => true,
@@ -219,7 +219,7 @@ impl Screen for PowerPast {
         };
         let mut y = 158;
         for w in Was::ALL.into_iter().filter(|w| there(*w)) {
-            c.text(8, y, s.was_on[w as usize], &SMALL, Ink::Black);
+            c.label(8, y, HOURS_X - 12, s.was_on[w as usize], &SMALL, Ink::Black);
             c.dots(HOURS_X, y + 9, HOURS_W, Ink::Black);
             for i in 0..hours {
                 if cx.sys.hour(hours - 1 - i).is_some_and(|h| h.was(w)) {
@@ -230,7 +230,7 @@ impl Screen for PowerPast {
         }
         c.hline(0, BAR_TOP, CONTENT.w);
         for (i, line) in s.history_note.iter().enumerate() {
-            c.text(8, BAR_TOP + 6 + 13 * i as i32, line, &SMALL, Ink::Black);
+            c.label(8, BAR_TOP + 6 + 13 * i as i32, 224, line, &SMALL, Ink::Black);
         }
         Nav::Stay
     }
@@ -283,7 +283,7 @@ impl Screen for PowerUse {
             draw_row(c, r, &Row::new(name).second(&second).corner(&share).bold(), on);
         });
         ui.c.hline(0, BAR_TOP, CONTENT.w);
-        ui.c.text(8, BAR_TOP + 13, s.use_note, &SMALL, Ink::Black);
+        ui.c.label(8, BAR_TOP + 13, 224, s.use_note, &SMALL, Ink::Black);
         Nav::Stay
     }
 

@@ -10,7 +10,8 @@
 //!   output line as a row or a column of the box, so rotating by 90° costs
 //!   nothing extra.
 //! * Fit modes: [`Fit::Contain`] (letterbox), [`Fit::Cover`] (crop to fill),
-//!   [`Fit::Actual`] (1:1 with a pan offset).
+//!   [`Fit::Actual`] (1:1 with a pan offset), [`Fit::Part`] (any part at any
+//!   size).
 //!
 //! Memory: [`Scaler::need_words`] `u32` words, 2 per pixel of the longest box
 //! side (2.5 KB for a 240 × 320 box).
@@ -151,6 +152,9 @@ pub enum Fit {
     /// One image pixel per box pixel; the visible window starts at
     /// (`x`, `y`) of the oriented picture (clamped to the picture).
     Actual { x: u32, y: u32 },
+    /// This part of the oriented picture, in its own pixels and clamped to it,
+    /// fills the box: for who has worked out the box to fit the part.
+    Part { x: u32, y: u32, w: u32, h: u32 },
 }
 
 /// Where and how a picture is drawn.
@@ -240,6 +244,10 @@ pub fn layout(p: &Placement, fw: u32, fh: u32) -> Layout {
             let rx = u64::from(x).min(w - ow);
             let ry = u64::from(y).min(h - oh);
             (ow, oh, rx, ry, ow, oh)
+        }
+        Fit::Part { x, y, w: pw, h: ph } => {
+            let (rx, ry) = (u64::from(x).min(w - 1), u64::from(y).min(h - 1));
+            (bw, bh, rx, ry, u64::from(pw).clamp(1, w - rx), u64::from(ph).clamp(1, h - ry))
         }
     };
     // All values are bounded by the box or the picture (u32).
@@ -683,7 +691,7 @@ mod tests {
         let px = std::vec![[200u8, 100, 50]; 37 * 23];
         let img = Img { w: 37, h: 23, px: &px };
         for &(bw, bh) in &[(10u16, 10u16), (128, 128), (5, 40)] {
-            for fit in [Fit::Contain, Fit::Cover, Fit::Actual { x: 3, y: 3 }] {
+            for fit in [Fit::Contain, Fit::Cover, Fit::Actual { x: 3, y: 3 }, Fit::Part { x: 20, y: 30, w: 9, h: 90 }] {
                 let p = Placement { fit, background: 40, ..Placement::fit(bw, bh) };
                 let mut fb = std::vec![0u8; usize::from(bw) * usize::from(bh)];
                 let mut work = std::vec![0u32; Scaler::need_words(usize::from(bw.max(bh)))];
@@ -698,6 +706,42 @@ mod tests {
                         let inside = x >= l.dx && x < l.dx + l.ow && y >= l.dy && y < l.dy + l.oh;
                         let want = if inside { luma([200, 100, 50]) } else { 40 };
                         assert_eq!(fb[(y * u32::from(bw) + x) as usize], want, "{bw}x{bh} {fit:?} at {x},{y}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Parts that lie side by side are the same as the whole, cut apart.
+    #[test]
+    fn parts_join_to_the_whole() {
+        let px: std::vec::Vec<Rgb> = (0..40 * 30).map(|i| [(i * 7 % 256) as u8; 3]).collect();
+        let img = Img { w: 40, h: 30, px: &px };
+        for (rotate, w, h) in [(Orient::NORMAL, 40, 30), (Orient::CW90, 30, 40)] {
+            for (up, down) in [(3, 1), (1, 2)] {
+                let size = |v: u32| (v * up / down) as u16;
+                let draw = |fit, bw: u16, bh: u16| {
+                    let p = Placement { fit, rotate, ..Placement::fit(bw, bh) };
+                    let mut fb = std::vec![0u8; usize::from(bw) * usize::from(bh)];
+                    let mut work = std::vec![0u32; Scaler::need_words(usize::from(bw.max(bh)))];
+                    let out = Target { buf: &mut fb, stride: usize::from(bw), x: 0, y: 0 };
+                    let mut s = Scaler::new(&mut work, p, out).unwrap();
+                    run(&mut s, &img, false, Orient::NORMAL);
+                    assert!(s.complete());
+                    drop(s);
+                    fb
+                };
+                let all = draw(Fit::Contain, size(w), size(h));
+                let (x, y, pw, ph) = (10, 6, 16, 20);
+                let part = draw(Fit::Part { x, y, w: pw, h: ph }, size(pw), size(ph));
+                // Where it is enlarged, its outermost pixels have no neighbour
+                // to go over into.
+                let m = if up > 1 { 2 } else { 0 };
+                for j in m..usize::from(size(ph)) - m {
+                    for i in m..usize::from(size(pw)) - m {
+                        let (ax, ay) = (usize::from(size(x)) + i, usize::from(size(y)) + j);
+                        let (a, b) = (all[ay * usize::from(size(w)) + ax], part[j * usize::from(size(pw)) + i]);
+                        assert!(a.abs_diff(b) <= 1, "{i},{j}: {a} {b}");
                     }
                 }
             }

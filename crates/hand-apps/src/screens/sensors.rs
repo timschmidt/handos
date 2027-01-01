@@ -50,7 +50,7 @@ impl Screen for Sensors {
         for (i, v) in now.iter().enumerate() {
             let Some(v) = v else { continue };
             let x = 8 + i as i32 * 78;
-            ui.c.text(x, 58, s.sensor_lines[self.tab.min(3)][i], &SMALL_BOLD, Ink::Black);
+            ui.c.label(x, 58, 232 - x, s.sensor_lines[self.tab.min(3)][i], &SMALL_BOLD, Ink::Black);
             ui.c.text(x, 72, &number(sense, *v), &NUM26, Ink::Black);
         }
         let mut note: Str<64> = s.sensor_notes.get(self.tab).copied().unwrap_or("").into();
@@ -59,7 +59,7 @@ impl Screen for Sensors {
             let side = s.tilted[if y < 0 { 1 } else { 2 }];
             note.push_str(&text!(" · {} {}{side}", s.tilted[0], libm::roundf(tilt) as i32) as &Str<40>);
         }
-        ui.c.text(8, 106, &note, &SMALL, Ink::Black);
+        ui.c.label(8, 106, 224, &note, &SMALL, Ink::Black);
         let r = Rect::new(8, 122, 224, 142);
         ui.c.frame(r, 1, Ink::Black);
         ui.c.dots(8, r.y + r.h / 2, 224, Ink::Black);
@@ -74,14 +74,14 @@ impl Screen for Sensors {
             let moves = matches!(sense, Sense::Motion | Sense::Steps);
             if moves && !cx.sys.has(Part::Motion) {
                 for (i, line) in s.no_motion.iter().enumerate() {
-                    ui.c.text_centre(120, r.y + r.h / 2 - 32 + 14 * i as i32, line, &SMALL, Ink::Black);
+                    ui.c.label_centre(120, r.y + r.h / 2 - 32 + 14 * i as i32, 232, line, &SMALL, Ink::Black);
                 }
             } else if lines == 0 && now == [None; 3] {
-                ui.c.text_centre(120, r.y + r.h / 2 - 16, s.not_measured, &SMALL, Ink::Black);
+                ui.c.label_centre(120, r.y + r.h / 2 - 16, 232, s.not_measured, &SMALL, Ink::Black);
             }
         }
-        ui.c.text(8, 270, s.chart_from.get(self.tab).copied().unwrap_or(""), &SMALL, Ink::Black);
-        ui.c.text_right(232, 270, s.now_word, &SMALL, Ink::Black);
+        ui.c.label(8, 270, 224, s.chart_from.get(self.tab).copied().unwrap_or(""), &SMALL, Ink::Black);
+        ui.c.label_right(232, 270, 224, s.now_word, &SMALL, Ink::Black);
         let held = cx.sys.sensors_held();
         if !held {
             ui.wake_at(ui.now + if sense == Sense::Motion { 200 } else { 1000 });

@@ -171,7 +171,7 @@ fn stores([mut records, lock, messages]: [Place; 3]) -> Option<Stores> {
 /// Who lies where in the partition of the settings: offset and size. All of
 /// them stand here, or two would take the same place.
 mod small {
-    use hand_system::{games, kept};
+    use hand_system::{games, kept, wall};
 
     pub const SETTINGS: (u32, u32) = (0, kept::SIZE as u32);
     pub const HOSTS: (u32, u32) = after(SETTINGS, kept::SIZE);
@@ -182,8 +182,10 @@ mod small {
     pub const KEYBOARDS: (u32, u32) = after(GAMES, kept::SIZE);
     /// The battery's last week.
     pub const PAST: (u32, u32) = after(KEYBOARDS, kept::SIZE);
+    /// The picture on the lock page.
+    pub const WALL: (u32, u32) = after(PAST, wall::SIZE);
     // As in partitions.csv.
-    const _: () = assert!(PAST.0 + PAST.1 <= 0x2_0000);
+    const _: () = assert!(WALL.0 + WALL.1 <= 0x2_0000);
 
     const fn after(before: (u32, u32), size: usize) -> (u32, u32) {
         (before.0 + before.1, size as u32)
@@ -420,6 +422,9 @@ pub fn start() -> System {
     }
     if matches!(resumed, Some(Resumed::Tidy(_) | Resumed::Sweep)) {
         all.backups.sweeps();
+    }
+    if let Some(place) = small(small::WALL).filter(|_| on_flash) {
+        all.open_wall(place);
     }
     if let Some(e) = all.mail_problem() {
         println!("hand_error store messages: {e:?}");

@@ -25,7 +25,8 @@ hand-sim --script 'tap 100 40; shot a.png'
 Options: --night, --scale N (window 2, pictures 1)
   --store FILE     the real organiser, on this file; it is made if it is not
                    there, and so are FILE-lock, FILE-settings, FILE-hosts,
-                   FILE-games, FILE-keyboards, FILE-networks and FILE-past.
+                   FILE-games, FILE-keyboards, FILE-networks, FILE-past and
+                   FILE-wall.
                    Without it, everything is invented and forgotten.
   --map FILE       with --store: this map instead of the made-up village; may
                    be given several times

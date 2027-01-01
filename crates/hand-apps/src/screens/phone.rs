@@ -88,11 +88,11 @@ impl Phone {
         }
         if self.number.is_empty() {
             let state = cx.sys.modem().place().map_or("", |i| s.modem_says[i]);
-            ui.c.text_centre(120, 66, state, &UI_BOLD, Ink::Black);
-            ui.c.text_centre(120, 90, s.no_emergency, &SMALL, Ink::Black);
+            ui.c.label_centre(120, 66, 232, state, &UI_BOLD, Ink::Black);
+            ui.c.label_centre(120, 90, 232, s.no_emergency, &SMALL, Ink::Black);
         } else {
             ui.c.text_centre(120, 62, &self.number, &NUM26, Ink::Black);
-            ui.c.text_centre(120, 92, &cx.sys.whose(&self.number), &UI_BOLD, Ink::Black);
+            ui.c.label_centre(120, 92, 232, &cx.sys.whose(&self.number), &UI_BOLD, Ink::Black);
         }
         for (i, k) in ["1", "2", "3", "4", "5", "6", "7", "8", "9", "*", "0", "#"].iter().enumerate() {
             if pad_key(ui, pad_place(i, 108), &Face::Digit(k)) {
@@ -193,7 +193,7 @@ fn draw_call(c: &mut Canvas<'_>, call: &Call, how: &str, font: &'static Font, s:
         c.text_centre(120, 126, who, &HEAD, Ink::Black);
     }
     if *who != *call.number {
-        c.text_centre(120, 148, &call.number, &UI, Ink::Black);
+        c.label_centre(120, 148, 232, &call.number, &UI, Ink::Black);
     }
     c.text_centre(120, 172, how, font, Ink::Black);
 }

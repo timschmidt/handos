@@ -103,7 +103,7 @@ impl<'b> Button<'b> {
             return self.width;
         }
         match (self.label.is_empty(), self.icon.is_some()) {
-            (false, icon) => UI.width(self.label) + 18 + if icon { 18 } else { 0 },
+            (false, icon) => self.label_width() + 18 + if icon { 18 } else { 0 },
             (true, _) => 30,
         }
     }
@@ -116,6 +116,15 @@ impl<'b> Button<'b> {
 
     fn face(&self) -> &'static Font {
         if self.large { &LARGE } else { &UI }
+    }
+
+    /// How wide its picture and word are.
+    fn content(&self) -> i32 {
+        match (self.label.is_empty(), self.icon.is_some()) {
+            (false, true) => self.label_width() + 16 + layout::GAP,
+            (true, _) => 16,
+            (false, false) => self.label_width(),
+        }
     }
 
     pub(super) fn label_width(&self) -> i32 {
@@ -206,15 +215,25 @@ pub(super) fn share(n: i32, part: i32, whole: i32) -> i32 {
     ((2 * i64::from(n) * part + whole) / (2 * whole)) as i32
 }
 
-pub(super) fn keycap_width(key: &str) -> i32 {
-    (SMALL_BOLD.width(key) + 7).max(15)
+fn keycap_face(large: bool) -> &'static Font {
+    if large { &UI_BOLD } else { &SMALL_BOLD }
+}
+
+pub(super) fn keycap_width(key: &str, large: bool) -> i32 {
+    (keycap_face(large).width(key) + 7).max(15)
 }
 
 /// A key cap, 14 pixels high.
 pub fn draw_keycap(c: &mut Canvas<'_>, x: i32, y: i32, key: &str, ink: Ink) {
-    let w = keycap_width(key);
+    // Several keys in one stand beside other words.
+    let large = c.is_large() && key.chars().count() == 1;
+    keycap_in(c, x, y, key, large, ink);
+}
+
+pub(super) fn keycap_in(c: &mut Canvas<'_>, x: i32, y: i32, key: &str, large: bool, ink: Ink) {
+    let (w, face) = (keycap_width(key, large), keycap_face(large));
     c.round_frame(Rect::new(x, y, w, 14), 3, 1, ink);
-    c.quiet_text(x + (w + 1) / 2 - SMALL_BOLD.width(key) / 2, y + 4, key, &SMALL_BOLD, ink);
+    c.quiet_text(x + (w + 1) / 2 - face.width(key) / 2, y + (15 - face.cap) / 2, key, face, ink);
 }
 
 /// One of a few choices with a line of explanation.
@@ -231,7 +250,10 @@ pub fn draw_option(c: &mut Canvas<'_>, r: Rect, text: &str, sub: &str, on: bool,
 impl Ui<'_> {
     /// A button; true when it is used.
     pub fn button<'b>(&mut self, r: Rect, b: impl Into<Button<'b>>) -> bool {
-        let b = b.into();
+        let mut b = b.into();
+        if self.c.is_large() && r.h >= 20 && b.large(true).content() + 8 <= r.w {
+            b = b.large(true);
+        }
         let mut hit = self.target(r);
         // What Enter does is ringed: the focused button, else the default.
         let mine = b.default && (hit.focused || self.enter_is_free());
@@ -262,8 +284,8 @@ impl Ui<'_> {
     }
 
     /// The same in the command bar, where others stand beside it.
-    pub(super) fn bar_popup(&mut self, x: i32, y: i32, value: &str) -> bool {
-        self.popup_in(x, y, value, &UI, false)
+    pub(super) fn bar_popup(&mut self, x: i32, y: i32, value: &str, font: &'static Font) -> bool {
+        self.popup_in(x, y, value, font, false)
     }
 
     /// `alone`: the whole row is its target.
@@ -363,7 +385,7 @@ impl Ui<'_> {
             if i == *on {
                 self.c.fill(r, Ink::Black);
             }
-            self.c.text_centre(x + r.w / 2, y + 8, label, font, ink);
+            self.c.label_centre(x + r.w / 2, y + 8, r.w - 6, label, font, ink);
             if i == *on && focused && self.focus_shown() {
                 self.c.dots(x + 8, y + 21, r.w - 16, Ink::White);
             }
@@ -406,7 +428,8 @@ impl Ui<'_> {
                 if (ctrl && key == Ctrl) || hit.lit { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
             self.c.card(r, layout::RADIUS, 1, Ink::Black, paper);
             // Whoever listens has these on the keyboard.
-            self.c.quiet_text(x + (w - UI.width(word)) / 2, bar + 13, word, &UI, ink);
+            let face = self.c.face_for(&UI, word, w - 6);
+            self.c.quiet_text(x + (w - face.width(word)) / 2, bar + 13 - (face.cap - UI.cap) / 2, word, face, ink);
             if hit.clicked {
                 used = Some(key);
             }

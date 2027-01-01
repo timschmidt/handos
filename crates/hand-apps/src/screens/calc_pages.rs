@@ -130,7 +130,7 @@ pub fn hex(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
         ui.c.card(r, 3, 1, Ink::Black, ink.flip());
         let digit = k.chars().next().and_then(|c| c.to_digit(16)).filter(|_| k.len() == 1);
         let font = if digit.is_some() { &UI_BOLD } else { &UI };
-        ui.c.text_centre(r.x + 22, r.y + 6, k, font, ink);
+        ui.c.label_centre(r.x + 22, r.y + 6 - 2 * i32::from(ui.c.is_large()), 42, k, font, ink);
         // In octal there is no 9.
         if digit.is_some_and(|d| d >= base) {
             ui.c.fade(r);
@@ -162,12 +162,12 @@ pub fn hex(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
             ui.c.fill(Rect::new(4, y + 2, 28, 15), Ink::Black);
         }
         let ink = if on { Ink::White } else { Ink::Black };
-        ui.c.text_centre(18, y + 5, s.bases[i], &SMALL_BOLD, ink);
+        ui.c.label_centre(18, y + 5, 32, s.bases[i], &SMALL_BOLD, ink);
         let text = bits::show(shown, BASES[i], word(&state));
         if BASES[i] == 2 {
             draw_bits(ui, &text, y);
         } else {
-            ui.c.text_right(232, y + 5, &text, if on { &UI_BOLD } else { &UI }, Ink::Black);
+            ui.c.label_right(232, y + 5, 192, &text, if on { &UI_BOLD } else { &UI }, Ink::Black);
         }
         if ui.touched(r).clicked && !on {
             // The line is in the old base.
@@ -180,7 +180,7 @@ pub fn hex(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
         }
     }
     ui.c.dots(8, 114, 224, Ink::Black);
-    ui.c.text(8, 128, if state.signed { s.signed } else { s.unsigned }, &SMALL, Ink::Black);
+    ui.c.label(8, 128, 224, if state.signed { s.signed } else { s.unsigned }, &SMALL, Ink::Black);
     // Zeros beside the name of a result look like a fault.
     let idle = if state.bits == 0 { "" } else { "ANS" };
     draw_line(ui, if line.is_empty() { idle } else { &line }, 122, 170);
@@ -288,9 +288,9 @@ pub fn units(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
             c.fill(r, Ink::Black);
         }
         let ink = if chosen { Ink::White } else { Ink::Black };
-        c.text(8, r.y + 6, all[i].sign, if chosen { &UI_BOLD } else { &UI }, ink);
+        c.label(8, r.y + 6, 60, all[i].sign, if chosen { &UI_BOLD } else { &UI }, ink);
         let v = value.map_or("–".into(), |v| show(convert(v, &all[from], &all[i]), 0, comma));
-        c.text_right(232, r.y + 6, &v, if chosen { &UI_BOLD } else { &UI }, ink);
+        c.label_right(232, r.y + 6, 150, &v, if chosen { &UI_BOLD } else { &UI }, ink);
         if !chosen && !sel {
             c.dots(8, r.bottom() - 1, 224, Ink::Black);
         }
@@ -305,8 +305,8 @@ pub fn units(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
     }
     ui.c.image(8, 30, &icons::BACK, Ink::Black);
     ui.c.image(216, 30, &icons::FORWARD, Ink::Black);
-    ui.c.text_centre(120, 33, s.quantities[at], &UI_BOLD, Ink::Black);
-    let end = ui.c.text_right(232, 54, all[from].sign, &UI_BOLD, Ink::Black);
+    ui.c.label_centre(120, 33, 232, s.quantities[at], &UI_BOLD, Ink::Black);
+    let end = ui.c.label_right(232, 54, 224, all[from].sign, &UI_BOLD, Ink::Black);
     let mut text = if line.is_empty() { "1" } else { line.as_str() };
     while HEAD.width(text) > end - 14 {
         text = text.get(text.chars().next().map_or(0, char::len_utf8)..).unwrap_or("");

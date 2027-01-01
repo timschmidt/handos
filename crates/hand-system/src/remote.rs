@@ -23,8 +23,8 @@ use hand_apps::services::{COLUMNS, Console, Exchange, Host, HostForm, HostState,
 use hand_apps::strings::Strings;
 use hand_fs::{BlockDevice, Volume};
 use hand_term::{
-    Cell, CursorLook, F4X8, F5X8, F6X12, F8X16, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal,
-    Unit, cells_for,
+    Cell, CursorLook, F4X8, F5X8, F6X12, F8X16, Face, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface,
+    Terminal, Unit, cells_for,
 };
 use hand_ui::{Canvas, Key, Rect, Str, Told, text};
 use zeroize::{Zeroize, Zeroizing};
@@ -33,6 +33,12 @@ use zeroize::{Zeroize, Zeroizing};
 pub const UPRIGHT: (usize, usize) = (40, 21);
 /// The rows for each of [`COLUMNS`]: in 8 by 16 pixels, and in 5 by 8, too.
 const ROWS: [usize; 3] = [UPRIGHT.1, 15, 31];
+
+/// Which of [`COLUMNS`] an upright terminal has. With large text the usual ones
+/// make place for larger letters; whoever has chosen others keeps them.
+fn columns(chosen: usize, large: bool) -> usize {
+    if large && chosen == 0 { 1 } else { chosen }
+}
 /// On its side, 4 by 8 pixels each.
 pub const WIDE: (usize, usize) = (80, 28);
 /// What is no SSH host: a cable, a program.
@@ -129,6 +135,7 @@ pub struct Session<'m> {
     wide: bool,
     /// One of [`COLUMNS`], for when it is upright.
     columns: usize,
+    large: bool,
     out: [u8; OUT],
     waiting: usize,
     wish: Option<Wish>,
@@ -468,6 +475,7 @@ impl<'m> Session<'m> {
             link: Link::Closed(Str::new()),
             at_jump: false,
             wide: false,
+            large: false,
             columns: 0,
             out: [0; OUT],
             waiting: 0,
@@ -663,7 +671,8 @@ impl<'m> Session<'m> {
 
     /// The column and row at a pixel of the picture.
     fn cell_at(&self, x: i32, y: i32) -> (usize, usize) {
-        let ((w, h), (columns, rows)) = (if self.wide { (4, 8) } else { (6, 12) }, self.size());
+        let (face, (columns, rows)) = (self.face(), self.size());
+        let (w, h) = (face.width as i32, face.height as i32);
         let at = |v: i32, size, end: usize| usize::try_from(v / size).unwrap_or(0).min(end - 1);
         (at(x, w, columns), at(y, h, rows))
     }
@@ -701,7 +710,15 @@ impl<'m> Session<'m> {
     /// Columns and rows.
     #[must_use]
     pub fn size(&self) -> (usize, usize) {
-        if self.wide { WIDE } else { (COLUMNS[self.columns], ROWS[self.columns]) }
+        match (self.wide, self.large) {
+            (true, false) => WIDE,
+            // The same picture with larger letters.
+            (true, true) => (WIDE.0 * 4 / 6, WIDE.1 * 8 / 12),
+            (false, large) => {
+                let i = columns(self.columns, large);
+                (COLUMNS[i], ROWS[i])
+            }
+        }
     }
 
     fn resize(&mut self) {
@@ -711,7 +728,15 @@ impl<'m> Session<'m> {
     }
 
     fn look(&self, y: i32) -> Look {
-        Look::new(if self.wide { &F4X8 } else { [&F6X12, &F8X16, &F5X8][self.columns] }, 0, y)
+        Look::new(self.face(), 0, y)
+    }
+
+    fn face(&self) -> &'static Face {
+        match (self.wide, self.large) {
+            (true, false) => &F4X8,
+            (true, true) => &F6X12,
+            (false, large) => [&F6X12, &F8X16, &F5X8][columns(self.columns, large)],
+        }
     }
 
     /// Goes to `self.host`.
@@ -926,10 +951,10 @@ impl Console for Remote<'_> {
         }
         title.into()
     }
-    fn set_wide(&mut self, wide: bool) {
+    fn set_wide(&mut self, wide: bool, large: bool) {
         // The device is turned, and with it all of them.
-        for s in self.all.iter_mut().filter(|s| s.wide != wide) {
-            s.wide = wide;
+        for s in self.all.iter_mut().filter(|s| (s.wide, s.large) != (wide, large)) {
+            (s.wide, s.large) = (wide, large);
             s.resize();
         }
     }

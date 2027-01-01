@@ -8,7 +8,8 @@ use crate::services::{BackupFit, BackupRow, BackupState, DateTime, Part, Pref};
 use hand_ui::font::{HEAD, SMALL, UI};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
-    Button, CONTENT, Ink, ListEvent, ListState, Rect, Row, SCREEN, Str, Ui, draw_progress, draw_row, icons, text,
+    BAR_TOP, Button, CONTENT, Ink, ListEvent, ListState, Rect, Row, SCREEN, Str, Ui, draw_progress, draw_row, icons,
+    text,
 };
 
 /// Rows of the list, between the switch and what is said below it.
@@ -26,8 +27,8 @@ fn made(cx: &Cx<'_>, row: &BackupRow) -> Str<40> {
 /// What is being done, and how far it is.
 pub fn progress(ui: &mut Ui<'_>, y: i32, done: u16, words: &str) {
     draw_progress(&mut ui.c, Rect::new(8, y + 1, 180, 11), done.into(), 1000);
-    ui.c.text_right(232, y, &text!("{} %", done / 10) as &Str<8>, &UI, Ink::Black);
-    ui.c.paragraph(8, y + 22, 224, 16, words, &UI, Ink::Black);
+    ui.c.label_right(232, y, 40, &text!("{} %", done / 10) as &Str<8>, &UI, Ink::Black);
+    ui.c.prose((8, y + 22), 224, 16, words, &UI, Ink::Black, y + 100);
 }
 
 #[derive(Default)]
@@ -78,12 +79,14 @@ impl Screen for Backup {
             BackupState::Making(n) => progress(ui, top + 12, n, s.backup_making),
             BackupState::Checking(n) => progress(ui, top + 12, n, s.backup_checking),
             BackupState::Preparing(n) => progress(ui, top + 12, n, s.backup_preparing),
-            BackupState::Restarting => _ = ui.c.paragraph(8, top + 12, 224, 16, s.backup_restarting, &UI, Ink::Black),
-            BackupState::Looking => ui.c.text_centre(120, top + 58, s.working, &UI, Ink::Black),
+            BackupState::Restarting => {
+                _ = ui.c.prose((8, top + 12), 224, 16, s.backup_restarting, &UI, Ink::Black, top + ROWS * ROW)
+            }
+            BackupState::Looking => ui.c.label_centre(120, top + 58, 224, s.working, &UI, Ink::Black),
             BackupState::Failed(why) => {
                 busy = false;
                 ui.c.image(8, top + 12, &icons::ALERT, Ink::Black);
-                ui.c.paragraph(32, top + 12, 200, 16, why, &UI, Ink::Black);
+                ui.c.prose((32, top + 12), 200, 16, why, &UI, Ink::Black, top + ROWS * ROW);
             }
             BackupState::Rest | BackupState::Checked => {
                 busy = false;
@@ -96,15 +99,15 @@ impl Screen for Backup {
                         (s.backup_no_card, s.backup_no_card_why)
                     };
                     ui.c.text_centre(120, top + 34, head, &HEAD, Ink::Black);
-                    ui.c.paragraph(20, top + 58, 200, 16, body, &UI, Ink::Black);
+                    ui.c.prose((20, top + 58), 200, 16, body, &UI, Ink::Black, top + ROWS * ROW);
                 }
             }
         }
         let y = top + ROWS * ROW;
         ui.c.hline(0, y, SCREEN.w);
-        let y = ui.c.paragraph(8, y + 7, 224, 13, s.backup_sealed, &SMALL, Ink::Black);
+        let y = ui.c.prose((8, y + 7), 224, 13, s.backup_sealed, &SMALL, Ink::Black, y + 7);
         let code = if cx.sys.has_recovery() { s.backup_has_code } else { s.backup_no_code };
-        ui.c.paragraph(8, y + 4, 224, 13, code, &SMALL, Ink::Black);
+        ui.c.prose((8, y + 4), 224, 13, code, &SMALL, Ink::Black, BAR_TOP);
         let mut bar = ui.bar();
         let now = Button::new(s.back_up_now);
         let now = match (busy, card) {
@@ -192,14 +195,14 @@ impl Screen for BackupOpened {
         let good = b.fit == BackupFit::Good;
         if good {
             let about: Str<64> = text!("{} · {} {}", s.backup_kinds[b.kind as usize], s.home, b.version);
-            ui.c.text(8, 52, &about, &SMALL, Ink::Black);
+            ui.c.label(8, 52, 224, &about, &SMALL, Ink::Black);
             let mut all: Str<96> = Str::new();
             for (n, forms) in b.counts.iter().zip(s.change_counts) {
                 all.push_str(if all.is_empty() { "" } else { ", " });
                 all.push_str(&s.count(usize::from(*n), forms));
             }
-            let y = ui.c.paragraph(8, 68, 224, 13, &all, &SMALL, Ink::Black);
-            ui.c.text(8, y, s.backup_private, &SMALL, Ink::Black);
+            let y = ui.c.prose((8, 68), 224, 13, &all, &SMALL, Ink::Black, 94);
+            ui.c.label(8, y, 224, s.backup_private, &SMALL, Ink::Black);
         }
         ui.c.hline(0, 112, SCREEN.w);
         let words = match b.fit {
@@ -216,7 +219,7 @@ impl Screen for BackupOpened {
         self.alone = matches!(state, BackupState::Preparing(_) | BackupState::Restarting);
         match state {
             BackupState::Rest => {
-                ui.c.paragraph(8, 122, 224, 16, words, &UI, Ink::Black);
+                ui.c.prose((8, 122), 224, 16, words, &UI, Ink::Black, BAR_TOP);
                 let mut bar = ui.bar();
                 if good && bar.left(Button::new(s.backup_restore).enter()) {
                     self.reads = true;
@@ -228,7 +231,7 @@ impl Screen for BackupOpened {
                 }
             }
             BackupState::Checked => {
-                ui.c.paragraph(8, 122, 224, 16, words, &UI, Ink::Black);
+                ui.c.prose((8, 122), 224, 16, words, &UI, Ink::Black, BAR_TOP);
                 if ui.bar().left(Button::new(s.backup_restore).enter()) {
                     Self::ask(cx, &b);
                 }
@@ -239,13 +242,13 @@ impl Screen for BackupOpened {
                     BackupState::Preparing(n) => progress(ui, 122, n, s.backup_preparing),
                     BackupState::Making(n) => progress(ui, 122, n, s.backup_making),
                     BackupState::Restarting => {
-                        _ = ui.c.paragraph(8, 122, 224, 16, s.backup_restarting, &UI, Ink::Black);
+                        _ = ui.c.prose((8, 122), 224, 16, s.backup_restarting, &UI, Ink::Black, BAR_TOP);
                     }
                     BackupState::Failed(why) => {
                         ui.c.image(8, 122, &icons::ALERT, Ink::Black);
-                        ui.c.paragraph(32, 122, 200, 16, why, &UI, Ink::Black);
+                        ui.c.prose((32, 122), 200, 16, why, &UI, Ink::Black, BAR_TOP);
                     }
-                    _ => ui.c.text_centre(120, 150, s.working, &UI, Ink::Black),
+                    _ => ui.c.label_centre(120, 150, 224, s.working, &UI, Ink::Black),
                 }
                 let mut bar = ui.bar();
                 if matches!(state, BackupState::Failed(_)) && bar.left(Button::new(s.back).enter()) {

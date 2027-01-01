@@ -7,7 +7,7 @@
 use crate::font::Font;
 use crate::geom::Rect;
 use crate::image::Image;
-use crate::surface::{Sideways, Surface, Told};
+use crate::surface::{Extent, Sideways, Surface, Told};
 use core::ops::Range;
 
 /// Black or white.
@@ -282,6 +282,24 @@ impl<'a> Canvas<'a> {
     pub fn label_centre(&mut self, x: i32, y: i32, w: i32, s: &str, font: &'static Font, ink: Ink) {
         let face = self.whole_face(font, s, w);
         self.text_centre(x, y - (face.cap - font.cap) / 2, s, face, ink);
+    }
+
+    /// Two texts on one line, at its left and its right end: both large, or one
+    /// of them, or none, as there is room. Only the left one is ever shortened.
+    pub fn label_ends(
+        &mut self,
+        (from, to): (i32, i32),
+        y: i32,
+        [left, right]: [&str; 2],
+        [a, b]: [&'static Font; 2],
+        ink: Ink,
+    ) {
+        const APART: i32 = 10;
+        let whole = |a: &Font, b: &Font| a.width(left) + APART + b.width(right) <= to - from;
+        let pairs = [(self.face(a), self.face(b)), (self.face(a), b), (a, self.face(b))];
+        let (f, g) = pairs.into_iter().find(|p| whole(p.0, p.1)).unwrap_or((a, b));
+        let end = self.text_right(to, y + (a.cap - g.cap) / 2, right, g, ink);
+        self.text_fit(from, y - (f.cap - a.cap) / 2, end - APART - from, left, f, ink);
     }
 
     /// The area that can be drawn on, in this canvas's coordinates.
@@ -642,6 +660,20 @@ impl<'a> Canvas<'a> {
         self.tell(at, |at| Told::Line { at, text, number, here });
     }
 
+    /// Tells it that `area` shows a part of `all` pixels, from `first` on. `row`
+    /// is the height of a row, or 0 for a text.
+    pub fn tell_part(&mut self, area: Rect, row: i32, first: i32, all: i32) {
+        let (is_top, is_end) = (first <= 0, first + area.h / row.max(1) * row.max(1) >= all);
+        self.tell(area, |at| Told::View { at, part: Extent { group: 0, first, row, across: 1, is_top, is_end } });
+    }
+
+    /// The same for page `page` of `pages`, which are turned as a whole.
+    pub fn tell_page(&mut self, area: Rect, page: i32, pages: i32) {
+        // No line of a page is on the next one.
+        let (first, is_top, is_end) = (page.saturating_mul(area.h), page <= 1, page >= pages);
+        self.tell(area, |at| Told::View { at, part: Extent { group: 0, first, row: 0, across: 1, is_top, is_end } });
+    }
+
     /// Draws a password or a code. A screen reader only says that it is there.
     pub fn secret(&mut self, x: i32, y: i32, s: &str, font: &Font, ink: Ink) -> i32 {
         let end = self.quiet_text(x, y, s, font, ink);
@@ -697,6 +729,29 @@ impl<'a> Canvas<'a> {
             y += lead;
         }
         y
+    }
+
+    /// The same in the size that the owner wants, if the large one ends above
+    /// `bottom`. `lead` is for the normal size.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prose(
+        &mut self,
+        (x, y): (i32, i32),
+        w: i32,
+        lead: i32,
+        s: &str,
+        font: &'static Font,
+        ink: Ink,
+        bottom: i32,
+    ) -> i32 {
+        let (face, wide) = (self.face(font), lead + self.face(font).cap - font.cap);
+        // What hangs down from the last line has to be above it too.
+        let end = |n: usize| y + wide * (n as i32 - 1) + face.cap + 3;
+        if self.large && end(face.lines(s, w).count()) <= bottom {
+            self.paragraph(x, y, w, wide, s, face, ink)
+        } else {
+            self.paragraph(x, y, w, lead, s, font, ink)
+        }
     }
 }
 

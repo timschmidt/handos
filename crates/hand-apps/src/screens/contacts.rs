@@ -92,7 +92,9 @@ impl Screen for Contacts {
                 c.image(x, y + 6, &icons::STATUS_MESH, ink);
                 x
             } else {
-                c.label_right(222, y + 8, 80, &p.reach, &SMALL, ink)
+                // The number is large only if the name stays as it can be.
+                let name = c.face(&UI).width(&p.name) + if p.star { STAR } else { 0 };
+                c.label_right(222, y + 8, 198 - name, &p.reach, &SMALL, ink)
             };
             let room = if c.is_large() { left - 16 } else { 130 };
             // The star keeps its place beside a name of any length.
@@ -113,7 +115,7 @@ impl Screen for Contacts {
             ui.empty(&icons::APP_CONTACTS, s.nobody, if self.look_up.is_empty() { "" } else { s.nobody_why }, None);
         }
         ui.c.hline(0, area.bottom(), CONTENT.w);
-        ui.c.text(8, area.bottom() + 21, s.look_up, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, area.bottom() + 21, 52, s.look_up, &SMALL_BOLD, Ink::Black);
         let mut nav = Nav::Stay;
         if let Some(p) = open.and_then(|i| cx.sys.contact_row(i)) {
             nav = private::open(cx, Record::Contact, p.id, Id::ContactCard);

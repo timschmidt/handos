@@ -55,7 +55,7 @@ use hand_system::remote::{Paper, Remote, Session, Wish};
 use hand_system::rune::{self, Arrival};
 use hand_system::talk::{self, Bag, Letters, Mail, Talk};
 use hand_system::updates::{self, Updates};
-use hand_system::{Joined, Work, ssh};
+use hand_system::{Joined, Work, ssh, wall};
 use hand_ui::Str;
 use hand_update::Device;
 use hand_vault::Block;
@@ -95,6 +95,8 @@ pub struct Disk {
     pub slot: Flash,
     /// The battery's last week.
     pub past: Flash,
+    /// The picture on the lock page.
+    pub wall: Flash,
 }
 
 impl Default for Disk {
@@ -119,6 +121,7 @@ impl Disk {
             networks: small(),
             slot: Flash::new(SLOT),
             past: small(),
+            wall: Flash::new(wall::SIZE),
         }
     }
 
@@ -138,7 +141,7 @@ impl Disk {
 
     /// The store in this file, and the others in files beside it, with
     /// `-messages`, `-lock`, `-settings`, `-hosts`, `-games`, `-keyboards`,
-    /// `-networks`, `-slot` and `-past` behind its name.
+    /// `-networks`, `-slot`, `-past` and `-wall` behind its name.
     ///
     /// # Errors
     /// Those of the files.
@@ -159,6 +162,7 @@ impl Disk {
             networks: beside("-networks", kept::SIZE)?,
             slot: beside("-slot", SLOT)?,
             past: beside("-past", kept::SIZE)?,
+            wall: beside("-wall", wall::SIZE)?,
         })
     }
 }
@@ -1234,6 +1238,7 @@ fn build<R: Outside>(
     );
     all.next_list.set_slots(keep(|| [Slot::NEW; SLOTS])?);
     all.load();
+    all.open_wall(disk.wall);
     if bluetooth {
         all.open_keyboards(disk.keyboards).map_err(|e| format!("the keyboards cannot be used: {e:?}"))?;
     }

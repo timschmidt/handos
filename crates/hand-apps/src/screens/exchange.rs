@@ -8,7 +8,7 @@ use super::vault::closed;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::services::{ExchangeState, Feature, Handed, Intake, Lock, Part, Recipe, Record, SHORTEST_PASSWORD};
 use hand_ui::font::{HEAD, SMALL, UI, UI_BOLD};
-use hand_ui::{Button, Edit, Ink, Menu, Rect, SCREEN, Str, Ui, icons, text};
+use hand_ui::{BAR_TOP, Button, Edit, Ink, Menu, Rect, SCREEN, Str, Ui, icons, text};
 
 /// Below the name of what it is about.
 const RULE: i32 = 84;
@@ -16,7 +16,7 @@ const RULE: i32 = 84;
 /// Why it did not work.
 fn refused(ui: &mut Ui<'_>, why: &str) {
     ui.c.image(8, 40, &icons::ALERT, Ink::Black);
-    ui.c.paragraph(32, 40, 200, 16, why, &UI, Ink::Black);
+    ui.c.prose((32, 40), 200, 16, why, &UI, Ink::Black, BAR_TOP);
 }
 
 /// "212 events, 3 tasks"
@@ -40,7 +40,7 @@ struct Password {
 
 impl Password {
     fn field(&mut self, ui: &mut Ui<'_>, cx: &Cx<'_>, y: i32) {
-        ui.c.text(8, y, cx.s.vault_password, &SMALL, Ink::Black);
+        ui.c.label(8, y, 224, cx.s.vault_password, &SMALL, Ink::Black);
         ui.autofocus().secret_field(Rect::new(8, y + 14, 224, 26), &mut self.edit, &mut self.text, "");
     }
 
@@ -66,23 +66,24 @@ impl TakeIn {
     fn found(ui: &mut Ui<'_>, cx: &Cx<'_>, x: &Intake, done: bool) {
         let s = cx.s;
         ui.c.text_fit(8, 32, 224, if done { s.import_done } else { &x.name }, &HEAD, Ink::Black);
-        ui.c.paragraph(8, 54, 224, 13, &what_it_has(cx, x), &SMALL, Ink::Black);
+        ui.c.prose((8, 54), 224, 13, &what_it_has(cx, x), &SMALL, Ink::Black, RULE);
         ui.c.hline(0, RULE, SCREEN.w);
         let mut y = RULE + 10;
         for (n, name) in [x.new, x.newer, x.same, x.kept, x.left, x.locked].into_iter().zip(s.import_rows) {
             if n > 0 {
-                ui.c.text(8, y, name, &UI, Ink::Black);
-                ui.c.text_right(232, y, &text!("{n}") as &Str<8>, &UI_BOLD, Ink::Black);
+                ui.c.label(8, y, 176, name, &UI, Ink::Black);
+                ui.c.label_right(232, y, 60, &text!("{n}") as &Str<8>, &UI_BOLD, Ink::Black);
                 y += 20;
             }
         }
         y += 6;
         if !done {
             let words = if x.brings() { s.import_why } else { s.import_nothing };
-            y = ui.c.paragraph(8, y, 224, 13, words, &SMALL, Ink::Black);
+            let bottom = if x.cut > 0 { y } else { BAR_TOP };
+            y = ui.c.prose((8, y), 224, 13, words, &SMALL, Ink::Black, bottom);
         }
         if x.cut > 0 {
-            ui.c.paragraph(8, y + 4, 224, 13, s.import_cut, &SMALL, Ink::Black);
+            ui.c.prose((8, y + 4), 224, 13, s.import_cut, &SMALL, Ink::Black, BAR_TOP);
         }
     }
 }
@@ -112,7 +113,7 @@ impl Screen for TakeIn {
                 ui.c.text_fit(8, 32, 224, name, &HEAD, Ink::Black);
                 ui.c.hline(0, RULE, SCREEN.w);
                 let words = if *wrong { s.vault_wrong } else { s.vault_in };
-                let y = ui.c.paragraph(8, RULE + 10, 224, 16, words, &UI, Ink::Black);
+                let y = ui.c.prose((8, RULE + 10), 224, 16, words, &UI, Ink::Black, BAR_TOP - 52);
                 self.password.field(ui, cx, y + 10);
                 asks = true;
             }
@@ -122,7 +123,7 @@ impl Screen for TakeIn {
             }
             // Somebody has locked the device meanwhile.
             _ => {
-                ui.c.paragraph(8, 40, 224, 16, s.import_ended, &UI, Ink::Black);
+                ui.c.prose((8, 40), 224, 16, s.import_ended, &UI, Ink::Black, BAR_TOP);
                 ends = true;
             }
         }
@@ -176,11 +177,11 @@ impl Screen for VaultOut {
             _ => {
                 let count: usize = (0..3).map(|tab| cx.sys.secrets(tab)).sum();
                 ui.c.text(8, 32, s.vault, &HEAD, Ink::Black);
-                ui.c.text(8, 54, &s.count(count, s.entry_counts), &SMALL, Ink::Black);
+                ui.c.label(8, 54, 224, &s.count(count, s.entry_counts), &SMALL, Ink::Black);
                 ui.c.hline(0, RULE, SCREEN.w);
                 let y = ui.c.paragraph(8, RULE + 10, 224, 16, s.vault_out, &UI, Ink::Black);
                 self.password.field(ui, cx, y + 8);
-                ui.c.paragraph(8, y + 56, 224, 16, s.vault_out_why, &UI, Ink::Black);
+                ui.c.prose((8, y + 56), 224, 16, s.vault_out_why, &UI, Ink::Black, BAR_TOP);
                 asks = true;
             }
         }
@@ -214,11 +215,11 @@ const WORDS: Recipe = Recipe { words: true, length: 6, capitals: false, digits: 
 /// What was written, and where it is.
 fn written(ui: &mut Ui<'_>, cx: &Cx<'_>, h: &Handed, forms: [&'static str; 2]) {
     ui.c.text(8, 32, cx.s.export_done, &HEAD, Ink::Black);
-    ui.c.text(8, 54, &cx.s.count(h.count.into(), forms), &SMALL, Ink::Black);
+    ui.c.label(8, 54, 224, &cx.s.count(h.count.into(), forms), &SMALL, Ink::Black);
     ui.c.hline(0, RULE, SCREEN.w);
-    let y = ui.c.paragraph(8, RULE + 10, 224, 16, &h.path, &UI, Ink::Black);
+    let y = ui.c.prose((8, RULE + 10), 224, 16, &h.path, &UI, Ink::Black, 200);
     if h.left > 0 {
-        ui.c.paragraph(8, y + 8, 224, 16, &so_many(h.left, cx.s.export_left), &UI, Ink::Black);
+        ui.c.prose((8, y + 8), 224, 16, &so_many(h.left, cx.s.export_left), &UI, Ink::Black, BAR_TOP);
     }
 }
 
@@ -287,14 +288,22 @@ impl Screen for HandOut {
         };
         if asks {
             ui.c.text(8, 32, s.export_names[self.what], &HEAD, Ink::Black);
-            ui.c.text(8, 54, &s.count(usize::from(count), s.change_counts[self.what]), &SMALL, Ink::Black);
+            ui.c.label(8, 54, 224, &s.count(usize::from(count), s.change_counts[self.what]), &SMALL, Ink::Black);
             ui.c.hline(0, RULE, SCREEN.w);
             let why = if self.table { s.export_table } else { s.export_why[self.what] };
-            let y = ui.c.paragraph(8, RULE + 10, 224, 16, why, &UI, Ink::Black);
-            let y = ui.c.paragraph(8, y + 8, 224, 16, s.export_open, &UI, Ink::Black);
+            let y = ui.c.prose((8, RULE + 10), 224, 16, why, &UI, Ink::Black, 190);
+            let y = ui.c.prose(
+                (8, y + 8),
+                224,
+                16,
+                s.export_open,
+                &UI,
+                Ink::Black,
+                if private > 0 { 244 } else { BAR_TOP },
+            );
             if private > 0 {
                 let words = so_many(private, s.export_private);
-                ui.c.paragraph(8, y + 8, 224, 16, &words, &UI, Ink::Black);
+                ui.c.prose((8, y + 8), 224, 16, &words, &UI, Ink::Black, BAR_TOP);
             }
         }
         let mut bar = ui.bar();

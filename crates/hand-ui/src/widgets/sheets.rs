@@ -131,7 +131,7 @@ impl Ui<'_> {
 }
 
 /// Most items in one menu.
-pub const MENU_MAX: usize = 9;
+pub const MENU_MAX: usize = 10;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Item {
@@ -154,7 +154,7 @@ pub enum Place {
     Corner,
 }
 
-/// A menu's items: at most nine, in up to four groups. More are dropped.
+/// A menu's items: at most ten, in up to four groups. More are dropped.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Menu {
     items: [Item; MENU_MAX],
@@ -413,7 +413,7 @@ impl Banner {
         let old = c.set_clip(Rect::new(0, 0, w, BANNER_H - lag));
         c.fill(Rect::new(0, 0, w, 44), Ink::Black);
         c.image(8, 9, self.icon, Ink::White);
-        let end = c.text_right(w - 8, 9, &self.when, &SMALL, Ink::White) - 8;
+        let end = c.label_right(w - 8, 9, 60, &self.when, &SMALL, Ink::White) - 8;
         c.label(28, 8, end - 28, &self.head, &UI_BOLD, Ink::White);
         c.label(28, 26, w - 36, &self.text, &UI, Ink::White);
         c.fill(Rect::new(0, 44, w, 2), Ink::White);
@@ -492,6 +492,8 @@ impl Ui<'_> {
         }
         self.c.fill(sheet, Ink::White);
         self.c.fill(Rect::new(0, top, screen.w, 2), Ink::Black);
+        // What hangs down from a large letter stays off the frame.
+        let low = i32::from(self.c.is_large());
         for (r, line) in SIGNS.iter().enumerate() {
             for (i, sign) in line.chars().enumerate() {
                 let b = cell(r, i);
@@ -502,7 +504,7 @@ impl Ui<'_> {
                 let mut utf8 = [0; 4];
                 self.c.text_centre(b.x + 11, b.y + 6, sign.encode_utf8(&mut utf8), &HEAD, ink);
                 if let Some(k) = nth(LETTERS[r], i) {
-                    self.c.text_centre(b.x + 11, b.y + 25, k.encode_utf8(&mut utf8), &SMALL, ink);
+                    self.c.label_centre(b.x + 11, b.y + 25 - low, 18, k.encode_utf8(&mut utf8), &SMALL, ink);
                 }
                 if hit.clicked {
                     out = Some(Symbol::Char(sign));
@@ -551,6 +553,7 @@ impl Ui<'_> {
         }
         self.c.fill(Rect::new(0, top, screen.w, bar - top), Ink::White);
         self.c.fill(Rect::new(0, top, screen.w, 2), Ink::Black);
+        let low = i32::from(self.c.is_large());
         for (r, line) in LETTERS.iter().enumerate() {
             for (i, key) in line.chars().enumerate() {
                 let b = Rect::new(left + 24 * i as i32 + 1, top + 6 + 38 * r as i32, 22, 35);
@@ -559,11 +562,11 @@ impl Ui<'_> {
                 let (ink, paper) = if on { (Ink::White, Ink::Black) } else { (Ink::Black, Ink::White) };
                 self.c.card(b, 3, 1, Ink::Black, paper);
                 match sign(key.to_ascii_lowercase()).unwrap_or("") {
-                    "\n" => self.c.text_centre(b.x + 11, b.y + 8, "⏎", &UI_BOLD, ink),
-                    s if s.len() == 2 => _ = self.c.text(b.x + 5, b.y + 5, s, &TERM6, ink),
+                    "\n" => self.c.label_centre(b.x + 11, b.y + 8, 20, "⏎", &UI_BOLD, ink),
+                    s if s.len() == 2 => self.c.label_centre(b.x + 11, b.y + 5, 18, s, &TERM6, ink),
                     s => _ = self.c.text(b.x + 7, b.y + 5, s, &TERM8, ink),
                 }
-                self.c.text_centre(b.x + 11, b.y + 25, key.encode_utf8(&mut [0; 4]), &SMALL, ink);
+                self.c.label_centre(b.x + 11, b.y + 25 - low, 18, key.encode_utf8(&mut [0; 4]), &SMALL, ink);
                 if hit.clicked {
                     out = Some(Sign::Letter(key.to_ascii_lowercase()));
                 }

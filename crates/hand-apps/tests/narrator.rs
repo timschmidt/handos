@@ -4,11 +4,12 @@ use hand_apps::bench::Memory;
 use hand_apps::fake::rune::Desk;
 use hand_apps::scenes::Stage;
 use hand_apps::services::{
-    Computers as _, Device, Flag, Lock, Pairing, Pref, Programs as _, SecretKind, Settings, Vault as _, Wants,
+    Computers as _, Device, Flag, Lock, Messages as _, Pairing, Pref, Programs as _, SecretKind, Settings, Vault as _,
+    Wants,
 };
 use hand_apps::strings::EN;
 use hand_apps::{Id, Narrator, Notice, Slot};
-use hand_ui::{Key, Panel, Rect, Surface, Switch, Told, WORDS};
+use hand_ui::{Key, Panel, Point, Rect, Surface, Switch, Told, WORDS};
 
 struct Listener {
     s: Stage,
@@ -52,6 +53,11 @@ impl Listener {
         let said = self.hear();
         self.s.now += 1000;
         said
+    }
+
+    fn swipe(&mut self, a: (i32, i32), b: (i32, i32)) -> String {
+        self.s.swipe(Point::new(a.0, a.1), Point::new(b.0, b.1));
+        self.hear()
     }
 
     fn open(&mut self, id: Id, arg: u32) -> String {
@@ -509,7 +515,7 @@ impl Surface for Places {
             | Told::Hidden { at, .. }
             | Told::Switch { at, .. }
             | Told::Level { at, .. } => self.said.push(at),
-            Told::Speak { .. } => {}
+            Told::Speak { .. } | Told::View { .. } => {}
         }
     }
 }
@@ -600,4 +606,60 @@ fn a_program_is_said_line_by_line() {
     });
     l.keys(&[Key::Down; 40]);
     assert_eq!(l.keys(&[Key::Down]), "let a41 = 41;");
+}
+
+const UP: [(i32, i32); 2] = [(100, 230), (100, 90)];
+const DOWN: [(i32, i32); 2] = [(100, 90), (100, 230)];
+
+/// Who moves a list with a finger hears where it is now, not every row.
+#[test]
+fn a_finger_hears_what_it_brings_into_sight() {
+    let mut l = Listener::new();
+    l.open(Id::Launcher, 0);
+    assert_eq!(l.swipe(UP[0], UP[1]), "Messages to Habits | end");
+    // It was the end already, and nothing has changed since.
+    assert_eq!(l.swipe(UP[0], UP[1]), "");
+    assert_eq!(l.hear(), "");
+    assert_eq!(l.swipe(DOWN[0], DOWN[1]), "Calendar to Settings | top");
+    // To the next kind of apps, and with the keys as ever: only the focus.
+    let apps = l.swipe((200, 150), (60, 150));
+    assert!(apps.contains(" to ") && !apps.contains("Calendar to Settings"), "{apps}");
+    assert!(!l.keys(&[Key::Down]).contains(" to "));
+    for (id, list, end, top) in [
+        (Id::Settings, 0, "Storage to About | end", "Radios to Storage | top"),
+        (Id::Contacts, 0, "Costa, Marina to Young, Leo | end", "Amsel, Jonas to Tanaka, Yui | top"),
+        (Id::Pictures, 0, "boat.jpg to lamp.png | end", "ridge.jpg to tide.png | top"),
+    ] {
+        l.open(id, list);
+        assert_eq!(l.swipe(UP[0], UP[1]), end);
+        assert_eq!(l.swipe(DOWN[0], DOWN[1]), top);
+    }
+}
+
+/// Of a text it is what was not there before, to read on.
+#[test]
+fn a_finger_reads_on_in_a_text() {
+    let mut l = Listener::new();
+    let first = l.open(Id::Licence, 0);
+    let second = l.swipe(UP[0], UP[1]);
+    assert!(second.len() > 200 && !second.contains("Page 2"), "{second}");
+    assert!(second.split(" | ").all(|line| !first.contains(line)), "{second}");
+    let back = l.swipe(DOWN[0], DOWN[1]);
+    assert!(back.starts_with("MIT License") && back.ends_with(" | top"), "{back}");
+
+    l.open(Id::Conversation, 1);
+    for i in 0..12 {
+        l.s.type_text(&format!("number {i}"));
+        l.s.sys.send(1);
+    }
+    l.hear();
+    let older = l.swipe(DOWN[0], DOWN[1]);
+    assert!(older.contains("number 4") && !older.contains("number 11"), "{older}");
+    let newer = l.swipe(UP[0], UP[1]);
+    assert!(newer.contains("number 11") && newer.ends_with(" | end"), "{newer}");
+    // What arrives meanwhile moves the others, but nobody moved them.
+    l.s.type_text("one more");
+    l.s.sys.send(1);
+    let sent = l.hear();
+    assert!(!sent.contains("number"), "{sent}");
 }

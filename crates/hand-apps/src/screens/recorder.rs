@@ -11,21 +11,28 @@ use hand_ui::{
     BAR_TOP, Button, CONTENT, Ink, Key, ListEvent, ListState, Menu, Rect, Row, Str, Ui, draw_row, icons, text,
 };
 
-/// Plays a recording, where it can be paused and wound.
+/// Plays a recording of the list, where it can be paused and wound.
 fn play_take(cx: &mut Cx<'_>, i: usize) -> Nav {
+    play(cx, |cx| cx.sys.play_take(i))
+}
+
+/// The same with what `begin` begins to play.
+pub(super) fn play(cx: &mut Cx<'_>, begin: impl FnOnce(&mut Cx<'_>) -> bool) -> Nav {
     if !cx.sys.has(Part::Music) {
         cx.toast(if cx.sys.has(Part::Audio) { cx.s.no_player } else { cx.s.no_sound });
         return Nav::Stay;
     }
-    if cx.sys.play_take(i) {
+    if begin(cx) {
         return Nav::Go(Id::Music, 0);
     }
     cx.toast(cx.s.music_faults[MusicFault::Gone as usize]);
     Nav::Stay
 }
 
-fn record(cx: &mut Cx<'_>) {
-    if cx.sys.has(Part::Card) {
+/// Begins to record. False if there is no card for it.
+pub(super) fn record(cx: &mut Cx<'_>) -> bool {
+    let card = cx.sys.has(Part::Card);
+    if card {
         if cx.sys.track().is_some_and(|t| !t.paused) {
             cx.toast(cx.s.music_paused);
         }
@@ -33,6 +40,7 @@ fn record(cx: &mut Cx<'_>) {
     } else {
         cx.toast(cx.s.no_card);
     }
+    card
 }
 
 #[derive(Default)]
@@ -64,21 +72,21 @@ fn running(ui: &mut Ui<'_>, cx: &mut Cx<'_>, r: &Recording) {
         crate::strings::clock((r.seconds / 60) as u16)
     };
     ui.c.text_centre(120, 44, &time, &NUM84, Ink::Black);
-    ui.c.text_centre(120, 116, &text!("{} · {}", r.name, r.format) as &Str<80>, &SMALL, Ink::Black);
+    ui.c.label_centre(120, 116, 232, &text!("{} · {}", r.name, r.format) as &Str<80>, &SMALL, Ink::Black);
     for (i, h) in r.levels.iter().enumerate() {
         let h = i32::from(*h).min(50);
         ui.c.fill(Rect::new(8 + i as i32 * 4, 166 - h / 2, 2, h), Ink::Black);
     }
     ui.c.dots(8, 166, 224, Ink::Black);
-    ui.c.text(8, 200, &left(cx), &SMALL, Ink::Black);
+    ui.c.label(8, 200, 224, &left(cx), &SMALL, Ink::Black);
     // The last three marks.
     for (row, i) in (r.marks.saturating_sub(3)..r.marks).enumerate() {
         let Some((at, words)) = cx.sys.mark(i) else { break };
         let y = 214 + row as i32 * 24;
         ui.c.dots(8, y, 224, Ink::Black);
         ui.c.image(8, y + 4, &icons::STAR, Ink::Black);
-        ui.c.text(30, y + 8, &text!("{:02}:{:02}", at / 60, at % 60) as &Str<8>, &SMALL_BOLD, Ink::Black);
-        ui.c.text_fit(72, y + 8, 160, &words, &UI, Ink::Black);
+        ui.c.label(30, y + 8, 202, &text!("{:02}:{:02}", at / 60, at % 60) as &Str<8>, &SMALL_BOLD, Ink::Black);
+        ui.c.label(72, y + 8, 160, &words, &UI, Ink::Black);
     }
     if !r.paused {
         ui.wake_at(ui.now + 200);
@@ -130,7 +138,7 @@ impl Screen for Recorder {
             draw_row(c, r, &Row::new(&t.name).second(&sub).corner(&cx.when(today, t.at)).bold(), on);
         });
         self.chosen.note(name(cx, self.list.sel()));
-        ui.c.text(8, BAR_TOP - 16, &left(cx), &SMALL, Ink::Black);
+        ui.c.label(8, BAR_TOP - 16, 224, &left(cx), &SMALL, Ink::Black);
         let mut bar = ui.bar();
         if bar.left(Button::new(s.record).icon(&icons::RECORD)) {
             record(cx);
@@ -161,7 +169,7 @@ impl Screen for Recorder {
                 let id = cx.sys.trash_take(i);
                 cx.toast_file(cx.s.take_deleted, id);
             }
-            Message::Command(2) => record(cx),
+            Message::Command(2) => _ = record(cx),
             _ => {}
         }
         Nav::Stay

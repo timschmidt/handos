@@ -154,31 +154,33 @@ impl<L: Loan> Source for OnCard<'_, L> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReadFailed;
 
-/// The packet's fonts as map labels need them.
-pub struct MapFont;
+/// The packet's fonts as map labels need them: normal or large ones.
+pub struct MapFont(pub bool);
 
 impl MapFont {
-    fn font(face: Face) -> &'static Font {
-        match face {
+    fn font(&self, face: Face) -> &'static Font {
+        let font: &'static Font = match face {
             Face::Small => &SMALL,
             Face::Bold => &SMALL_BOLD,
             Face::Large => &UI_BOLD,
-        }
+        };
+        if self.0 { font.larger() } else { font }
     }
 }
 
 impl label::Font for MapFont {
     fn advance(&self, face: Face, c: char) -> i32 {
-        Self::font(face).advance(c)
+        self.font(face).advance(c)
     }
 
     fn rows(&self, face: Face) -> (i32, i32) {
         // How far a letter reaches below the line.
-        (Self::font(face).cap, if face == Face::Large { 3 } else { 2 })
+        let font = self.font(face);
+        (font.cap, if font.cap > SMALL.cap { 3 } else { 2 })
     }
 
     fn pixels(&self, face: Face, c: char, put: &mut dyn FnMut(i32, i32)) {
-        let g = Self::font(face).glyph(c);
+        let g = self.font(face).glyph(c);
         for y in 0..g.h {
             let mut row = g.row(0, y);
             while row != 0 {
@@ -222,12 +224,13 @@ impl Catalog {
     }
 }
 
-/// A picture: tile `x`, `y` of a zoom level.
+/// A picture: tile `x`, `y` of a zoom level, with names in large letters or not.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Place {
     pub zoom: u8,
     pub x: u32,
     pub y: u32,
+    pub large: bool,
 }
 
 /// Work for the [`Painter`].
@@ -340,7 +343,8 @@ impl Painter {
         // Damaged tiles end early and never more than that.
         let tile = on.tile.get(..got)?;
         draw(tile, p.zoom, part, &mut on.picture, &mut on.mask);
-        labels(tile, p.zoom, part, &MapFont).paint_on(&MapFont, &mut on.picture);
+        let font = MapFont(p.large);
+        labels(tile, p.zoom, part, &font).paint_on(&font, &mut on.picture);
         Some(())
     }
 
@@ -496,6 +500,7 @@ struct Wanted {
     zoom: u8,
     x: (i32, i32),
     y: (i32, i32),
+    large: bool,
 }
 
 struct Cache<'m> {
@@ -515,9 +520,9 @@ impl Cache<'_> {
     /// Fills `spare` from the zoom level above or below. False if that is
     /// not there either.
     fn stand_in(&mut self, p: Place) -> bool {
-        let quarter = |i: u32| Place { zoom: p.zoom + 1, x: 2 * p.x + i % 2, y: 2 * p.y + i / 2 };
+        let quarter = |i: u32| Place { zoom: p.zoom + 1, x: 2 * p.x + i % 2, y: 2 * p.y + i / 2, ..p };
         let from = [0, 1, 2, 3].map(|i| self.find(quarter(i)));
-        let up = Place { zoom: p.zoom.saturating_sub(1), x: p.x / 2, y: p.y / 2 };
+        let up = Place { zoom: p.zoom.saturating_sub(1), x: p.x / 2, y: p.y / 2, ..p };
         let up = self.find(up).filter(|_| p.zoom > 0);
         let Some(Pictures { ready, spare }) = self.pictures.as_deref_mut() else { return false };
         if let Some(i) = up {
@@ -675,7 +680,7 @@ impl<'m> Map<'m> {
         };
         let all = (w.y.0 - 1..=w.y.1 + 1).flat_map(|y| (w.x.0 - 1..=w.x.1 + 1).map(move |x| (x, y)));
         let missing = all.filter(|(_, y)| (0..n).contains(y)).filter_map(|(x, y)| {
-            let p = Place { zoom: w.zoom, x: x.rem_euclid(n) as u32, y: y as u32 };
+            let p = Place { zoom: w.zoom, x: x.rem_euclid(n) as u32, y: y as u32, large: w.large };
             (c.find(p).is_none() && self.maps.tile(p).is_some()).then_some((far(x, y), p))
         });
         missing.min_by_key(|m| m.0).map(|m| Job::Picture(m.1))
@@ -815,12 +820,12 @@ impl Maps for Map<'_> {
         let span = |at: i32, len: i32| (at.div_euclid(SIDE), (at + len - 1).div_euclid(SIDE));
         // As `World::pixel`, which the view was made with.
         let zoom = v.zoom.min(MAX_ZOOM);
-        let w = Wanted { zoom, x: span(v.x, v.w), y: span(v.y, v.h) };
+        let w = Wanted { zoom, x: span(v.x, v.w), y: span(v.y, v.h), large: v.large };
         (c.wanted, c.now) = (Some(w), c.now.wrapping_add(1));
         let n = 1i32 << zoom;
         for y in w.y.0.max(0)..=w.y.1.min(n - 1) {
             for x in w.x.0..=w.x.1 {
-                let p = Place { zoom, x: x.rem_euclid(n) as u32, y: y as u32 };
+                let p = Place { zoom, x: x.rem_euclid(n) as u32, y: y as u32, large: v.large };
                 let (dx, dy) = (x * SIDE - v.x, y * SIDE - v.y);
                 if let Some(i) = c.find(p) {
                     if let Some(s) = &mut c.slots[i] {
@@ -1021,8 +1026,8 @@ mod tests {
         let (mut shelf, mut pictures) = (Box::<Shelf>::default(), Box::new(Pictures::NEW));
         let mut map = Map::new(&mut shelf);
         with_a_map(&mut map);
-        let v = MapView { zoom: 6, x: 256, y: 256, w: 256, h: 256 };
-        let place = Place { zoom: 6, x: 1, y: 1 };
+        let v = MapView { zoom: 6, x: 256, y: 256, w: 256, h: 256, large: false };
+        let place = Place { zoom: 6, x: 1, y: 1, large: false };
         let done = Done::Picture(place, &Bitmap([7; MAP_WORDS]));
         let blacks = |map: &Map<'_>| {
             let mut n = 0;
@@ -1056,12 +1061,12 @@ mod tests {
             assert_eq!(map.map_place(), (corner, zoom.min(MAX_ZOOM)));
             for at in [World::default(), corner] {
                 let (x, y) = at.pixel(zoom);
-                let v = MapView { zoom, x: x - 120, y: y - 125, w: 240, h: 250 };
+                let v = MapView { zoom, x: x - 120, y: y - 125, w: 240, h: 250, large: false };
                 let mut pieces = 0;
                 map.draw_map(&v, &mut |_, _, _| pieces += 1);
                 let job = map.next_job();
                 assert!(job.is_none_or(|j| matches!(j, Job::Picture(p) if p.zoom <= MAX_ZOOM)));
-                let place = Place { zoom, x: x as u32 >> 8, y: y as u32 >> 8 };
+                let place = Place { zoom, x: x as u32 >> 8, y: y as u32 >> 8, large: false };
                 assert_eq!(map.maps.tile(place).is_some(), (6..=6 + Part::MAX_DEEPER).contains(&zoom), "{zoom}");
                 map.deliver(&Done::Picture(place, &Bitmap([!0; MAP_WORDS])));
                 map.draw_map(&v, &mut |_, _, _| pieces += 1);

@@ -9,7 +9,7 @@ use crate::screen::{Cx, Message, Nav, Notice, Question, Reply, Resume, Screen};
 use crate::services::{RunState, Standing};
 use crate::workshop::{Flaw, Keyed, Look, Workshop, draw_line, draw_zigzag};
 use hand_edit::{Find, symbol};
-use hand_ui::font::{SMALL, SMALL_BOLD, TERM5, TERM6, UI, UI_BOLD};
+use hand_ui::font::{SMALL, SMALL_BOLD, TERM5, TERM6, TERM8, UI, UI_BOLD};
 use hand_ui::tokens::code as size;
 use hand_ui::tokens::layout::ROW_COMPACT;
 use hand_ui::{
@@ -20,12 +20,33 @@ use hand_ui::{
 /// Where the first letter of the text is.
 const AT: (i32, i32) = (1, CONTENT.y + 3);
 const NORMAL: Look = Look { font: &TERM6, lead: size::LINE, caret: true };
+const LARGE: Look = Look { font: &TERM8, lead: 16, caret: true };
+
+/// How the text looks upright.
+fn upright(ui: &Ui<'_>) -> Look {
+    if ui.c.is_large() { LARGE } else { NORMAL }
+}
+
+/// The rows of `look` in the room of `n` normal ones.
+fn rows(look: Look, n: i32) -> usize {
+    (n * size::LINE / look.lead) as usize
+}
+
+/// The letters in a row of `look`.
+fn columns(look: Look) -> usize {
+    (size::COLUMNS * 6 / look.font.advance('m')) as usize - usize::from(look.lead != size::LINE)
+}
+
 /// Held sideways: smaller letters, and numbers beside the lines.
 const WIDE: Look = Look { font: &TERM5, lead: 10, caret: true };
+/// Where its text begins, and its columns and rows.
 const WIDE_AT: (i32, i32) = (20, 18);
 const WIDE_SIZE: (usize, usize) = (60, 21);
+const WIDE_LARGE: Look = Look { font: &TERM6, lead: 12, caret: true };
+const WIDE_LARGE_AT: (i32, i32) = (25, 18);
+const WIDE_LARGE_SIZE: (usize, usize) = (49, 18);
 /// Rows that the panel with an error leaves.
-const ROWS_ABOVE: usize = 18;
+const ROWS_ABOVE: i32 = 18;
 
 mod command {
     pub const RUN: u16 = 0;
@@ -243,8 +264,10 @@ impl Code {
 
     /// The names that fit what is typed, below the line or above it.
     fn offer(&mut self, ui: &mut Ui<'_>, w: &mut Workshop<'_>, caret: (i32, i32), words: [&str; 2]) {
-        const W: i32 = 190;
-        const LINE: i32 = size::SUGGESTION;
+        let large = ui.c.is_large();
+        let (font, wide) = (upright(ui).font, upright(ui).font.advance('m'));
+        // Three names, and a word on the one that is marked.
+        let [w_all, line_h, foot] = if large { [228, 20, 42] } else { [190, size::SUGGESTION, 36] };
         self.names_at = None;
         if !w.offers() {
             return;
@@ -253,20 +276,21 @@ impl Code {
         let count = w.names.choices().len();
         let first = marked.unwrap_or(0).saturating_sub(2).min(count.saturating_sub(3));
         let shown = (count - first).min(3) as i32;
-        let h = shown * LINE + 36;
-        let top = if caret.1 + 14 + h < BAR_TOP { caret.1 + 14 } else { caret.1 - 4 - h };
+        let h = shown * line_h + foot;
+        let under = upright(ui).lead + 2;
+        let top = if caret.1 + under + h < BAR_TOP { caret.1 + under } else { caret.1 - 4 - h };
         // The names stand below the word that they would replace.
         let word = w.names.word();
         let typed = w.ed.text().parts(word).map(|p| p.chars().count()).iter().sum::<usize>() as i32;
-        let r = Rect::new((caret.0 - 6 * typed - 23).clamp(2, 240 - W - 6), top, W, h);
+        let r = Rect::new((caret.0 - wide * typed - 23).clamp(2, 240 - w_all - 6), top, w_all, h);
         self.names_at = Some((r.x, r.y + 3, first));
-        ui.c.fill(Rect::new(r.x + 2, r.y + 2, W, h), Ink::Black);
+        ui.c.fill(Rect::new(r.x + 2, r.y + 2, w_all, h), Ink::Black);
         ui.c.card(r, 4, 2, Ink::Black, Ink::White);
         let mut help = None;
         for k in 0..shown {
             let i = first + k as usize;
             let Some(c) = w.names.choices().get(i).copied() else { break };
-            let line = Rect::new(r.x + 3, r.y + 3 + k * LINE, W - 6, LINE);
+            let line = Rect::new(r.x + 3, r.y + 3 + k * line_h, w_all - 6, line_h);
             let ink = if marked == Some(i) {
                 ui.c.fill(line, Ink::Black);
                 ui.c.tell(line, Told::Focus);
@@ -279,19 +303,19 @@ impl Code {
             let table = w.table();
             let name = c.name(&w.ed, table, &mut buf);
             let args = c.entry().and_then(|e| table.get(e)).map_or("", |e| e.args);
-            let end = ui.c.text(r.x + 8, line.y + 3, name, &TERM6, ink);
-            ui.c.quiet_text(r.x + 9, line.y + 3, name, &TERM6, ink);
-            ui.c.text_fit(end + 1, line.y + 3, r.x + W - 6 - end, args, &TERM6, ink);
+            let end = ui.c.text(r.x + 8, line.y + 3, name, font, ink);
+            ui.c.quiet_text(r.x + 9, line.y + 3, name, font, ink);
+            ui.c.text_fit(end + 1, line.y + 3, r.x + w_all - 6 - end, args, font, ink);
         }
-        let y = r.y + shown * LINE + 4;
-        ui.c.dots(r.x + 6, y, W - 12, Ink::Black);
+        let y = r.y + shown * line_h + 4;
+        ui.c.dots(r.x + 6, y, w_all - 12, Ink::Black);
         if let Some(i) = help {
-            ui.c.text_fit(r.x + 8, y + 4, W - 16, w.help(i), &SMALL, Ink::Black);
+            ui.c.label(r.x + 8, y + 4, w_all - 16, w.help(i), &SMALL, Ink::Black);
         }
         if marked.is_some() {
-            draw_keycap(&mut ui.c, r.x + 8, y + 14, "⏎", Ink::Black);
-            ui.c.text(r.x + 28, y + 18, words[0], &SMALL, Ink::Black);
-            ui.c.text_right(r.x + W - 8, y + 18, words[1], &SMALL, Ink::Black);
+            draw_keycap(&mut ui.c, r.x + 8, y + foot - 22, "⏎", Ink::Black);
+            ui.c.label(r.x + 28, y + foot - 18, 90, words[0], &SMALL, Ink::Black);
+            ui.c.label_right(r.x + w_all - 8, y + foot - 18, 100, words[1], &SMALL, Ink::Black);
         }
     }
 
@@ -316,32 +340,36 @@ impl Code {
         let (s, name, foreign) = (cx.s, self.name, self.foreign);
         let now = u16::try_from(cx.sys.now().minutes()).unwrap_or(0);
         let time = if cx.sys.knows_time() { cx.figures(now) } else { s.no_time.into() };
+        let large = ui.c.is_large();
+        let (look, at, size) =
+            if large { (WIDE_LARGE, WIDE_LARGE_AT, WIDE_LARGE_SIZE) } else { (WIDE, WIDE_AT, WIDE_SIZE) };
         with(cx, |w| {
-            w.resize(WIDE_SIZE.0, WIDE_SIZE.1);
-            self.point(ui, w, Rect::new(0, 14, 320, 226), WIDE_AT, WIDE);
+            w.resize(size.0, size.1);
+            self.point(ui, w, Rect::new(0, 14, 320, 226), at, look);
             if ui.drawing() {
-                w.draw(&mut ui.c, WIDE_AT, WIDE);
+                w.draw(&mut ui.c, at, look);
                 w.tell(&mut ui.c, Rect::new(0, 14, 320, 226));
                 ui.c.fill(Rect::new(0, 0, 320, 14), Ink::Black);
-                let end = ui.c.text(4, 3, &name, &SMALL_BOLD, Ink::White);
+                let end = ui.c.label(4, 3, 120, &name, &SMALL_BOLD, Ink::White);
                 let (line, col) = w.place();
                 let mut right: Str<64> = text!("{line}:{col}   {}   {time}", s.turns_back);
                 if foreign {
-                    ui.c.text(end, 3, &text!(" · {}", s.is_elsewhere) as &Str<40>, &SMALL, Ink::White);
+                    ui.c.label(end, 3, 230 - end, &text!(" · {}", s.is_elsewhere) as &Str<40>, &SMALL, Ink::White);
                     right = text!("{line}:{col}   {time}");
                 }
-                ui.c.text_right(316, 3, &right, &SMALL, Ink::White);
-                for row in 0..WIDE_SIZE.1 {
+                ui.c.label_right(316, 3, 312 - end, &right, &SMALL, Ink::White);
+                for row in 0..size.1 {
                     // The number stands beside the first row of its line.
                     let Some(b) = w.view.bytes(row) else { break };
                     let line = w.ed.text().line_of(b.start);
                     if w.ed.text().start(line) == b.start {
                         let n: Str<8> = text!("{}", line + 1);
-                        let x = 15 - TERM5.width(&n);
-                        ui.c.quiet_text(x, WIDE_AT.1 + row as i32 * 10, &n, &TERM5, Ink::Black);
+                        let font = ui.c.face_for(&TERM5, &n, at.0 - 4);
+                        let x = at.0 - 5 - font.width(&n);
+                        ui.c.quiet_text(x, at.1 + row as i32 * look.lead, &n, font, Ink::Black);
                     }
                 }
-                ui.c.dots_down(17, 15, 225, Ink::Black);
+                ui.c.dots_down(at.0 - 3, 15, 225, Ink::Black);
             }
             if ui.drawing() && !w.work() {
                 ui.wake_at(ui.now + 1);
@@ -456,26 +484,27 @@ impl Screen for Code {
         }
         let (finding, foreign) = (self.finder.is_some(), self.foreign);
         let covered = self.signs.is_some();
+        let look = upright(ui);
         with(cx, |w| {
             if let Some(c) = typed {
                 w.key(Key::Sign(c).into());
             }
             let flaw = w.flaw_here().map(|(i, f)| (i, *f)).filter(|_| !finding);
-            let rows = match () {
+            let room = match () {
                 () if finding => 16,
                 () if flaw.is_some() => ROWS_ABOVE,
-                () => size::ROWS as usize,
+                () => size::ROWS,
             };
-            w.resize(size::COLUMNS as usize, rows);
+            w.resize(columns(look), rows(look, room));
             self.point_at_names(ui, w);
             let bottom = BAR_TOP - if flaw.is_some() { 36 } else { 20 };
-            self.point(ui, w, Rect::new(0, CONTENT.y, CONTENT.w, bottom - CONTENT.y), AT, NORMAL);
+            self.point(ui, w, Rect::new(0, CONTENT.y, CONTENT.w, bottom - CONTENT.y), AT, look);
             let more = ui.touched(Rect::new(192, bottom, 48, 36)).clicked && flaw.is_some();
             if more {
                 w.next_flaw();
             }
             if ui.drawing() {
-                let caret = w.draw(&mut ui.c, AT, NORMAL);
+                let caret = w.draw(&mut ui.c, AT, look);
                 w.tell(&mut ui.c, Rect::new(0, CONTENT.y, CONTENT.w, bottom - CONTENT.y));
                 if let Some((i, f)) = &flaw {
                     draw_flaw(ui, bottom, f, *i, w.flaws().len(), [s.line, s.of, s.next_error]);
@@ -483,10 +512,11 @@ impl Screen for Code {
                     ui.c.fill(Rect::new(0, bottom, CONTENT.w, 20), Ink::White);
                     ui.c.hline(0, bottom, CONTENT.w);
                     let (line, col) = w.place();
-                    let mut left = ui.c.text(4, bottom + 7, &text!("{line}:{col}") as &Str<16>, &SMALL, Ink::Black);
+                    let mut left =
+                        ui.c.label(4, bottom + 7, 228, &text!("{line}:{col}") as &Str<16>, &SMALL, Ink::Black);
                     if foreign {
                         let whose: Str<40> = text!(" · {}", s.is_elsewhere);
-                        left = ui.c.text(left, bottom + 7, &whose, &SMALL, Ink::Black);
+                        left = ui.c.label(left, bottom + 7, 232 - left, &whose, &SMALL, Ink::Black);
                     }
                     if !w.offers() {
                         w.draw_call(&mut ui.c, 235, bottom + 4, 235 - left - 8, &TERM6);
@@ -617,8 +647,8 @@ fn draw_flaw(ui: &mut Ui<'_>, y: i32, f: &Flaw, i: usize, all: usize, [line, of,
     ui.c.fill(Rect::new(0, y, CONTENT.w, 2), Ink::Black);
     ui.c.image(6, y + 11, &icons::ALERT, Ink::Black);
     let head: Str<32> = text!("{line} {}, {} {of} {all}", f.line + 1, i + 1);
-    ui.c.text(28, y + 8, &head, &SMALL_BOLD, Ink::Black);
-    ui.c.text_fit(28, y + 21, 166, &plain(&f.text), &UI, Ink::Black);
+    ui.c.label(28, y + 8, 166, &head, &SMALL_BOLD, Ink::Black);
+    ui.c.label(28, y + 21, 166, &plain(&f.text), &UI, Ink::Black);
     ui.button(Rect::new(200, y + 6, 37, 26), Button::only(&icons::DOWN, next));
 }
 
@@ -764,8 +794,8 @@ impl Output {
                     c.fill(r, Ink::Black);
                 }
                 let y = r.y;
-                c.text_fit(8, y + 8, 224, &plain(&f.text), &UI_BOLD, ink);
-                c.text_right(20, y + 27, &text!("{}", f.line + 1) as &Str<8>, &SMALL, ink);
+                c.label(8, y + 8, 224, &plain(&f.text), &UI_BOLD, ink);
+                c.label_right(20, y + 27, 18, &text!("{}", f.line + 1) as &Str<8>, &SMALL, ink);
                 let (line, mut buf) = (f.line as usize, [0; 160]);
                 let t = w.ed.text();
                 let end = t.floor(t.end(line).min(t.start(line) + 160));
@@ -774,10 +804,12 @@ impl Output {
                 // 35 letters fit, from the first that is not a space.
                 let shown = code.get(pad..).unwrap_or("");
                 let cut = shown.char_indices().nth(35).map_or(shown.len(), |c| c.0);
-                draw_line(c, 26, y + 25, &shown[..cut], &TERM6, ink);
+                let font = c.face_for(&TERM6, &shown[..cut], 210);
+                let (wide, up) = (font.advance('m'), (font.cap - TERM6.cap) / 2);
+                draw_line(c, 26, y + 25 - up, &shown[..cut], font, ink);
                 let at = f.column as i32 - pad as i32;
                 if (0..35).contains(&at) {
-                    draw_zigzag(c, 26 + at * 6, y + 35, (f.length as i32).min(35 - at) * 6, ink);
+                    draw_zigzag(c, 26 + at * wide, y + 35 + up, (f.length as i32).min(35 - at) * wide, ink);
                 }
                 c.dots(8, r.bottom() - 1, 224, Ink::Black);
             })
@@ -785,7 +817,7 @@ impl Output {
         if count > 0 {
             let y = area.y + HIGH * (count as i32).min(area.h / HIGH);
             if y + 60 < BAR_TOP {
-                ui.c.paragraph(8, y + 14, 224, 13, s.nothing_ran, &SMALL, Ink::Black);
+                ui.c.prose((8, y + 14), 224, 13, s.nothing_ran, &SMALL, Ink::Black, BAR_TOP - 3);
             }
         }
         let mut bar = ui.bar();
@@ -809,19 +841,20 @@ impl Output {
         let s = cx.s;
         let count = if cx.sys.progress().0 == self.id { cx.sys.report().map_or(0, |r| r.lines()) } else { 0 };
         let line = |cx: &Cx<'_>, i: usize| cx.sys.report().and_then(|r| r.line(i)).copied().unwrap_or_default();
-        let event = ui.autofocus().list(area, 16, count, &mut self.list, |c, r, i, on| {
+        let high = if ui.c.is_large() { 18 } else { 16 };
+        let event = ui.autofocus().list(area, high, count, &mut self.list, |c, r, i, on| {
             let p = line(cx, i);
             let ink = if on { Ink::White } else { Ink::Black };
             if on {
                 c.fill(r, Ink::Black);
             }
             if p.line > 0 {
-                c.text_right(22, r.y + 4, &text!("{}", p.line) as &Str<8>, &SMALL, ink);
+                c.label_right(22, r.y + 4, 20, &text!("{}", p.line) as &Str<8>, &SMALL, ink);
             }
-            c.text_fit(30, r.y + 2, 206, &p.text, &TERM6, ink);
+            c.label(30, r.y + (r.h - 12) / 2, 206, &p.text, &TERM6, ink);
         });
         if count == 0 {
-            ui.c.text(8, area.y + 8, s.nothing_printed, &SMALL, Ink::Black);
+            ui.c.label(8, area.y + 8, 224, s.nothing_printed, &SMALL, Ink::Black);
         }
         let at = line(cx, self.list.sel());
         let mut bar = ui.bar();
@@ -841,25 +874,26 @@ impl Output {
 
     /// The program above what it printed, with the line of the marked output.
     fn beside(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> i32 {
-        const ROWS: usize = 12;
+        const ROWS: i32 = 12;
+        let (look, n) = (upright(ui), rows(upright(ui), ROWS));
         let i = self.list.sel();
         let line = cx.sys.report().and_then(|r| r.line(i)).map_or(0, |p| p.line);
         with(cx, |w| {
-            w.resize(size::COLUMNS as usize, ROWS);
+            w.resize(columns(look), n);
             if line > 0 && w.ed.place().0 + 1 != line as usize {
                 w.ed.go_line(line as usize - 1, 0);
             }
             if ui.drawing() {
-                w.draw(&mut ui.c, AT, Look { caret: false, ..NORMAL });
-                for row in (0..ROWS).filter(|_| line > 0) {
+                w.draw(&mut ui.c, AT, Look { caret: false, ..look });
+                for row in (0..n).filter(|_| line > 0) {
                     let Some(b) = w.view.bytes(row) else { break };
                     if w.ed.text().line_of(b.start) + 1 == line as usize {
-                        ui.c.invert(Rect::new(0, AT.1 + row as i32 * size::LINE, CONTENT.w, size::LINE));
+                        ui.c.invert(Rect::new(0, AT.1 + row as i32 * look.lead, CONTENT.w, look.lead));
                     }
                 }
             }
         });
-        AT.1 + ROWS as i32 * size::LINE + 3
+        AT.1 + ROWS * size::LINE + 3
     }
 
     fn console(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
@@ -919,10 +953,14 @@ impl Output {
         }
         // The last lines that fit.
         let top = CONTENT.y + 33;
+        let Look { font, lead, .. } = upright(ui);
+        let wide = font.advance('m');
+        // Letters in a line that was typed, in an error and in what is typed.
+        let [most, most_wrong, typed] = if ui.c.is_large() { [27, 25, 27] } else { [37, 33, 36] };
         let talks = cx.sys.report().map_or(&[][..], |r| r.talks());
         let high = |t: &crate::bench::Talk| {
-            let answer = if t.wrong { pieces(&t.answer, 33).count() } else { 1 };
-            (pieces(&t.line, 37).count() + answer) as i32 * size::LINE + 5
+            let answer = if t.wrong { pieces(&t.answer, most_wrong).count() } else { 1 };
+            (pieces(&t.line, most).count() + answer) as i32 * lead + 5
         };
         let mut from = talks.len();
         let mut all = 0;
@@ -932,32 +970,33 @@ impl Output {
         }
         let mut y = top;
         for t in &talks[from..] {
-            ui.c.text(4, y, ">", &TERM6, Ink::Black);
-            for (i, p) in pieces(&t.line, 37).enumerate() {
-                draw_line(&mut ui.c, if i == 0 { 16 } else { 28 }, y, p, &TERM6, Ink::Black);
-                y += size::LINE;
+            ui.c.text(4, y, ">", font, Ink::Black);
+            for (i, p) in pieces(&t.line, most).enumerate() {
+                draw_line(&mut ui.c, if i == 0 { 16 } else { 16 + 2 * wide }, y, p, font, Ink::Black);
+                y += lead;
             }
             if t.wrong {
                 ui.c.image(14, y, &icons::ALERT, Ink::Black);
-                for p in pieces(&t.answer, 33) {
-                    ui.c.text(36, y + 1, p, &TERM6, Ink::Black);
-                    y += size::LINE;
+                for p in pieces(&t.answer, most_wrong) {
+                    ui.c.text(36, y + 1, p, font, Ink::Black);
+                    y += lead;
                 }
             } else {
-                ui.c.text_fit(16, y, 220, &t.answer, &TERM6, Ink::Black);
-                y += size::LINE;
+                ui.c.text_fit(16, y, 220, &t.answer, font, Ink::Black);
+                y += lead;
             }
             y += 5;
             ui.c.dots(4, y - 3, 232, Ink::Black);
         }
         ui.c.hline(0, BAR_TOP - 24, CONTENT.w);
-        ui.c.text(4, BAR_TOP - 17, ">", &TERM6, Ink::Black);
+        let up = (font.cap - TERM6.cap) / 2;
+        ui.c.text(4, BAR_TOP - 17 - up, ">", font, Ink::Black);
         // A long line shows its end.
         let before = self.line.get(..self.edit.caret()).unwrap_or("").chars().count();
-        let hidden = before.saturating_sub(36);
+        let hidden = before.saturating_sub(typed);
         let start = self.line.char_indices().nth(hidden).map_or(self.line.len(), |c| c.0);
-        draw_line(&mut ui.c, 16, BAR_TOP - 17, &self.line[start..], &TERM6, Ink::Black);
-        ui.c.fill(Rect::new(16 + (before - hidden) as i32 * 6, BAR_TOP - 18, 2, 13), Ink::Black);
+        draw_line(&mut ui.c, 16, BAR_TOP - 17 - up, &self.line[start..], font, Ink::Black);
+        ui.c.fill(Rect::new(16 + (before - hidden) as i32 * wide, BAR_TOP - 18 - up, 2, lead + 1), Ink::Black);
     }
 }
 

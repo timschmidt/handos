@@ -29,7 +29,7 @@ impl Screen for Snippets {
                 }
             });
             go = matches!(event, Some(ListEvent::Open(_)));
-            ui.c.text(8, area.bottom() + 5, s.snippet_how, &SMALL, Ink::Black);
+            ui.c.label(8, area.bottom() + 5, 224, s.snippet_how, &SMALL, Ink::Black);
         }
         let mut bar = ui.bar();
         let insert = Button::new(s.insert);

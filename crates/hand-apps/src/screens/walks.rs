@@ -132,7 +132,7 @@ impl Screen for MapPlaces {
         }
         if !saving.is_empty() {
             ui.c.hline(0, area.bottom(), CONTENT.w);
-            ui.c.text(8, area.bottom() + 6, saving, &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, area.bottom() + 6, 224, saving, &SMALL_BOLD, Ink::Black);
         }
         let mut bar = ui.bar();
         if self.tab == 0 && bar.left(s.new) {
@@ -230,14 +230,14 @@ impl Screen for TrackShow {
                 self.w.draw_way(ui, MAP, |i| cx.sys.shown_point(i));
                 // The day and the time, or what the owner has called it.
                 ui.c.fill(Rect::new(0, MAP.y, SMALL_BOLD.width(&t.name) + 14, 17), Ink::White);
-                ui.c.text(8, MAP.y + 5, &t.name, &SMALL_BOLD, Ink::Black);
+                ui.c.label(8, MAP.y + 5, 224, &t.name, &SMALL_BOLD, Ink::Black);
                 // On the whole, with the pauses left out.
                 let speed = u64::from(t.trip.metres) * 36 / u64::from(t.trip.seconds.max(1));
                 draw_numbers(ui, cx, &t.trip, u16::try_from(speed).unwrap_or(u16::MAX), s.average);
             }
             state => {
                 let why = if state.is_none() { s.reading } else { s.track_unreadable };
-                ui.c.text_centre(120, 140, why, &UI, Ink::Black);
+                ui.c.label_centre(120, 140, 232, why, &UI, Ink::Black);
             }
         }
         if ui.bar().left(Button::only(&icons::TRASH, cx.s.delete)) { self.delete(cx) } else { Nav::Stay }

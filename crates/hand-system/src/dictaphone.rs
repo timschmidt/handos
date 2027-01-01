@@ -328,7 +328,7 @@ impl Recorder for Dictaphone<'_> {
         if self.has_card && self.now.is_none() {
             self.order(Order::Start(self.params));
             // Until the first news from the tape.
-            self.now = Some(Progress::new(self.word, self.params));
+            self.now = Some(Progress::new(self.word, "", self.params));
         }
     }
     fn stop_recording(&mut self) {
@@ -354,6 +354,10 @@ impl Recorder for Dictaphone<'_> {
     fn play_take(&mut self, _: usize) -> bool {
         false
     }
+    /// The same, by its path.
+    fn play_recording(&mut self, _: &str) -> bool {
+        false
+    }
     /// The folder's work, by [`Dictaphone::take_out`].
     fn trash_take(&mut self, _: usize) -> Option<u32> {
         None
@@ -361,7 +365,7 @@ impl Recorder for Dictaphone<'_> {
 }
 
 impl Progress {
-    fn new(name: &str, p: Params) -> Self {
+    fn new(name: &str, file: &str, p: Params) -> Self {
         let kind = match p.format {
             Format::Wav => "WAV",
             Format::Adpcm => "ADPCM",
@@ -369,6 +373,7 @@ impl Progress {
         };
         let shown = Recording {
             name: name.into(),
+            file: file.into(),
             format: hand_ui::text!("{kind} {} kHz", p.rate / 1000),
             seconds: 0,
             paused: false,
@@ -484,7 +489,7 @@ impl<'m> Tape<'m> {
             let mut session = Session::new(config, free, ms, samples, block);
             session.begin(ms, &mut |at, b| put(ring, at, b));
             let name = self::begun(&stem).map_or(stem, |m| hand_ui::text!("{:02}:{:02}", m.minute / 60, m.minute % 60));
-            let progress = Progress::new(&name, p);
+            let progress = Progress::new(&name, &hand_ui::text!("{stem}.{}", p.format.ext()) as &Str<40>, p);
             *running = Some(Running { session, file, stem, progress, peak: (0, 0) });
             return Ok(());
         };

@@ -72,10 +72,10 @@ impl Screen for AddApp {
         ui.title_back(s.add_app);
         ui.c.round(Rect::new(92, CONTENT.y + 9, 56, 62), 5, Ink::Black);
         launcher::draw_tile(&mut ui.c, 104, CONTENT.y + 15, &p, Ink::White);
-        ui.c.text_centre(120, CONTENT.y + 55, &self.name, &SMALL, Ink::White);
+        ui.c.label_centre(120, CONTENT.y + 55, 232, &self.name, &SMALL, Ink::White);
         ui.c.hline(0, CONTENT.y + 82, CONTENT.w);
         let y = CONTENT.y + 92;
-        let label = |ui: &mut Ui<'_>, y: i32, s: &str| ui.c.text(8, y + 9, s, &SMALL_BOLD, Ink::Black);
+        let label = |ui: &mut Ui<'_>, y: i32, s: &str| ui.c.label(8, y + 9, 62, s, &SMALL_BOLD, Ink::Black);
         label(ui, y, s.name);
         ui.autofocus().field(Rect::new(70, y, 162, 26), &mut self.edit, &mut self.name, "");
         label(ui, y + 34, s.icon);
@@ -88,7 +88,7 @@ impl Screen for AddApp {
         }
         label(ui, y + 68, s.category_word);
         let category = s.categories.get(usize::from(p.category)).copied().unwrap_or("");
-        if ui.popup(74, y + 77, category) {
+        if ui.wide_popup(74, y + 77, 158, category) {
             // All is no category of an app.
             super::parts::choose(cx, 1, &s.categories[1..], Some(usize::from(p.category).wrapping_sub(1)));
         }
@@ -96,12 +96,12 @@ impl Screen for AddApp {
         label(ui, y + 98, s.asks_for);
         let count = asks(cx, self.id);
         if count == 0 {
-            ui.c.text(74, y + 106, s.asks_nothing, &UI, Ink::Black);
-            ui.c.paragraph(74, y + 122, 158, 12, s.asks_nothing_why, &SMALL, Ink::Black);
+            ui.c.label(74, y + 106, 158, s.asks_nothing, &UI, Ink::Black);
+            ui.c.prose((74, y + 122), 158, 12, s.asks_nothing_why, &SMALL, Ink::Black, y + 160);
         }
         for i in 0..count.min(4) {
             let Some(a) = cx.sys.access(self.id, i) else { break };
-            ui.c.text_fit(74, y + 106 + 16 * i as i32, 158, words(cx, &a).0, &UI, Ink::Black);
+            ui.c.label(74, y + 106 + 16 * i as i32, 158, words(cx, &a).0, &UI, Ink::Black);
         }
         if nav != Nav::Stay {
             self.store(cx, None);
@@ -348,11 +348,11 @@ impl Screen for IconEdit {
         ui.c.round(Rect::new(46, y, 34, 34), 4, Ink::Black);
         draw_icon(&mut ui.c, 47, y + 1, &self.icon, Ink::White);
         draw_keycap(&mut ui.c, 92, y + 3, "E S D F", Ink::Black);
-        ui.c.text(140, y + 7, s.moves, &SMALL, Ink::Black);
+        ui.c.label(140, y + 7, 92, s.moves, &SMALL, Ink::Black);
         draw_keycap(&mut ui.c, 92, y + 19, s.space_key, Ink::Black);
-        ui.c.text(140, y + 23, s.turns_pixel, &SMALL, Ink::Black);
+        ui.c.label(140, y + 23, 92, s.turns_pixel, &SMALL, Ink::Black);
         let place: Str<8> = text!("{}, {}", self.at.0 + 1, self.at.1 + 1);
-        ui.c.text_right(232, y + 7, &place, &SMALL, Ink::Black);
+        ui.c.label_right(232, y + 7, 224, &place, &SMALL, Ink::Black);
         ui.set_mode(Mode::Keys);
         let mut bar = ui.bar();
         let done = bar.left(s.done);
@@ -435,16 +435,16 @@ impl Screen for AppPage {
         let when = cx.when(today, p.changed);
         let sep = if when.is_empty() { "" } else { " · " };
         let sub: Str<64> = text!("{made} · {lines}{sep}{when}");
-        ui.c.text_fit(50, if came.is_some() { 58 } else { 52 }, 182, &sub, &SMALL, Ink::Black);
+        ui.c.label(50, if came.is_some() { 58 } else { 52 }, 182, &sub, &SMALL, Ink::Black);
         if let Some(c) = &came {
-            ui.c.text_fit(50, 47, 182, &origin(cx, &c.from, &c.way, c.at), &SMALL, Ink::Black);
+            ui.c.label(50, 47, 182, &origin(cx, &c.from, &c.way, c.at), &SMALL, Ink::Black);
         }
         ui.c.hline(0, 70, CONTENT.w);
         let mut nav = Nav::Stay;
         let mut y = ui.section(72, s.it_may) - 1;
         let count = asks(cx, self.id);
         if count == 0 {
-            ui.c.text(8, y + 12, s.asks_nothing, &UI, Ink::Black);
+            ui.c.label(8, y + 12, 224, s.asks_nothing, &UI, Ink::Black);
             y += ROW;
         } else if count > SWITCHES {
             let on = (0..count).filter(|i| cx.sys.access(self.id, *i).is_some_and(|a| a.allowed == Some(true))).count();
@@ -465,16 +465,16 @@ impl Screen for AppPage {
         }
         let y = ui.section(y + 1, s.it_uses);
         let n = cx.sys.needs(self.id);
-        ui.c.text(8, y + 5, s.memory, &UI, Ink::Black);
+        ui.c.label(8, y + 5, 224, s.memory, &UI, Ink::Black);
         draw_progress(&mut ui.c, Rect::new(84, y + 6, 76, 8), n.memory as i32, n.limit.max(1) as i32);
         let tenth = |kb: u32| (kb * 10 + 512) / 1024;
         let half = if tenth(n.limit) % 10 == 0 { Str::<4>::new() } else { text!(".{}", tenth(n.limit) % 10) };
         let (used, limit) = (tenth(n.memory), tenth(n.limit) / 10);
         let of: Str<24> = text!("{}.{} {} {limit}{half} MB", used / 10, used % 10, s.of);
-        ui.c.text_right(232, y + 6, &of, &SMALL, Ink::Black);
-        ui.c.text(8, y + 23, s.saved_data, &UI, Ink::Black);
+        ui.c.label_right(232, y + 6, 224, &of, &SMALL, Ink::Black);
+        ui.c.label(8, y + 23, 224, s.saved_data, &UI, Ink::Black);
         let saved = if n.saved == 0 { s.nothing_word.into() } else { crate::strings::size(n.saved.into()) };
-        ui.c.text_right(232, y + 24, &saved, &SMALL, Ink::Black);
+        ui.c.label_right(232, y + 24, 224, &saved, &SMALL, Ink::Black);
         ui.c.dots(8, y + 38, 224, Ink::Black);
         let row = Rect::new(0, y + 39, CONTENT.w, ROW);
         if ui.row(row, &Row::new(s.in_the_launcher).toggle(p.in_launcher)).clicked {
@@ -598,7 +598,7 @@ fn no_parcel(ui: &mut Ui<'_>, cx: &Cx<'_>) -> Nav {
         Arriving::Nothing => return Nav::Back,
         Arriving::Reading => {
             ui.title_back(s.new_app);
-            ui.c.text(8, CONTENT.y + 12, s.reading, &UI, Ink::Black);
+            ui.c.label(8, CONTENT.y + 12, 224, s.reading, &UI, Ink::Black);
             return Nav::Stay;
         }
         Arriving::Refused(why) => why,
@@ -606,7 +606,7 @@ fn no_parcel(ui: &mut Ui<'_>, cx: &Cx<'_>) -> Nav {
     ui.title_back(s.new_app);
     ui.c.image(8, 33, &icons::ALERT, Ink::Black);
     ui.c.text_fit(32, 32, 200, s.not_taken, &HEAD, Ink::Black);
-    ui.c.paragraph(8, 60, 224, 16, why, &UI, Ink::Black);
+    ui.c.prose((8, 60), 224, 16, why, &UI, Ink::Black, BAR_TOP - 3);
     if ui.bar().left(Button::new(s.back).enter()) { Nav::Back } else { Nav::Stay }
 }
 
@@ -633,15 +633,15 @@ impl Screen for Received {
         if from.file {
             whence = text!("{whence} · {}", crate::strings::size(from.bytes.into()));
         }
-        ui.c.text_fit(50, y, 182, &whence, &SMALL, Ink::Black);
+        ui.c.label(50, y, 182, &whence, &SMALL, Ink::Black);
         if twin {
-            ui.c.text_fit(50, 58, 182, s.same_name, &SMALL_BOLD, Ink::Black);
+            ui.c.label(50, 58, 182, s.same_name, &SMALL_BOLD, Ink::Black);
         }
         ui.c.hline(0, 70, CONTENT.w);
         let mut y = ui.section(72, s.it_can_ask);
         let count = asks(cx, p.id);
         if count == 0 {
-            ui.c.text(32, y + 5, s.asks_nothing, &UI, Ink::Black);
+            ui.c.label(32, y + 5, 200, s.asks_nothing, &UI, Ink::Black);
             y += ROW;
         }
         // The page has room for three; more are told as a number.
@@ -663,13 +663,13 @@ impl Screen for Received {
                     _ => &icons::PERSON,
                 };
                 ui.c.image(8, y + 7, im, Ink::Black);
-                ui.c.text_fit(32, y + 5, 200, what, &UI, Ink::Black);
-                ui.c.text_fit(32, y + 19, 200, &limit, &SMALL, Ink::Black);
+                ui.c.label(32, y + 5, 200, what, &UI, Ink::Black);
+                ui.c.label(32, y + 19, 200, &limit, &SMALL, Ink::Black);
                 y += ROW;
             }
         }
         if count > shown {
-            ui.c.text(32, y + 5, &text!("{} {}", count - shown, s.more_things) as &Str<32>, &UI, Ink::Black);
+            ui.c.label(32, y + 5, 200, &text!("{} {}", count - shown, s.more_things) as &Str<32>, &UI, Ink::Black);
             y += ROW;
         }
         ui.c.dots(8, y, 224, Ink::Black);
@@ -682,11 +682,11 @@ impl Screen for Received {
             Some(t) => text!("{} {host} {t}.", s.together),
             None => text!("{} {host}.", s.talks_only_to),
         };
-        ui.c.paragraph(8, y + 9, 224, 15, &sum, &UI, Ink::Black);
+        ui.c.prose((8, y + 9), 224, 15, &sum, &UI, Ink::Black, y + 43);
         ui.c.hline(0, y + 44, CONTENT.w);
         let [a, b] = s.nobody_checked;
         let lines = s.count(p.lines as usize, s.lines);
-        ui.c.paragraph(8, y + 53, 224, 13, &text!("{a} {lines} {b}") as &Str<256>, &SMALL, Ink::Black);
+        ui.c.prose((8, y + 53), 224, 13, &text!("{a} {lines} {b}") as &Str<256>, &SMALL, Ink::Black, BAR_TOP - 3);
         let mut bar = ui.bar();
         let read = bar.left(Button::new(s.read_it).enter());
         let keep = bar.left(if from.former.is_some() { s.update } else { s.keep });
@@ -999,15 +999,15 @@ impl Screen for Stopped {
         };
         let known = f.line > 0;
         let who: Str<24> = if known { text!("{} {}", s.line, f.line) } else { s.it.into() };
-        ui.c.paragraph(52, 36, 180, 16, &text!("{who} {why} {}", s.saved_is_kept) as &Str<200>, &UI, Ink::Black);
+        ui.c.prose((52, 36), 180, 16, &text!("{who} {why} {}", s.saved_is_kept) as &Str<200>, &UI, Ink::Black, 95);
         ui.c.hline(0, 96, CONTENT.w);
         let mut y = 104;
         if known {
             let head: Str<48> = text!("{}, {} {}", p.name, s.line_small, f.line);
-            ui.c.text(8, y, &head, &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, y, 224, &head, &SMALL_BOLD, Ink::Black);
             for (i, code) in f.code.iter().enumerate().filter(|c| f.line as usize + c.0 > 1) {
                 let y = 122 + i as i32 * 15;
-                ui.c.text_right(24, y + 2, &text!("{}", f.line as usize + i - 1) as &Str<8>, &SMALL, Ink::Black);
+                ui.c.label_right(24, y + 2, 16, &text!("{}", f.line as usize + i - 1) as &Str<8>, &SMALL, Ink::Black);
                 draw_line(&mut ui.c, 32, y, code, &TERM6, Ink::Black);
             }
             // As far as the line can be seen.
@@ -1016,16 +1016,16 @@ impl Screen for Stopped {
             ui.c.dots_down(27, 118, 48, Ink::Black);
             y = 178;
         }
-        ui.c.text(8, y, if absent { s.the_reason } else { s.rune_says }, &SMALL_BOLD, Ink::Black);
-        let y = ui.c.paragraph(8, y + 16, 224, 14, &f.text, &TERM6, Ink::Black);
+        ui.c.label(8, y, 224, if absent { s.the_reason } else { s.rune_says }, &SMALL_BOLD, Ink::Black);
+        let y = ui.c.prose((8, y + 16), 224, 14, &f.text, &TERM6, Ink::Black, BAR_TOP - 24);
         if !f.trace.is_empty() && y + 20 < BAR_TOP {
-            ui.c.text_fit(8, y + 8, 224, f.trace.lines().next().unwrap_or(""), &SMALL, Ink::Black);
+            ui.c.label(8, y + 8, 224, f.trace.lines().next().unwrap_or(""), &SMALL, Ink::Black);
         }
         // Without ever a page, a new program may not know its old data.
         let mut paged = false;
         cx.sys.stage(&mut |session, _, _, _| paged = session.page().is_some());
         if !paged && !absent && cx.sys.needs(self.id).saved > 0 {
-            ui.c.text_fit(8, BAR_TOP - 16, 224, s.maybe_its_data, &SMALL, Ink::Black);
+            ui.c.label(8, BAR_TOP - 16, 224, s.maybe_its_data, &SMALL, Ink::Black);
         }
         let mut bar = ui.bar();
         let edit = bar.left(Button::new(s.edit).enter());

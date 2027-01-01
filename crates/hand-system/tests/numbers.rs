@@ -63,7 +63,7 @@ fn memory_is_as_stated() {
         ("the next list", size_of::<[Slot; SLOTS]>(), 80),
         ("books", size_of::<Desk>(), 61),
         ("pictures", size_of::<Roll>(), 95),
-        ("Darkroom", size_of::<Darkroom>(), 390),
+        ("Darkroom", size_of::<Darkroom>(), 465),
         ("recordings", size_of::<Takes>(), 38),
         ("Tape", size_of::<Tape<'_>>(), 3),
         ("Gallery", size_of::<Gallery<'_>>(), 2),
@@ -108,9 +108,16 @@ fn noise_does_no_harm() {
         bytes.iter_mut().filter(|b| **b > 200).for_each(|b| *b = 0x1b);
         bytes.extend(b"\x1b[c\x1b[6n");
         r.feed(&bytes);
-        r.set_wide(i % 7 < 3);
+        r.set_wide(i % 7 < 3, i % 5 < 2);
         r.scroll_console(i % 50 - 25);
         assert!(r.outgoing().len() <= 4096);
+    }
+    // Large letters are fewer, in the same picture.
+    for (wide, large, size) in
+        [(false, false, (40, 21)), (false, true, (30, 15)), (true, false, (80, 28)), (true, true, (53, 18))]
+    {
+        r.set_wide(wide, large);
+        assert_eq!(r.console_size(), size);
     }
     r.sent(usize::MAX);
     assert_eq!(r.outgoing(), b"");

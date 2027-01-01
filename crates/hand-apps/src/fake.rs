@@ -16,7 +16,7 @@ mod tools;
 mod vault;
 
 use crate::services::*;
-use hand_ui::font::{TERM5, TERM6};
+use hand_ui::font::{TERM5, TERM6, TERM8};
 use hand_ui::{Canvas, Ink, Key, Rect, Str, TextBuf, text};
 
 /// A note and what the list needs to know about it.
@@ -81,6 +81,7 @@ pub struct Fake {
     /// The other session.
     beside: Option<(SessionRow, Link)>,
     wide: bool,
+    large: bool,
     /// Without gaps.
     snippets: [Option<Snippet>; SNIPPETS],
     trashed_snippet: Option<(usize, Snippet)>,
@@ -309,6 +310,7 @@ impl Fake {
                 all.get(i).map(|l| (*l).into())
             }),
             trashed_snippet: None,
+            large: false,
             scrolled: 0,
             marked: None,
             hosts: HOSTS.map(|h| h.map(form)),
@@ -858,14 +860,19 @@ impl Console for Fake {
             _ => self.host.as_str().into(),
         }
     }
-    fn set_wide(&mut self, wide: bool) {
-        self.wide = wide;
+    fn set_wide(&mut self, wide: bool, large: bool) {
+        (self.wide, self.large) = (wide, large);
     }
     fn set_columns(&mut self, i: usize) {
         self.set_pref(Pref::TermColumns, i as i32);
     }
     fn console_size(&self) -> (usize, usize) {
-        if self.wide { (64, 27) } else { [(40, 21), (30, 15), (48, 31)][self.pref(Pref::TermColumns) as usize] }
+        match (self.wide, self.large, self.pref(Pref::TermColumns)) {
+            (true, false, _) => (64, 27),
+            (true, true, _) => (53, 18),
+            (false, true, 0) => (30, 15),
+            (false, _, i) => [(40, 21), (30, 15), (48, 31)][i as usize],
+        }
     }
     fn snippet(&self, i: usize) -> Option<Snippet> {
         *self.snippets.get(i)?
@@ -887,14 +894,19 @@ impl Console for Fake {
         if self.wide {
             return draw_htop(c, y + 2);
         }
-        for (i, line) in CONSOLE.iter().enumerate() {
-            let end = c.quiet_text(0, y + 12 * i as i32, line, &TERM6, Ink::Black);
+        // With large letters the end of it, and no more than fits of a line.
+        let (font, w, h, rows) = if self.large { (&TERM8, 8, 16, 15) } else { (&TERM6, 6, 12, CONSOLE.len()) };
+        let hidden = CONSOLE.len().saturating_sub(rows);
+        for (i, line) in CONSOLE.iter().enumerate().skip(hidden) {
+            let y = y - h * hidden as i32;
+            let cut = line.char_indices().nth(self.console_size().0).map_or(line.len(), |c| c.0);
+            let end = c.quiet_text(0, y + h * i as i32, &line[..cut], font, Ink::Black);
             let last = i + 1 == CONSOLE.len();
             let text: Str<160> = hand_ui::text!("{line}{}", if last { self.typed.as_str() } else { "" });
-            c.tell_line(Rect::new(0, y + 12 * i as i32, 240, 12), &text, i as u64, last);
+            c.tell_line(Rect::new(0, y + h * i as i32, 240, h), &text, i as u64, last);
             if last {
-                let end = c.quiet_text(end, y + 12 * i as i32, &self.typed, &TERM6, Ink::Black);
-                c.fill(Rect::new(end, y + 12 * i as i32, 6, 12), Ink::Black);
+                let end = c.quiet_text(end, y + h * i as i32, &self.typed, font, Ink::Black);
+                c.fill(Rect::new(end, y + h * i as i32, w, h), Ink::Black);
             }
         }
     }

@@ -10,7 +10,7 @@ use crate::screen::Notice;
 use crate::services::{
     Age, Agenda, AreaPlan, BackupState, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection,
     Console as _, Cycle, Delivery, Drawer, Errand, ExchangeState, FarFiles, FarNews, Field, Finding, Incoming, Intake,
-    KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post, Pref, Receiving, Record,
+    KeyboardStep, KeyboardTrouble, Look, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post, Pref, Receiving, Record,
     Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested, Times,
     Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
 };
@@ -47,13 +47,18 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 272] = [
+pub static SCENES: [(&str, Scene); 279] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
         s.keys(&[Key::Right, Key::Right, Key::Right, Key::Down]);
     }),
     ("03-lock", |s| {
+        s.home();
+        s.keys(&[Key::Lock]);
+    }),
+    ("03b-lock-picture", |s| {
+        s.sys.media.on_lock = Some((0, Look::WHOLE));
         s.home();
         s.keys(&[Key::Lock]);
     }),
@@ -344,6 +349,15 @@ pub static SCENES: [(&str, Scene); 272] = [
         s.keys(&[Key::Command('F')]);
         s.type_text("mhz");
         s.keys(&[Key::Enter]);
+        // The caret has stopped blinking.
+        s.now += 6000;
+    }),
+    ("27c-voice-note", |s| {
+        s.open(Id::Notes, 0);
+        s.tap(20, 303);
+        s.keys(&[Key::Command('R')]);
+        s.type_text("Ask for the long bolts");
+        s.keys(&[Key::Command('R'), Key::Up]);
         // The caret has stopped blinking.
         s.now += 6000;
     }),
@@ -812,6 +826,10 @@ pub static SCENES: [(&str, Scene); 272] = [
     ("72b-books", |s| s.open(Id::Books, 0)),
     ("73-pictures", |s| s.open(Id::Picture, 0)),
     ("73b-pictures", |s| s.open(Id::Pictures, 0)),
+    ("73c-picture-near", |s| {
+        s.open(Id::Picture, 0);
+        s.keys(&[Key::Enter]);
+    }),
     ("80-switcher", |s| {
         for (id, arg) in [
             (Id::Terminal, 0),
@@ -961,6 +979,10 @@ pub static SCENES: [(&str, Scene); 272] = [
     ("l06-conversation", |s| s.large("31-conversation")),
     ("l07-sound", |s| s.large("85-sound")),
     ("l08-reader", |s| s.large("72-reader")),
+    ("l09-launcher", |s| s.large("02-launcher")),
+    ("l10-calendar-month", |s| s.large("21-calendar-month")),
+    ("l11-calculator", |s| s.large("60-calculator")),
+    ("l12-terminal", |s| s.large("50-terminal")),
     // The programs of the fake, by their ids: 1 Habits, 2 Tip, 3 Weather,
     // 4 Places, 6 Week, 7 the app from someone else.
     ("r01-projects", |s| s.open(Id::Projects, 0)),

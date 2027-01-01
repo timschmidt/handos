@@ -2,10 +2,12 @@
 
 use super::Id;
 use super::parts::{Chosen, over};
-use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{DateTime, Listing, Moment, PICTURE, THUMB};
+use crate::screen::{Cx, Message, Nav, Question, Resume, Screen};
+use crate::services::{DateTime, Listing, Look, Moment, PICTURE, THUMB};
 use hand_ui::font::{SMALL, UI};
-use hand_ui::{Button, CONTENT, Dir, Gesture, Ink, Key, Menu, Rect, Str, Ui, draw_scrollbar, icons, text};
+use hand_ui::{
+    Button, CONTENT, Dir, Extent, Gesture, Ink, Input, Key, Menu, Rect, Str, Told, Ui, draw_scrollbar, icons, text,
+};
 
 const ACROSS: usize = 3;
 const ROWS: usize = 3;
@@ -99,6 +101,10 @@ impl Screen for Pictures {
         }
         self.chosen.note(name(cx, self.sel));
         if rows > ROWS {
+            let (first, is_end) = (self.top as i32 * CELL_H, self.top + ROWS >= rows);
+            let part = Extent { group: 0, first, row: CELL_H, across: ACROSS as u8, is_top: self.top == 0, is_end };
+            let all = Rect::new(0, CONTENT.y + 6, CONTENT.w, ROWS as i32 * CELL_H);
+            ui.c.tell(all, |at| Told::View { at, part });
             draw_scrollbar(&mut ui.c, CONTENT, self.top as i32, ROWS as i32, rows as i32);
         }
         let mut bar = ui.bar();
@@ -141,11 +147,82 @@ const AREA: Rect = Rect::new(0, CONTENT.y, PICTURE.0, PICTURE.1);
 /// Argument of [`Picture`]: the one that was chosen in Files.
 pub const ASKED: u32 = u32::MAX;
 
+/// How near the keys go: a third to a half more at each press.
+const STEPS: [u16; 9] = [256, 384, 512, 768, 1024, 1536, 2048, 3072, Look::NEAREST];
+/// Dots that an arrow moves a picture by that is larger than the screen.
+const STEP: i32 = 80;
+
+/// Commands of the menu, and the question.
+const DELETE: u16 = 0;
+const NEARER: u16 = 1;
+const FARTHER: u16 = 2;
+const TURN: u16 = 3;
+const TO_LOCK: u16 = 4;
+
 /// One picture. Argument: its place in the list, or [`ASKED`].
 #[derive(Default)]
 pub struct Picture {
     i: usize,
+    look: Look,
+    /// The zoom when two fingers came down.
+    pinch: Option<u16>,
     chosen: Chosen<(Str<48>, Moment)>,
+}
+
+impl Picture {
+    /// By one step, around the middle.
+    fn zoom(&mut self, size: (u32, u32), nearer: bool) {
+        let now = self.look.zoom;
+        let to = match nearer {
+            true => STEPS.into_iter().find(|s| *s > now),
+            false => STEPS.into_iter().rev().find(|s| *s < now),
+        };
+        self.look.zoom_to(to.unwrap_or(now).into(), (PICTURE.0 / 2, PICTURE.1 / 2), size);
+    }
+
+    /// Fingers and keys that change how it is looked at.
+    fn handle(&mut self, ui: &mut Ui<'_>, size: (u32, u32)) {
+        if let Some(Input::Touch(Gesture::PinchEnd | Gesture::Cancel | Gesture::Down(_))) = ui.input() {
+            self.pinch = None;
+        }
+        if let Some(Gesture::Pinch { at, dx, dy, scale }) = ui.gesture(AREA) {
+            ui.take();
+            let from = u32::from(*self.pinch.get_or_insert(self.look.zoom));
+            let mut to = from * scale.clamp(1, 1 << 16) as u32 / 256;
+            if ui.is_calm() {
+                // Few pictures instead of many.
+                to = STEPS.iter().rev().find(|s| u32::from(**s) <= to).map_or(0, |s| u32::from(*s));
+            } else {
+                self.look.shift(dx, dy, size);
+            }
+            self.look.zoom_to(to, (at.x - AREA.x, at.y - AREA.y), size);
+            return;
+        }
+        if self.look.is_near() {
+            if let Some((dx, dy)) = ui.pulled(AREA, None) {
+                self.look.shift(dx, dy, size);
+            }
+            for (k, dx, dy) in [(Key::Left, STEP, 0), (Key::Right, -STEP, 0), (Key::Up, 0, STEP), (Key::Down, 0, -STEP)]
+            {
+                if ui.key(k) {
+                    self.look.shift(dx, dy, size);
+                }
+            }
+        }
+        // Plus and minus stand on O and I, as in Maps.
+        for (letter, sign, nearer) in [('o', '+', true), ('i', '-', false)] {
+            if ui.key(Key::Char(letter)) || ui.key(Key::Char(sign)) {
+                self.zoom(size, nearer);
+            }
+        }
+        if ui.key(Key::Enter) {
+            let to = if self.look.is_near() { Look::WHOLE.zoom } else { 2 * Look::WHOLE.zoom };
+            self.look.zoom_to(to.into(), (PICTURE.0 / 2, PICTURE.1 / 2), size);
+        }
+        if ui.shortcut('r') {
+            self.look.turn_right();
+        }
+    }
 }
 
 impl Screen for Picture {
@@ -170,10 +247,15 @@ impl Screen for Picture {
         let shown = cx.sys.picture_shown(self.i);
         if shown != Some(true) {
             let text = if shown.is_none() { s.opening_picture } else { s.bad_picture };
-            ui.c.text_centre(AREA.w / 2, AREA.y + AREA.h / 2 - 8, text, &UI, Ink::Black);
-        } else if ui.drawing() {
+            ui.c.label_centre(AREA.w / 2, AREA.y + AREA.h / 2 - 8, 60, text, &UI, Ink::Black);
+        } else if let Some(size) = cx.sys.picture_size(self.i) {
+            self.handle(ui, size);
+        }
+        // What two fingers are about to change is not worth reading the file.
+        let sharp = self.pinch.is_none() && cx.sys.look_at_picture(self.i, self.look);
+        if shown == Some(true) && ui.drawing() {
             for y in 0..AREA.h {
-                for (w, bits) in cx.sys.picture_row(self.i, y).into_iter().enumerate() {
+                for (w, bits) in cx.sys.picture_row(self.i, self.look, y).into_iter().enumerate() {
                     ui.c.bits(w as i32 * 32, AREA.y + y, bits, u32::MAX);
                 }
             }
@@ -184,10 +266,16 @@ impl Screen for Picture {
             let at: Str<40> = text!(" · {} {}, {}", s.day_month(p.at.day), t.year, cx.clock(p.at.minute));
             line.push_str(&at);
         }
-        ui.c.text(8, AREA.bottom() + 10, &line, &SMALL, Ink::Black);
+        ui.c.label(8, AREA.bottom() + 10, 224, &line, &SMALL, Ink::Black);
+        if self.look.is_near() {
+            let (whole, tenth) = (self.look.zoom / 256, self.look.zoom % 256 * 10 / 256);
+            let more = if sharp { "" } else { " …" };
+            let near: Str<16> = text!("{whole}.{tenth} ×{more}");
+            ui.c.label_right(232, AREA.bottom() + 10, 224, &near, &SMALL, Ink::Black);
+        }
         let mut by = match ui.gesture(AREA) {
-            Some(Gesture::Drop { swipe: Some(Dir::Left), .. }) => 1,
-            Some(Gesture::Drop { swipe: Some(Dir::Right), .. }) => -1,
+            Some(Gesture::Drop { swipe: Some(Dir::Left), .. }) if !self.look.is_near() => 1,
+            Some(Gesture::Drop { swipe: Some(Dir::Right), .. }) if !self.look.is_near() => -1,
             _ => 0,
         };
         if by != 0 {
@@ -205,12 +293,15 @@ impl Screen for Picture {
             by = 1;
         }
         if bar.left(Button::only(&icons::TRASH, cx.s.delete)) {
-            return self.message(cx, Message::Command(0));
+            return self.message(cx, Message::Command(DELETE));
         }
         if cx.planned() {
             _ = bar.right(Button::new(s.send).icon(&icons::SHARE));
         }
-        self.i = self.i.saturating_add_signed(by).min(count.saturating_sub(1));
+        let to = self.i.saturating_add_signed(by).min(count.saturating_sub(1));
+        if to != self.i {
+            (self.i, self.look) = (to, Look::WHOLE);
+        }
         self.chosen.note(name(cx, self.i));
         Nav::Stay
     }
@@ -220,28 +311,57 @@ impl Screen for Picture {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        if cx.sys.picture(self.i).is_some() {
-            m.item(cx.s.delete, 'T', 0);
+        let s = cx.s;
+        if cx.sys.picture(self.i).is_none() {
+            return;
         }
+        if cx.sys.picture_shown(self.i) == Some(true) {
+            m.item(s.nearer, 'O', NEARER).item(s.farther, 'I', FARTHER).item(s.turn_picture, 'R', TURN).group();
+            if cx.sys.look_at_picture(self.i, self.look) {
+                m.item(s.to_lock_screen, 'L', TO_LOCK);
+            }
+        }
+        m.group().item(s.delete, 'T', DELETE);
     }
 
-    /// The next one takes its place; after the last one comes the list.
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
-        if matches!(m, Message::Command(_)) {
-            delete(cx, self.i);
-            if cx.sys.pictures() == 0 {
-                return Nav::Back;
+        let (s, size) = (cx.s, cx.sys.picture_size(self.i));
+        match (m, size) {
+            // The next one takes its place; after the last one comes the list.
+            (Message::Command(DELETE), _) => {
+                delete(cx, self.i);
+                self.look = Look::WHOLE;
+                if cx.sys.pictures() == 0 {
+                    return Nav::Back;
+                }
             }
+            (Message::Command(v @ (NEARER | FARTHER)), Some(size)) => self.zoom(size, v == NEARER),
+            (Message::Command(TURN), _) => self.look.turn_right(),
+            (Message::Command(TO_LOCK), _) => cx.ask(Question {
+                id: TO_LOCK.into(),
+                head: s.lock_picture_head,
+                body: s.lock_picture_ask.into(),
+                icon: Some(&icons::ALERT),
+                yes: s.lock_picture_yes,
+            }),
+            (Message::Confirmed(_), _) => {
+                let done = cx.sys.set_lock_picture(self.i, self.look);
+                cx.toast(if done { s.lock_picture_set } else { s.lock_picture_failed });
+            }
+            _ => {}
         }
         Nav::Stay
     }
 
     fn save(&self) -> Resume {
-        Resume([self.i as u32, 0, 0, 0, 0, 0])
+        let Look { zoom, turn, x, y } = self.look;
+        Resume([self.i as u32, u32::from(zoom) << 8 | u32::from(turn), u32::from(x) << 16 | u32::from(y), 0, 0, 0])
     }
 
     fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
         self.i = r.0[0] as usize;
+        let zoom = ((r.0[1] >> 8) as u16).clamp(Look::WHOLE.zoom, Look::NEAREST);
+        self.look = Look { zoom, turn: r.0[1] as u8 % 4, x: (r.0[2] >> 16) as u16, y: r.0[2] as u16 };
     }
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {

@@ -1,6 +1,6 @@
 //! Pictures are made in borrowed memory, from a card that others use too.
 
-use hand_apps::services::Pictures;
+use hand_apps::services::{Look, Pictures};
 use hand_fs::host::{SparseDisk, blank, block_on};
 use hand_fs::{CacheSlot, FsKind, MountOptions, OpenMode, Volume};
 use hand_system::gallery::{Darkroom, Gallery, Roll};
@@ -89,7 +89,7 @@ fn a_picture_that_is_given_up_can_be_made_again() {
     assert_eq!(block_on(room.develop(&mut Held(&mut card), &job, never)), Some(true));
     g.done(&job, Some(&room));
     assert_eq!((g.picture_shown(0), g.want()), (Some(true), None));
-    let black = |y| (g.picture_row(0, y)[3], g.picture_row(0, y)[4]);
+    let black = |y| (g.picture_row(0, Look::WHOLE, y)[3], g.picture_row(0, Look::WHOLE, y)[4]);
     assert_eq!((black(60), black(200)), ((u32::MAX, u32::MAX), (0, 0)));
 
     // One that cannot be shown leaves nothing of the last one.

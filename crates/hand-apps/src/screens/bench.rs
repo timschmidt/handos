@@ -124,7 +124,7 @@ impl Screen for HardwareTest {
             None if was.found == [Verdict::NotTried; Test::COUNT] => s.never_tested.into(),
             None => Str::new(),
         };
-        ui.c.text(8, CONTENT.y + 5, &line, &SMALL, Ink::Black);
+        ui.c.label(8, CONTENT.y + 5, 224, &line, &SMALL, Ink::Black);
         let area = Rect::new(0, CONTENT.y + 20, CONTENT.w, CONTENT.h - 20);
         let there = Test::ALL.map(|t| is_there(cx.sys, t));
         let event = ui.autofocus().list(area, ROW_COMPACT, Test::COUNT, &mut self.list, |c, r, i, on| {
@@ -332,7 +332,7 @@ impl HardwareStep {
                 c.round(r, 3, Ink::Black);
             }
             let (font, y) = if name.len() > 1 && name.is_ascii() { (&SMALL, 9) } else { (&UI_BOLD, 8) };
-            c.text_centre(r.x + r.w / 2, r.y + y, name, font, if on { Ink::White } else { Ink::Black });
+            c.label_centre(r.x + r.w / 2, r.y + y, r.w - 3, name, font, if on { Ink::White } else { Ink::Black });
         }
     }
 
@@ -420,7 +420,7 @@ impl Screen for HardwareStep {
         if t == Test::Keys && ui.press().is_some() && (self.found.is_none() || core::mem::take(&mut self.last_key)) {
             ui.take();
         }
-        let y = ui.c.paragraph(8, CONTENT.y + 8, 224, 16, s.test_texts[t as usize], &UI, Ink::Black) + 8;
+        let y = ui.c.prose((8, CONTENT.y + 8), 224, 16, s.test_texts[t as usize], &UI, Ink::Black, 150) + 8;
         let mut seen = Finding::default();
         match t {
             Test::Keys => self.keys(&mut ui.c, s),
@@ -437,12 +437,12 @@ impl Screen for HardwareStep {
                 }
             }
         }
-        ui.c.paragraph(8, y, 224, 16, &seen.seen, &UI_BOLD, Ink::Black);
+        ui.c.prose((8, y), 224, 16, &seen.seen, &UI_BOLD, Ink::Black, BAR_TOP - 3);
         let found = self.found;
         let to = self.buttons(ui, cx);
         if let Some(good) = found {
             let word = s.verdicts[if good { Verdict::Passed } else { Verdict::Failed } as usize];
-            ui.c.text_right(232, BAR_TOP + 13, word, &UI_BOLD, Ink::Black);
+            ui.c.label_right(232, BAR_TOP + 13, 90, word, &UI_BOLD, Ink::Black);
         }
         to
     }

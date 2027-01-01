@@ -10,7 +10,7 @@ use hand_reference::{Entry, Id as Page, Kind, LineKind, Measure, Reference as Bo
 use hand_ui::font::{Font, HEAD, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
-    Button, CONTENT, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Mode, Rect, Row, Str, TEXT_ROOM, Ui,
+    BAR_TOP, Button, CONTENT, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Mode, Rect, Row, Str, TEXT_ROOM, Ui,
     draw_row, draw_scrollbar, icons, text,
 };
 
@@ -97,7 +97,7 @@ impl Screen for Reference {
         let (s, book) = (cx.s, cx.sys.reference());
         ui.title_back(s.reference);
         if book.is_empty() {
-            ui.c.paragraph(8, CONTENT.y + 8, 224, 15, s.no_reference, &UI, Ink::Black);
+            ui.c.prose((8, CONTENT.y + 8), 224, 15, s.no_reference, &UI, Ink::Black, BAR_TOP - 3);
             return Nav::Stay;
         }
         // The field takes letters; the arrows are for the list.
@@ -139,7 +139,7 @@ impl Screen for Reference {
             }
         });
         if searching && count == 0 {
-            ui.c.text(8, area.y + 10, s.nothing_found, &UI, Ink::Black);
+            ui.c.label(8, area.y + 10, 224, s.nothing_found, &UI, Ink::Black);
         }
         let mut bar = ui.bar();
         let go = bar.left(Button::new(s.open).enter());
@@ -227,22 +227,26 @@ impl Screen for RefModule {
 }
 
 /// Columns and letters of a page.
-struct Letters;
+#[derive(Clone, Copy)]
+struct Letters {
+    large: bool,
+}
 
 impl Letters {
-    fn font(kind: LineKind, style: Style) -> &'static Font {
-        match (kind, style) {
+    fn font(self, kind: LineKind, style: Style) -> &'static Font {
+        let font: &'static Font = match (kind, style) {
             (LineKind::Heading, _) => &HEAD,
             (LineKind::Code | LineKind::Output | LineKind::Declaration, _) | (_, Style::Code) => &TERM6,
             (LineKind::See, _) => &SMALL,
             (_, Style::Bold) => &UI_BOLD,
             _ => &UI,
-        }
+        };
+        if self.large { font.larger() } else { font }
     }
 
     /// The left edge, and the way to the next row.
-    fn place(kind: LineKind) -> (i32, i32) {
-        match kind {
+    fn place(self, kind: LineKind) -> (i32, i32) {
+        let (x, lead) = match kind {
             LineKind::Heading => (8, 22),
             LineKind::Code => (14, 12),
             LineKind::Output => (50, 12),
@@ -250,7 +254,9 @@ impl Letters {
             LineKind::Item => (18, 15),
             LineKind::See => (32, 13),
             LineKind::Text | LineKind::Note => (8, 15),
-        }
+        };
+        let more = if self.large && kind != LineKind::Heading { 4 } else { 0 };
+        (x, lead + more)
     }
 }
 
@@ -258,11 +264,15 @@ impl Measure for Letters {
     fn width(&self, kind: LineKind) -> i32 {
         // The bar at the right keeps its place, and so does the hook before
         // the rest of a long line of code.
-        if kind == LineKind::Code { 35 * 6 } else { 234 - Self::place(kind).0 }
+        match kind {
+            LineKind::Code if self.large => 26 * 8,
+            LineKind::Code => 35 * 6,
+            _ => 234 - self.place(kind).0,
+        }
     }
 
     fn advance(&self, kind: LineKind, style: Style, c: char) -> i32 {
-        Self::font(kind, style).advance(c)
+        self.font(kind, style).advance(c)
     }
 }
 
@@ -286,6 +296,9 @@ impl RefPage {
     /// Goes through the page, and draws it if `ui` draws.
     fn page(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
         let s = cx.s;
+        let letters = Letters { large: ui.c.is_large() };
+        // How much deeper a line is.
+        let deep = if letters.large { 4 } else { 0 };
         cx.sys.workshop(&mut |w| {
             let Ok(page) = w.book().page(Page(self.id as u16), &mut w.memory) else { return };
             let mut y = CONTENT.y + 8 - self.top;
@@ -293,8 +306,8 @@ impl RefPage {
             let mut links = 0;
             self.links = [None; LINKS];
             ui.c.clipped(CONTENT, |c| {
-                for r in page.rows(Letters) {
-                    let (x, lead) = Letters::place(r.kind);
+                for r in page.rows(letters) {
+                    let (x, lead) = letters.place(r.kind);
                     // Space where one line ends and the next is of another
                     // kind, or is a paragraph of its own.
                     let close = matches!(r.kind, LineKind::Code | LineKind::Output);
@@ -303,15 +316,15 @@ impl RefPage {
                     }
                     if r.first && last != Some(r.kind) {
                         match r.kind {
-                            LineKind::Output => _ = c.text(8, y + 2, s.prints, &SMALL_BOLD, Ink::Black),
-                            LineKind::See => _ = c.text(8, y, s.see, &SMALL_BOLD, Ink::Black),
+                            LineKind::Output => _ = c.label(8, y + 2 + deep / 2, 40, s.prints, &SMALL_BOLD, Ink::Black),
+                            LineKind::See => _ = c.label(8, y + deep / 4, 22, s.see, &SMALL_BOLD, Ink::Black),
                             _ => {}
                         }
                     }
                     last = Some(r.kind);
                     match r.kind {
                         LineKind::Code => c.fill(Rect::new(8, y - 1, 1, lead), Ink::Black),
-                        LineKind::Item if r.first => c.fill(Rect::new(10, y + 3, 3, 3), Ink::Black),
+                        LineKind::Item if r.first => c.fill(Rect::new(10, y + 3 + deep / 2, 3, 3), Ink::Black),
                         _ => {}
                     }
                     let mut at = x;
@@ -319,22 +332,24 @@ impl RefPage {
                         // The name is bold: struck twice.
                         let line = r.spans().next().map_or("", |s| s.text);
                         let end = line.find('(').unwrap_or(line.len());
-                        c.text(x + 1, y, line.get(..end).unwrap_or(""), &TERM6, Ink::Black);
+                        let font = letters.font(r.kind, Style::Code);
+                        c.text(x + 1, y, line.get(..end).unwrap_or(""), font, Ink::Black);
                     }
                     if r.kind == LineKind::Code && !r.first {
                         c.polyline([(x + 1, y + 2), (x + 1, y + 6), (x + 4, y + 6)], 1, Ink::Black);
                         at += 6;
                     }
                     for span in r.spans() {
-                        let font = Letters::font(r.kind, span.look.style);
+                        let font = letters.font(r.kind, span.look.style);
+                        let code = letters.font(r.kind, Style::Code);
                         let end = c.text(at, y, span.text, font, Ink::Black);
-                        if core::ptr::eq(font, &TERM6) && matches!(span.look.style, Style::Keyword | Style::Bold) {
+                        if core::ptr::eq(font, code) && matches!(span.look.style, Style::Keyword | Style::Bold) {
                             c.text(at + 1, y, span.text, font, Ink::Black);
                         }
                         if let Some(to) = span.look.link {
-                            c.dots(at, y + 11, end - at, Ink::Black);
+                            c.dots(at, y + 11 + deep, end - at, Ink::Black);
                             if self.link == Some(links) {
-                                c.invert(Rect::new(at - 1, y - 2, end - at + 2, 13));
+                                c.invert(Rect::new(at - 1, y - 2, end - at + 2, 13 + deep));
                             }
                             if let Some(slot) = self.links.get_mut(links) {
                                 *slot = Some((Rect::new(at, y - 3, end - at, lead), to.0));
@@ -428,6 +443,7 @@ impl Screen for RefPage {
             to = self.links.iter().flatten().find(|l| l.0.inset(-6).contains(p)).map(|l| l.1);
         }
         if self.all > CONTENT.h {
+            ui.c.tell_part(CONTENT, 0, self.top, self.all);
             draw_scrollbar(&mut ui.c, CONTENT, self.top, CONTENT.h, self.all);
         }
         ui.set_mode(Mode::Keys);

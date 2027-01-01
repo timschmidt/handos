@@ -87,13 +87,20 @@ impl Screen for Music {
         };
         cover(ui);
         ui.c.text_centre(120, 166, HEAD.fit(&t.title, 224).0, &HEAD, Ink::Black);
-        ui.c.text_centre(120, 188, UI.fit(&t.artist, 224).0, &UI, Ink::Black);
+        ui.c.label_centre(120, 188, 232, UI.fit(&t.artist, 224).0, &UI, Ink::Black);
         let line: Str<128> = text!("{} · {} {} {} · {}", t.album, t.place, s.of, t.of, t.format);
-        ui.c.text_centre(120, 205, SMALL.fit(&line, 224).0, &SMALL, Ink::Black);
+        ui.c.label_centre(120, 205, 232, SMALL.fit(&line, 224).0, &SMALL, Ink::Black);
         let line = Rect::new(8, 224, 224, 8);
         draw_progress(&mut ui.c, line, t.at as i32, t.length as i32);
-        ui.c.text(8, 237, &span(t.at), &SMALL, Ink::Black);
-        ui.c.text_right(232, 237, &text!("−{}", span(t.length.saturating_sub(t.at))) as &Str<20>, &SMALL, Ink::Black);
+        ui.c.label(8, 237, 224, &span(t.at), &SMALL, Ink::Black);
+        ui.c.label_right(
+            232,
+            237,
+            224,
+            &text!("−{}", span(t.length.saturating_sub(t.at))) as &Str<20>,
+            &SMALL,
+            Ink::Black,
+        );
         if !t.paused {
             ui.wake_at(ui.now + 1000);
         }

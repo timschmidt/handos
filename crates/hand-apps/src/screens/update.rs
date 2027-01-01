@@ -6,7 +6,7 @@ use crate::services::{Action, Age, Feature, Info, Offer, Part, Pref, Request, Sh
 use crate::strings::size;
 use hand_ui::font::{HEAD, SMALL, UI};
 use hand_ui::tokens::layout::ROW;
-use hand_ui::{Button, Ink, Rect, Row, SCREEN, Str, Ui, draw_progress, icons, text};
+use hand_ui::{BAR_TOP, Button, Ink, Rect, Row, SCREEN, Str, Ui, draw_progress, icons, text};
 
 /// The id of its question.
 pub const INSTALL: u32 = 2;
@@ -33,13 +33,17 @@ pub fn view(ui: &mut Ui<'_>, cx: &mut Cx<'_>, build: &mut u32) {
     let s = cx.s;
     let state = cx.sys.update_state();
     head(ui, cx, &line(cx, &state));
-    let say = |ui: &mut Ui<'_>, y: i32, words: &str| ui.c.paragraph(8, y, 224, 16, words, &UI, Ink::Black) + 8;
+    // `then` comes below it.
+    let say = |ui: &mut Ui<'_>, y: i32, words: &str, then: &str| {
+        let below = if then.is_empty() { 0 } else { 8 + 16 * UI.lines(then, 224).count() as i32 };
+        ui.c.prose((8, y), 224, 16, words, &UI, Ink::Black, BAR_TOP - 3 - below) + 8
+    };
     let name = |v: &str| -> Str<64> { text!("{} {v}", s.home) };
     let mut again = true;
     match state {
         UpdateState::NoKey => {
-            let y = say(ui, 86, s.update_no_key);
-            say(ui, y, s.update_by_usb);
+            let y = say(ui, 86, s.update_no_key, s.update_by_usb);
+            say(ui, y, s.update_by_usb, "");
             // Nothing is offered that it cannot do.
             _ = ui.bar();
             return;
@@ -52,20 +56,20 @@ pub fn view(ui: &mut Ui<'_>, cx: &mut Cx<'_>, build: &mut u32) {
         UpdateState::Installing(o, done) => {
             ui.c.text(8, 84, &name(&o.version), &HEAD, Ink::Black);
             draw_progress(&mut ui.c, Rect::new(8, 110, 180, 11), done.into(), 1000);
-            ui.c.text_right(232, 109, &text!("{} %", done / 10) as &Str<8>, &UI, Ink::Black);
-            say(ui, 132, s.update_going[usize::from(o.shows == Shows::Apps)]);
+            ui.c.label_right(232, 109, 224, &text!("{} %", done / 10) as &Str<8>, &UI, Ink::Black);
+            say(ui, 132, s.update_going[usize::from(o.shows == Shows::Apps)], "");
             _ = ui.bar();
             return;
         }
         UpdateState::Failed(why, apps_wait) => {
-            let y = say(ui, 86, why);
+            let y = say(ui, 86, why, if apps_wait { s.update_waits } else { "" });
             if apps_wait {
-                say(ui, y, s.update_waits);
+                say(ui, y, s.update_waits, "");
             }
         }
         UpdateState::Restart(v) => {
             ui.c.text(8, 84, &name(&v), &HEAD, Ink::Black);
-            say(ui, 108, s.update_restart);
+            say(ui, 108, s.update_restart, "");
             if ui.bar().left(Button::new(s.restart).enter()) {
                 cx.sys.act(Action::Restart);
             }
@@ -73,11 +77,11 @@ pub fn view(ui: &mut Ui<'_>, cx: &mut Cx<'_>, build: &mut u32) {
         }
         UpdateState::Done(v) => {
             ui.c.text(8, 84, &name(&v), &HEAD, Ink::Black);
-            say(ui, 108, s.update_done);
+            say(ui, 108, s.update_done, "");
         }
         UpdateState::AppsWait(v) => {
             ui.c.text(8, 84, &name(&v), &HEAD, Ink::Black);
-            say(ui, 108, s.update_waits);
+            say(ui, 108, s.update_waits, "");
         }
     }
     if again && ui.bar().left(look(cx, &state).enter()) {
@@ -118,21 +122,21 @@ fn rows(ui: &mut Ui<'_>, cx: &mut Cx<'_>) {
         }
         y += ROW;
     }
-    ui.c.paragraph(8, y + 9, 224, 16, s.update_where, &UI, Ink::Black);
+    ui.c.prose((8, y + 9), 224, 16, s.update_where, &UI, Ink::Black, BAR_TOP - 3);
 }
 
 fn found(ui: &mut Ui<'_>, cx: &mut Cx<'_>, o: &Offer, build: &mut u32) {
     let s = cx.s;
     ui.c.text(8, 84, &text!("{} {}", s.home, o.version) as &Str<64>, &HEAD, Ink::Black);
     let about: Str<64> = text!("{} · {}", s.update_ages[o.age as usize], size(u64::from(o.kb) * 1000));
-    ui.c.text(8, 105, &about, &SMALL, Ink::Black);
+    ui.c.label(8, 105, 224, &about, &SMALL, Ink::Black);
     let mut y = 122;
     let warnings = [(o.age == Age::Older, s.update_older), (o.apps_rest, s.update_apps_rest)];
     for (_, words) in warnings.into_iter().filter(|w| w.0) {
         ui.c.image(8, y, &icons::ALERT, Ink::Black);
-        y = ui.c.paragraph(32, y, 200, 16, words, &UI, Ink::Black).max(y + 18) + 6;
+        y = ui.c.prose((32, y), 200, 16, words, &UI, Ink::Black, 200).max(y + 18) + 6;
     }
-    ui.c.paragraph(8, y, 224, 16, s.update_shows[o.shows as usize], &UI, Ink::Black);
+    ui.c.prose((8, y), 224, 16, s.update_shows[o.shows as usize], &UI, Ink::Black, BAR_TOP - 3);
     let mut bar = ui.bar();
     if bar.left(Button::new(s.install_update).enter()) {
         *build = o.build;

@@ -97,10 +97,10 @@ impl Screen for PickDay {
             let first = month_start(self.day, 0);
             let t = DateTime::at(Moment { day: first, minute: 0 });
             let name = if self.each_year { s.months[usize::from(t.month - 1) % 12].into() } else { s.month(&t) };
-            ui.c.text_centre(r.x + r.w / 2, r.y, &name, &UI_BOLD, Ink::Black);
+            ui.c.label_centre(r.x + r.w / 2, r.y, 150, &name, &UI_BOLD, Ink::Black);
             // Without a year there are no days of the week.
             for (i, l) in week_letters(cx).iter().enumerate().filter(|_| !self.each_year) {
-                ui.c.text_centre(r.x + 24 + i as i32 * 28, r.y + 18, l, &SMALL_BOLD, Ink::Black);
+                ui.c.label_centre(r.x + 24 + i as i32 * 28, r.y + 18, 27, l, &SMALL_BOLD, Ink::Black);
             }
             let lead = if self.each_year { 0 } else { lead(cx, first) };
             for i in 0..month_start(first, 1) - first {
@@ -113,7 +113,7 @@ impl Screen for PickDay {
                     ui.c.round(Rect::new(x + 2, y, 24, 18), 4, Ink::Black);
                 }
                 let (font, ink) = if on { (&UI_BOLD, Ink::White) } else { (&UI, Ink::Black) };
-                ui.c.text_centre(x + 14, y + 5, &text!("{}", i + 1) as &Str<4>, font, ink);
+                ui.c.label_centre(x + 14, y + 5, 23, &text!("{}", i + 1) as &Str<4>, font, ink);
             }
         });
         match used {
@@ -203,10 +203,10 @@ impl PickTime {
         let s = cx.s;
         let d = Dialog { head: s.timer_word, room: 46, ..Dialog::default() };
         let used = ui.dialog(&d, &[Button::new(s.cancel), Button::new(s.start).enter()], |ui, r| {
-            ui.c.text(r.x + 14, r.y + 6, s.minutes_word, &UI_BOLD, Ink::Black);
+            ui.c.label(r.x + 14, r.y + 6, 64, s.minutes_word, &UI_BOLD, Ink::Black);
             let field = Rect::new(r.x + 80, r.y - 2, 72, 26);
             ui.autofocus().number_field(field, &mut self.edit[0], &mut self.text[0], "");
-            ui.c.text(r.x + 14, r.y + 34, s.length_note, &SMALL, Ink::Black);
+            ui.c.label(r.x + 14, r.y + 34, 232 - (r.x + 14), s.length_note, &SMALL, Ink::Black);
         });
         match (used, read_length(&self.text[0])) {
             (Some(1), Some(from)) => Nav::Reply(Reply::Time { from, to: from, all_day: false }),
@@ -246,7 +246,14 @@ impl Screen for PickTime {
         let used = ui.dialog(&d, &[Button::new(s.cancel), Button::new(s.use_day).enter()], |ui, r| {
             for (i, name) in [s.from, s.to].iter().enumerate().take(if self.one { 1 } else { 2 }) {
                 let y = r.y + i as i32 * 32;
-                ui.c.text(r.x + 14, y + 6, if self.one { s.time_word } else { name }, &UI_BOLD, Ink::Black);
+                ui.c.label(
+                    r.x + 14,
+                    y + 6,
+                    232 - (r.x + 14),
+                    if self.one { s.time_word } else { name },
+                    &UI_BOLD,
+                    Ink::Black,
+                );
                 if i == 0 {
                     ui.autofocus();
                 }
@@ -268,14 +275,14 @@ impl Screen for PickTime {
             }
             if let [Some(_), Some(_)] = times {
                 let long = length(times);
-                ui.c.text_right(r.right() - 14, r.y + 7, &s.duration(long.into()), &SMALL, Ink::Black);
+                ui.c.label_right(r.right() - 14, r.y + 7, 60, &s.duration(long.into()), &SMALL, Ink::Black);
                 if times[1] < times[0] {
-                    ui.c.text_right(r.right() - 14, r.y + 39, s.on_next_day, &SMALL, Ink::Black);
+                    ui.c.label_right(r.right() - 14, r.y + 39, 60, s.on_next_day, &SMALL, Ink::Black);
                 }
             }
             let hit = ui.target(Rect::new(r.x + 12, r.y + 60, 100, 21));
             draw_check(&mut ui.c, r.x + 14, r.y + 64, self.all_day, Ink::Black);
-            ui.c.text(r.x + 36, r.y + 66, s.all_day, &UI, Ink::Black);
+            ui.c.label(r.x + 36, r.y + 66, 232 - (r.x + 36), s.all_day, &UI, Ink::Black);
             if hit.focused && ui.focus_shown() {
                 ui.c.round_frame(Rect::new(r.x + 10, r.y + 60, 84, 21), 4, 1, Ink::Black);
             }

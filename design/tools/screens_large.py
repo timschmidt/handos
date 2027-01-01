@@ -4,10 +4,24 @@ import screens_system as SY
 import story
 import ui
 from px import B, BOT, F, H, ROW, T, TITLE, TOP, W, Wh, fit, wrap
-from screens_system import screen
 from ui import act
 
 LARGE = "Large text"
+
+
+def screen(name, note, group):
+    """Bars, titles and buttons are large while such a screen is drawn."""
+    def deco(fn):
+        def draw(c):
+            was, ui.LARGE = ui.LARGE, True
+            try:
+                fn(c)
+            finally:
+                ui.LARGE = was
+        return SY.screen(name, note, group)(draw)
+    return deco
+
+
 FACE = {"ui": "large", "uib": "head", "small": "ui", "smallb": "uib"}
 ROWL = T["layout"]["row_large"]
 
@@ -28,6 +42,20 @@ def label_right(c, x, y, w, s, f="ui", ink=B):
     n = FACE[f] if F[FACE[f]].width(s) <= w else f
     c.text(x, y - (F[n].cap - F[f].cap) // 2, s, n, ink, "r")
     return x - F[n].width(s)
+
+
+def label_centre(c, x, y, w, s, f="ui", ink=B):
+    n = FACE[f] if F[FACE[f]].width(s) <= w else f
+    c.text(x, y - (F[n].cap - F[f].cap) // 2, s, n, ink, "c")
+
+
+def label_ends(c, y, left, right, f):
+    """Two texts at the ends of a line: both large, or one of them, or none."""
+    for a, b in ((FACE[f], FACE[f]), (FACE[f], f), (f, FACE[f]), (f, f)):
+        if F[a].width(left) + 10 + F[b].width(right) <= 224:
+            break
+    c.text(8, y - (F[a].cap - F[f].cap) // 2, left, a)
+    c.text(232, y - (F[b].cap - F[f].cap) // 2, right, b, align="r")
 
 
 def two_lines(y, h):
@@ -82,10 +110,10 @@ def settings(c):
 def menu(c):
     note_edit(c)
     groups = [[("New note", "N"), ("Duplicate", "D"), ("Delete note…", "T")], [("Find in note", "F"), ("Send by mesh…", "S"), ("Copy all", "C")],
-              [("Category…", "K"), ("Private", "P")]]
-    extra = 5 * 2 + 8
-    ih = min(32, (BOT - TITLE - extra) // 8)
-    x, y, w, h = 6, TITLE - 2, max(164, max(F["large"].width(a) for g in groups for a, _ in g) + 44), 8 * ih + extra
+              [("Category…", "K"), ("Private", "P")], [("Record voice", "R")]]
+    extra = 5 * 3 + 8
+    ih = min(32, (BOT - TITLE - extra) // 9)
+    x, y, w, h = 6, TITLE - 2, max(164, max(F["large"].width(a) for g in groups for a, _ in g) + 44), 9 * ih + extra
     ui.scrim(c)
     c.rect(x + 2, y + 2, w, h)
     c.frame(x, y, w, h, 2, r=4, fill=Wh)
@@ -201,6 +229,80 @@ def sound(c):
 def reader(c):
     A.reader(c)
     c.rect(0, TOP, W, BOT - TOP, Wh)
+    c.rect(0, BOT + 19, W, 13, Wh)
+    label_ends(c, BOT + 21, "Page 62 of 201", "12 min left in chapter", "small")
     c.text(120, TOP + 14, "4", "readlb", align="c")
     c.text(120, TOP + 36, "The Tide Table", "readlb", align="c")
     c.para(12, TOP + 64, A.TIDE_TABLE, 216, "readl", 24, maxl=7)
+
+
+@screen("l09-launcher", "Large text: Home has three apps in a row, so that their names are as large as elsewhere. Nobody has to know a picture.", LARGE)
+def launcher(c):
+    ui.title(c, "HandOS")
+    for i, (ic, lab) in enumerate(SY.LAUNCH[:12]):
+        x, y = i % 3 * 78, TOP + i // 3 * 66
+        on = lab == "Terminal"
+        if on:
+            c.rrect(x + 1, y + 2, 76, 62, 5)
+        ink = Wh if on else B
+        c.icon(ui.app_icon(ic), x + 23, y + 8, ink)
+        label_centre(c, x + 39, y + 47, 74, lab, "ui", ink)
+        if ic == "messages":
+            c.d.ellipse((x + 46, y + 3, x + 62, y + 19), fill=B, outline=Wh, width=2)
+            c.text(x + 54, y + 7, "3", "smallb", Wh, "c")
+    ui.scrollbar(c, 0, 4, 7)
+    ui.bar(c, "icon:find|Find", right=("pop:All",))
+
+
+@screen("l10-calendar-month", "Large text: a month. The numbers take the corner of their day, and the bars for morning, midday and evening stand below them.", LARGE)
+def month(c):
+    ui.title(c, "December 2026")
+    for i, d in enumerate("MTWTFSS"):
+        label_centre(c, 24 + i * 32, TOP + 5, 30, d, "smallb")
+    for n in range(35):
+        x, y = 8 + n % 7 * 32, TOP + 16 + n // 7 * 31
+        if n % 7 > 4:
+            c.pat(x, y, 32, 31, "p12")
+        c.frame(x, y, 33, 32)
+        if 1 <= n <= 31:
+            on = n == 24
+            c.rect(x + 1, y + 1, 23, 17, B if on else Wh)
+            c.text(x + 3, y + 3, str(n), "head" if on else "large", Wh if on else B)
+            for b in range(3):
+                if story.parts(n) >> b & 1:
+                    c.rect(x + 4 + b * 9, y + 24, 7, 5)
+    y = TOP + 16 + 5 * 31 + 3
+    for _, t, _, s, *_ in story.events(story.DAY):
+        label(c, 8, y + 8, 37, story.hm(t), "smallb")
+        label(c, 53, y + 7, 179, s)
+        c.dots(8, y + 23, 224)
+        y += 24
+    ui.bar(c, "New", "Today", right=("pop:Month",))
+
+
+@screen("l11-calculator", "Large text: the calculator. The keys keep their places; their signs fill them.", LARGE)
+def calculator(c):
+    ui.title(c, "Calculator")
+    for i, (a, b) in enumerate((("299792458 / 868E3", "345.38"), ("ANS / 4", "86.35"), ("ANS × 0.97", "83.76"))):
+        left = label_right(c, 232, TOP + 8 + i * 18, 224, b)
+        label(c, 8, TOP + 9 + i * 18, left - 16, a, "small")
+    c.dots(8, 88, 224)
+    label(c, 8, 96, 24, "deg", "small")
+    c.text(232, 98, "83.76", "num48", align="r")
+    c.rect(0, 146, W, 2)
+    keys = "sin cos tan x² √ ln log eˣ . π ( ) AC ÷ × 7 8 9 − M+ 4 5 6 + MR 1 2 3 = 0".split()
+    for i, s in enumerate(keys):
+        x, y = 4 + i % 5 * 47, 151 + i // 5 * 22 + (0 if i < 10 else 1)
+        c.frame(x, y, 44, 20, 1, r=3, fill=B if s == "=" else Wh)
+        label_centre(c, x + 22, y + 4, 42, s, "uib" if s.isdigit() else "ui", Wh if s == "=" else B)
+    ui.bar(c, "Copy", "Clear tape", right=("pop:Standard",))
+
+
+@screen("l12-terminal", "Large text: a terminal of 30 columns by 15 rows at 8 x 16. On its side it has 53 by 18 at 6 x 12.", LARGE)
+def terminal(c):
+    ui.title(c, "pi@attic")
+    rows = A.CONSOLE[-15:]
+    for i, s in enumerate(rows):
+        c.text(0, TOP + 3 + i * 16, s[:30], "term8")
+    c.rect(len(rows[-1]) * 8, TOP + 3 + 14 * 16, 8, 16)
+    ui.key_strip(c)

@@ -15,8 +15,8 @@ use crate::strings::size;
 use hand_map::geo::{distance_mm, scale_bar};
 use hand_ui::font::{NUM26, SMALL, SMALL_BOLD, TERM6, UI, UI_BOLD};
 use hand_ui::{
-    BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Key, ListEvent, ListState, Menu, Point, Rect, Row, Str, Ui,
-    draw_progress, draw_row, icons, text,
+    BAR_TOP, Button, CONTENT, Canvas, Edit, Gesture, Ink, Input, Key, ListEvent, ListState, Menu, Point, Rect, Row,
+    Str, Ui, draw_progress, draw_row, icons, text,
 };
 
 /// Zoom levels that a map can be drawn at; stored tiles are enlarged beyond
@@ -54,7 +54,7 @@ impl Window {
 
     fn view(&self, area: Rect) -> MapView {
         let (x, y) = self.at.pixel(self.zoom);
-        MapView { zoom: self.zoom, x: x - area.w / 2, y: y - area.h / 2, w: area.w, h: area.h }
+        MapView { zoom: self.zoom, x: x - area.w / 2, y: y - area.h / 2, w: area.w, h: area.h, large: false }
     }
 
     fn shift(&mut self, dx: i32, dy: i32) {
@@ -87,26 +87,26 @@ impl Window {
 
     /// Fingers and keys. True if the owner moved the map.
     pub(super) fn input(&mut self, ui: &mut Ui<'_>, area: Rect) -> bool {
-        let mut moved = true;
         if let Some((dx, dy)) = ui.pulled(area, None) {
             self.shift(dx, dy);
             return true;
         }
-        match ui.gesture(area) {
-            Some(Gesture::Pinch { dx, dy, scale, .. }) => {
-                ui.take();
-                if !ui.is_calm() {
-                    self.shift(dx, dy);
-                }
-                // The fingers go twice as far apart for one level more.
-                let from = i32::from(*self.pinch.get_or_insert(self.zoom));
-                let steps = [(724, 2), (362, 1), (182, 0), (91, -1)];
-                self.set_zoom(from + steps.iter().find(|s| scale >= s.0).map_or(-2, |s| s.1));
-                return true;
-            }
-            Some(Gesture::PinchEnd) => self.pinch = None,
-            _ => moved = false,
+        // It has no place, so it is no gesture in the area.
+        if let Some(Input::Touch(Gesture::PinchEnd)) = ui.input() {
+            self.pinch = None;
         }
+        if let Some(Gesture::Pinch { dx, dy, scale, .. }) = ui.gesture(area) {
+            ui.take();
+            if !ui.is_calm() {
+                self.shift(dx, dy);
+            }
+            // The fingers go twice as far apart for one level more.
+            let from = i32::from(*self.pinch.get_or_insert(self.zoom));
+            let steps = [(724, 2), (362, 1), (182, 0), (91, -1)];
+            self.set_zoom(from + steps.iter().find(|s| scale >= s.0).map_or(-2, |s| s.1));
+            return true;
+        }
+        let mut moved = false;
         for (k, dx, dy) in [(Key::Left, STEP, 0), (Key::Right, -STEP, 0), (Key::Up, 0, STEP), (Key::Down, 0, -STEP)] {
             if ui.key(k) {
                 self.shift(dx, dy);
@@ -137,7 +137,8 @@ impl Window {
         }
         ui.clipped(area, |ui| {
             let c = &mut ui.c;
-            cx.sys.draw_map(&self.view(area), &mut |x, y, bits| c.bitmap(area.x + x, area.y + y, 8, bits));
+            let view = MapView { large: c.is_large(), ..self.view(area) };
+            cx.sys.draw_map(&view, &mut |x, y, bits| c.bitmap(area.x + x, area.y + y, 8, bits));
         });
     }
 
@@ -201,7 +202,8 @@ impl<M: crate::services::Maps + ?Sized> MapPainter for ForRune<'_, M> {
         if map.zoom > 0 {
             w.set_zoom(map.zoom.into());
         }
-        sys.draw_map(&w.view(r), &mut |x, y, bits| c.bitmap(r.x + x, r.y + y, 8, bits));
+        let view = MapView { large: c.is_large(), ..w.view(r) };
+        sys.draw_map(&view, &mut |x, y, bits| c.bitmap(r.x + x, r.y + y, 8, bits));
         for (t, ink) in [(5, Ink::White), (3, Ink::Black)] {
             let mut last = None;
             for p in map.track().map(|p| w.point(r, world(p))) {
@@ -228,7 +230,7 @@ fn draw_credit(c: &mut Canvas<'_>, r: Rect, credit: &str) {
     let credit = credit.split([',', '(']).next().unwrap_or("").trim_end();
     let w = SMALL.width(credit) + 8;
     c.fill(Rect::new(r.right() - w, r.bottom() - 13, w, 13), Ink::White);
-    c.text_right(r.right() - 4, r.bottom() - 10, credit, &SMALL, Ink::Black);
+    c.label_right(r.right() - 4, r.bottom() - 10, r.right() - 4 - 8, credit, &SMALL, Ink::Black);
 }
 
 /// A dot, with a tip in the direction of movement.
@@ -249,10 +251,11 @@ fn draw_me(c: &mut Canvas<'_>, x: i32, y: i32, course: Option<u16>) {
 
 fn draw_pin(c: &mut Canvas<'_>, x: i32, y: i32, name: &str) {
     c.image(x - 8, y - 16, &icons::PIN, Ink::Black);
-    let (name, _) = SMALL_BOLD.fit(name, 100);
-    let w = SMALL_BOLD.width(name) + 6;
-    c.card(Rect::new(x - w / 2, y + 1, w, 13), 3, 1, Ink::Black, Ink::White);
-    c.text_centre(x, y + 4, name, &SMALL_BOLD, Ink::Black);
+    let face = c.face(&SMALL_BOLD);
+    let (name, _) = face.fit(name, 100);
+    let w = face.width(name) + 6;
+    c.card(Rect::new(x - w / 2, y + 1, w, 2 * face.cap - 1), 3, 1, Ink::Black, Ink::White);
+    c.text_centre(x, y + 4, name, face, Ink::Black);
 }
 
 /// "200 m" over a line of that length.
@@ -261,7 +264,7 @@ fn draw_scale(c: &mut Canvas<'_>, w: &Window) {
     let (x, y, px) = (8, BAR_TOP - 24, px as i32);
     let s: Str<12> = if metres < 1000 { text!("{metres} m") } else { text!("{} km", metres / 1000) };
     c.fill(Rect::new(x - 3, y - 12, px.max(SMALL.width(&s)) + 8, 17), Ink::White);
-    c.text(x, y - 9, &s, &SMALL, Ink::Black);
+    c.label(x, y - 9, 232 - x, &s, &SMALL, Ink::Black);
     c.fill(Rect::new(x, y + 2, px, 2), Ink::Black);
     c.fill(Rect::new(x, y - 1, 1, 4), Ink::Black);
     c.fill(Rect::new(x + px - 1, y - 1, 1, 4), Ink::Black);
@@ -344,7 +347,7 @@ impl Maps {
             nav = Nav::Go(Id::Gps, 0);
         }
         if let Some(f) = cx.sys.fix() {
-            ui.c.text_centre(120, 262, &position(f.at), &TERM6, Ink::Black);
+            ui.c.label_centre(120, 262, 232, &position(f.at), &TERM6, Ink::Black);
         }
         let mut bar = ui.bar();
         if card && bar.left(Button::only(&icons::LAYERS, cx.s.saved_areas)) {
@@ -520,9 +523,9 @@ pub(super) fn draw_numbers(ui: &mut Ui<'_>, cx: &Cx<'_>, t: &Trip, now: u16, wor
     ];
     for (i, ((value, unit), name)) in all.iter().zip([s.trip[0], s.trip[1], word, s.trip[3]]).enumerate() {
         let (x, y) = ((i as i32 % 2) * 121 + 10, 176 + (i as i32 / 2) * 58);
-        c.text(x, y, name, &SMALL_BOLD, Ink::Black);
+        c.label(x, y, 232 - x, name, &SMALL_BOLD, Ink::Black);
         let end = c.text(x, y + 18, value, &NUM26, Ink::Black);
-        c.text(end + 4, y + 29, unit, &SMALL, Ink::Black);
+        c.label(end + 4, y + 29, 232 - (end + 4), unit, &SMALL, Ink::Black);
     }
 }
 
@@ -665,9 +668,9 @@ impl Screen for MapSave {
         if source.is_some() && !plan.too_large {
             let about = if plan.rough { s.map_about } else { "" };
             let bytes: Str<24> = text!("{about} {}", size(plan.bytes));
-            left = c.text_right(232, 172, bytes.trim(), &UI_BOLD, Ink::Black);
+            left = c.label_right(232, 172, 224, bytes.trim(), &UI_BOLD, Ink::Black);
         }
-        c.text_fit(8, 172, left - 16, &plan.name, &UI_BOLD, Ink::Black);
+        c.label(8, 172, left - 16, &plan.name, &UI_BOLD, Ink::Black);
         if let Some(card) = cx.sys.card_space() {
             let free: Str<32> = text!("{} {} {}", s.card_free[0], size(u64::from(card.free) * 1000), s.card_free[1]);
             let mut free = free.as_str();
@@ -679,23 +682,24 @@ impl Screen for MapSave {
                     sub = text!("{wide} × {high} km");
                 }
             }
-            c.text_right(232, 189, free, &SMALL, Ink::Black);
+            c.label_ends((8, 232), 189, [&sub, free], [&SMALL; 2], Ink::Black);
+        } else {
+            c.label(8, 189, 224, &sub, &SMALL, Ink::Black);
         }
-        c.text(8, 189, &sub, &SMALL, Ink::Black);
         c.dots(8, 204, 224, Ink::Black);
-        c.text(8, 213, s.detail, &UI, Ink::Black);
+        c.label(8, 213, 224, s.detail, &UI, Ink::Black);
         if whole {
             // Its maker has decided that.
-            c.text(70, 213, "–", &UI, Ink::Black);
+            c.label(70, 213, 162, "–", &UI, Ink::Black);
         } else {
             _ = ui.slider(70, 210, 162, &mut self.detail, 4);
         }
         ui.c.dots(8, 232, 224, Ink::Black);
-        ui.c.text(8, 241, s.from, &UI, Ink::Black);
+        ui.c.label(8, 241, 224, s.from, &UI, Ink::Black);
         let server = cx.sys.map_server();
         let why = if server.address.is_empty() { s.no_source } else { server.trouble };
         let name = source.map_or(why.into(), |m| m.name);
-        if ui.popup(70, 241, &name) {
+        if ui.wide_popup(70, 241, 162, &name) {
             let mut m = Menu::new();
             // The menu has room for so many and the server's own row.
             for (i, source) in (0..7).map_while(|i| Some((i, cx.sys.map_source(i)?))) {
@@ -706,10 +710,10 @@ impl Screen for MapSave {
         }
         let offline = source.is_some_and(|m| m.offline);
         if source.is_some() {
-            ui.c.text(81, 257, if offline { s.offline_ok } else { s.offline_no }, &SMALL, Ink::Black);
+            ui.c.label(81, 257, 151, if offline { s.offline_ok } else { s.offline_no }, &SMALL, Ink::Black);
         }
         ui.c.dots(8, 270, 224, Ink::Black);
-        ui.c.text(8, 274, s.credit_odbl, &SMALL, Ink::Black);
+        ui.c.label(8, 274, 224, s.credit_odbl, &SMALL, Ink::Black);
         let mut bar = ui.bar();
         let mut save = Button::new(s.save).icon(&icons::DOWNLOAD).enter().width(78);
         if !offline {
@@ -782,15 +786,15 @@ impl Screen for MapServer {
             let n = (0..).map_while(|i| cx.sys.map_source(i)).count();
             text!("{n} {}", s.map_server_files[usize::from(n != 1)])
         };
-        ui.c.text(8, 70, &state, &SMALL_BOLD, Ink::Black);
+        ui.c.label(8, 70, 224, &state, &SMALL_BOLD, Ink::Black);
         let mut y = 88;
         if let (Some(safe), false) = (server.quantum, state.is_empty()) {
-            ui.c.text(8, 84, s.map_server_quantum[usize::from(safe)], &SMALL, Ink::Black);
+            ui.c.label(8, 84, 224, s.map_server_quantum[usize::from(safe)], &SMALL, Ink::Black);
             y += 14;
         }
         ui.c.dots(8, y, 224, Ink::Black);
-        let y = ui.c.paragraph(8, y + 10, 224, 13, s.map_server_note, &SMALL, Ink::Black);
-        ui.c.paragraph(8, y + 9, 224, 13, s.map_server_osm, &SMALL, Ink::Black);
+        let y = ui.c.prose((8, y + 10), 224, 13, s.map_server_note, &SMALL, Ink::Black, 200);
+        ui.c.prose((8, y + 9), 224, 13, s.map_server_osm, &SMALL, Ink::Black, BAR_TOP - 3);
         let mut bar = ui.bar();
         if bar.left(Button::new(s.done).enter()) && self.set(cx) {
             return Nav::Back;
@@ -853,15 +857,15 @@ impl Screen for MapAreas {
         if let Some(card) = cx.sys.card_space() {
             let maps: u64 = (0..count).filter_map(|i| cx.sys.area(i)).map(|a| a.bytes).sum();
             let (all, free) = (u64::from(card.all) * 1000, u64::from(card.free) * 1000);
-            ui.c.text(8, y, s.card_word, &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, y, 224, s.card_word, &SMALL_BOLD, Ink::Black);
             draw_progress(&mut ui.c, Rect::new(44, y, 188, 9), (card.all - card.free) as i32, card.all as i32);
             let [m, other, f] = s.card_use;
             let rest = all.saturating_sub(free + maps);
             let line: Str<64> = text!("{m} {} · {other} {} · {f} {}", size(maps), size(rest), size(free));
-            ui.c.text(8, y + 18, &line, &SMALL, Ink::Black);
+            ui.c.label(8, y + 18, 224, &line, &SMALL, Ink::Black);
         }
         for (i, line) in s.credit_long.iter().enumerate() {
-            ui.c.text(8, y + 44 + 13 * i as i32, line, &SMALL, Ink::Black);
+            ui.c.label(8, y + 44 + 13 * i as i32, 224, line, &SMALL, Ink::Black);
         }
         let chosen = cx.sys.area(self.list.sel());
         let mut bar = ui.bar();
@@ -926,7 +930,7 @@ fn draw_sky(c: &mut Canvas<'_>, cx: &Cx<'_>, all: &[Option<Satellite>; SHOWN]) {
     c.dots_down(cx0, cy - r, 2 * r, Ink::Black);
     for (i, (x, y)) in [(0, -r), (r, 0), (0, r), (-r, 0)].into_iter().enumerate() {
         c.fill(Rect::new(cx0 + x - 5, cy + y - 5, 11, 11), Ink::White);
-        c.text_centre(cx0 + x + 1, cy + y - 3, cx.s.compass[2 * i], &SMALL_BOLD, Ink::Black);
+        c.label_centre(cx0 + x + 1, cy + y - 3, 60, cx.s.compass[2 * i], &SMALL_BOLD, Ink::Black);
     }
     for s in all.iter().flatten() {
         let a = f32::from(s.around).to_radians();
@@ -957,8 +961,10 @@ fn draw_fix(c: &mut Canvas<'_>, cx: &Cx<'_>, f: Option<Fix>) {
     };
     for (i, (name, value)) in s.gps_rows.iter().zip(&values).enumerate() {
         let y = 34 + 28 * i as i32;
-        c.text(150, y, name, &SMALL_BOLD, Ink::Black);
-        c.text(150, y + 12, value, &UI, Ink::Black);
+        // The large ones fill their part of the column.
+        let low = i32::from(c.is_large());
+        c.label(150, y - low, 82, name, &SMALL_BOLD, Ink::Black);
+        c.label(150, y + 12 + low, 82, value, &UI, Ink::Black);
     }
 }
 
@@ -982,13 +988,13 @@ impl Screen for Gps {
                 } else {
                     c.pattern(bar, hand_ui::Fill::P50);
                 }
-                c.text_centre(x + 7, 244, &text!("{}", sat.number) as &Str<4>, &SMALL, Ink::Black);
+                c.label_centre(x + 7, 244, 60, &text!("{}", sat.number) as &Str<4>, &SMALL, Ink::Black);
             }
-            c.text(8, 184, s.signal_unit, &SMALL_BOLD, Ink::Black);
+            c.label(8, 184, 224, s.signal_unit, &SMALL_BOLD, Ink::Black);
             c.fill(Rect::new(8, 240, 224, 1), Ink::Black);
             if let Some(f) = fix {
                 c.text(8, 264, &position(f.at), &TERM6, Ink::Black);
-                c.text_right(232, 266, &text!("{} {} s", s.from_sky, f.took) as &Str<32>, &SMALL, Ink::Black);
+                c.label_right(232, 266, 224, &text!("{} {} s", s.from_sky, f.took) as &Str<32>, &SMALL, Ink::Black);
             }
         }
         let mut bar = ui.bar();

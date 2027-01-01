@@ -137,6 +137,8 @@ impl Font {
             (&SMALL_BOLD, &UI_BOLD),
             (&READ, &READ_LARGE),
             (&READ_BOLD, &READ_LARGE_BOLD),
+            (&TERM5, &TERM6),
+            (&TERM6, &TERM8),
         ];
         steps.into_iter().find(|s| core::ptr::eq(s.0, self)).map_or(self, |s| s.1)
     }

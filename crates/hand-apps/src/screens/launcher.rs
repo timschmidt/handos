@@ -7,11 +7,11 @@ use crate::screen::{Cx, Message, Nav, Resume, Screen};
 use crate::services::{Feature, Part, Program, unread};
 use crate::strings::Strings;
 use core::ops::Deref;
-use hand_ui::font::{SMALL, SMALL_BOLD};
+use hand_ui::font::{SMALL, SMALL_BOLD, UI};
 use hand_ui::tokens::layout::{LAUNCHER_CELL_H as CELL_H, LAUNCHER_CELL_W as CELL_W};
 use hand_ui::{
-    Button, CONTENT, Canvas, Dir, Gesture, Image, Ink, Key, Maker, Menu, Mode, Point, Rect, Str, Ui, draw_scrollbar,
-    icons, text,
+    Button, CONTENT, Canvas, Dir, Extent, Gesture, Image, Ink, Key, Maker, Menu, Mode, Point, Rect, Str, Told, Ui,
+    draw_scrollbar, icons, text,
 };
 
 /// An app: its picture, its category (an index into `Strings::categories`),
@@ -164,6 +164,12 @@ pub fn find(cx: &Cx<'_>, what: &str, most: usize, hit: &mut dyn FnMut(usize, Str
 /// Rows that fit.
 const ROWS: usize = 4;
 
+/// Apps in a row, and the width of each: fewer where the names are large. They
+/// end before the scroll bar.
+fn columns(ui: &Ui<'_>) -> (usize, i32) {
+    if ui.c.is_large() { (3, 78) } else { (4, CELL_W) }
+}
+
 /// Letters typed one after the other look up a name.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LookUp {
@@ -207,6 +213,8 @@ pub struct Launcher {
     category: usize,
     /// The app that had the focus.
     last: usize,
+    /// Apps in a row as they were drawn, or 0. Large text has fewer.
+    columns: u8,
     /// The first row shown, and whether an app has the focus.
     top: usize,
     on_app: bool,
@@ -306,25 +314,32 @@ impl Screen for Launcher {
         let nth = |k: usize| shown.get(k).copied().flatten().map_or(Str::new(), |i| name(cx, i));
         let mut jump = ui.typed().and_then(|c| self.look_up.letter(c, ui.now, count, nth));
         // More apps than fit: rows scroll when an arrow leaves the last one.
-        let rows = count.div_ceil(4);
+        let (columns, w) = columns(ui);
+        let rows = count.div_ceil(columns);
         let at = shown.iter().position(|i| *i == Some(self.last)).unwrap_or(0);
-        if self.on_app && at / 4 + 1 < rows && ui.key(Key::Down) {
-            jump = Some((at + 4).min(count - 1));
-        } else if self.on_app && at >= 4 && ui.key(Key::Up) {
-            jump = Some(at - 4);
+        let before = usize::from(core::mem::replace(&mut self.columns, columns as u8));
+        if before != columns && before > 0 {
+            // The same apps stay in sight, and the same one chosen.
+            self.top = self.top * before / columns;
+            jump = jump.or(self.on_app.then_some(at));
+        }
+        if self.on_app && at / columns + 1 < rows && ui.key(Key::Down) {
+            jump = Some((at + columns).min(count - 1));
+        } else if self.on_app && at >= columns && ui.key(Key::Up) {
+            jump = Some(at - columns);
         }
         self.pull(ui, cx, rows.saturating_sub(ROWS));
         if let Some(k) = jump {
-            self.top = self.top.clamp((k / 4 + 1).saturating_sub(ROWS), k / 4);
+            self.top = self.top.clamp((k / columns + 1).saturating_sub(ROWS), k / columns);
         }
         self.top = self.top.min(rows.saturating_sub(ROWS));
         self.on_app = false;
         for (k, i) in shown.iter().flatten().enumerate() {
-            if !(self.top..self.top + ROWS).contains(&(k / 4)) {
+            if !(self.top..self.top + ROWS).contains(&(k / columns)) {
                 continue;
             }
-            let (x, y) = (k as i32 % 4 * CELL_W, CONTENT.y + (k / 4 - self.top) as i32 * CELL_H);
-            let r = Rect::new(x, y, CELL_W, CELL_H);
+            let (x, y) = ((k % columns) as i32 * w, CONTENT.y + (k / columns - self.top) as i32 * CELL_H);
+            let r = Rect::new(x, y, w, CELL_H);
             if *i == self.last || shown.iter().flatten().all(|i| *i != self.last) {
                 ui.autofocus();
             }
@@ -337,14 +352,22 @@ impl Screen for Launcher {
             }
             let ink = if hit.lit { Ink::White } else { Ink::Black };
             if hit.lit {
-                ui.c.round(Rect::new(x + 2, y + 2, 56, 62), 5, Ink::Black);
+                let edge = if ui.c.is_large() { 1 } else { 2 };
+                ui.c.round(Rect::new(x + edge, y + 2, w - 2 * edge, 62), 5, Ink::Black);
             }
-            draw_icon(&mut ui.c, cx, *i, x + 14, y + 8, ink);
+            draw_icon(&mut ui.c, cx, *i, x + (w - 32) / 2, y + 8, ink);
             let label = name(cx, *i);
-            if SMALL.width(&label) <= CELL_W - 4 {
-                ui.c.text_centre(x + 30, y + 48, &label, &SMALL, ink);
+            if ui.c.is_large() {
+                // Three of them leave room for the letters of a list.
+                if UI.width(&label) <= w - 4 {
+                    ui.c.label_centre(x + w / 2, y + 47, w - 4, &label, &UI, ink);
+                } else {
+                    ui.c.text_fit(x + 4, y + 47, w - 8, &label, &UI, ink);
+                }
+            } else if SMALL.width(&label) <= w - 4 {
+                ui.c.text_centre(x + w / 2, y + 48, &label, &SMALL, ink);
             } else {
-                ui.c.text_fit(x + 4, y + 48, CELL_W - 8, &label, &SMALL, ink);
+                ui.c.text_fit(x + 4, y + 48, w - 8, &label, &SMALL, ink);
             }
             let first = screen(*i);
             let news = match program(*i) {
@@ -353,7 +376,7 @@ impl Screen for Launcher {
                 None => 0,
             };
             if news > 0 {
-                badge(ui, x, y, news);
+                badge(ui, x + (w - CELL_W) / 2, y, news);
             }
             if hit.clicked {
                 self.last = *i;
@@ -366,6 +389,10 @@ impl Screen for Launcher {
             }
         }
         ui.set_mode(Mode::List);
+        let (first, is_end) = (self.top as i32 * CELL_H, self.top + ROWS >= rows);
+        let (group, across) = (self.category as u16, columns as u8);
+        let part = Extent { group, first, row: CELL_H, across, is_top: self.top == 0, is_end };
+        ui.c.tell(CONTENT, |at| Told::View { at, part });
         if rows > ROWS {
             draw_scrollbar(&mut ui.c, CONTENT, self.top as i32, ROWS as i32, rows as i32);
         }
@@ -399,11 +426,12 @@ impl Screen for Launcher {
     }
 
     fn save(&self) -> Resume {
-        Resume([self.category as u32, self.last as u32, self.top as u32, 0, 0, 0])
+        Resume([self.category as u32, self.last as u32, self.top as u32, self.columns.into(), 0, 0])
     }
 
     fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
         (self.category, self.last, self.top) = (r.0[0] as usize, r.0[1] as usize, r.0[2] as usize);
+        self.columns = r.0[3] as u8;
     }
 }
 

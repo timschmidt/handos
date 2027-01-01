@@ -134,7 +134,7 @@ impl Screen for Find {
             ui.c.label(8, y + 2, 224, s.more_hits, &SMALL, Ink::Black);
         }
         if count == 0 && !self.text.is_empty() {
-            ui.c.text_centre(120, 140, s.nothing_found, &UI, Ink::Black);
+            ui.c.label_centre(120, 140, 232, s.nothing_found, &UI, Ink::Black);
         }
         let mut bar = ui.bar();
         open |= bar.left(s.open) && count > 0;

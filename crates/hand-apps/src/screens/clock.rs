@@ -131,7 +131,7 @@ impl Clock {
         ui.c.text_centre(120, 62, &time, &NUM84, Ink::Black);
         let from = cx.sys.info(Info::ClockFrom);
         let from: Str<64> = if known { text!("{} · {from}", s.long_date(&now)) } else { s.no_time_why.into() };
-        ui.c.text_centre(120, 134, &from, &SMALL, Ink::Black);
+        ui.c.label_centre(120, 134, 232, &from, &SMALL, Ink::Black);
         let count = (0..).take_while(|i| cx.sys.city(*i).is_some()).count();
         let area = Rect::new(0, 152, CONTENT.w, 4 * ROW);
         let event = ui.list(area, ROW, count, &mut self.cities, |c, r, i, on| {
@@ -162,7 +162,7 @@ impl Clock {
         });
         if count == 0 {
             ui.c.dots(8, 152, 224, Ink::Black);
-            ui.c.text(8, 165, s.no_cities, &UI, Ink::Black);
+            ui.c.label(8, 165, 224, s.no_cities, &UI, Ink::Black);
         }
         if event.is_some() {
             // Of a city there is nothing to open but what can be done to it.
@@ -236,12 +236,12 @@ impl Clock {
         draw_progress(&mut ui.c, Rect::new(8, 146, 224, 8), gone as i32, t.all as i32);
         if t.all > 0 {
             let all: Str<32> = text!("{} {}", s.of, s.duration(t.all.div_ceil(60)));
-            ui.c.text(8, 160, &all, &SMALL, Ink::Black);
+            ui.c.label(8, 160, 224, &all, &SMALL, Ink::Black);
         }
         if t.running && cx.sys.knows_time() {
             let end = (cx.sys.now().minutes() as u32 + t.left / 60) % 1440;
             let end: Str<24> = text!("{} {}", s.rings, cx.clock(end as u16));
-            ui.c.text_right(232, 160, &end, &SMALL, Ink::Black);
+            ui.c.label_right(232, 160, 224, &end, &SMALL, Ink::Black);
         }
         for (i, n) in [1, 3, 5, 10, 20, 60].into_iter().enumerate() {
             let k = i as i32;
@@ -285,7 +285,7 @@ impl Clock {
             ui.wake_at(ui.now + 1000 - u64::from(w.tenths % 10) * 100);
         } else {
             let line: Str<24> = text!("{} {}", w.tenths % 10, s.tenths);
-            ui.c.text_centre(120, 142, &line, &SMALL, Ink::Black);
+            ui.c.label_centre(120, 142, 232, &line, &SMALL, Ink::Black);
         }
         // The newest on top.
         let area = Rect::new(0, 164, CONTENT.w, 5 * ROW_COMPACT);
@@ -297,9 +297,9 @@ impl Clock {
             if !on {
                 c.dots(8, r.y, 224, Ink::Black);
             }
-            c.text(8, r.y + 9, &text!("{}", i + 1) as &Str<8>, &SMALL_BOLD, ink);
-            c.text_right(120, r.y + 8, &tenths(long), &UI, ink);
-            c.text_right(232, r.y + 9, &tenths(end), &SMALL, ink);
+            c.label(8, r.y + 9, 224, &text!("{}", i + 1) as &Str<8>, &SMALL_BOLD, ink);
+            c.label_right(120, r.y + 8, 112, &tenths(long), &UI, ink);
+            c.label_right(232, r.y + 9, 224, &tenths(end), &SMALL, ink);
         });
         let mut bar = ui.bar();
         let word = match (w.running, w.tenths) {
@@ -536,9 +536,9 @@ impl Screen for WakeEdit {
         // Behind all others, so that the focus stays where it is when the
         // choice of a day comes and goes.
         if w.days != 0 {
-            ui.c.text(8, 100, s.alarm_rows[2], &SMALL_BOLD, Ink::Black);
+            ui.c.label(8, 100, 224, s.alarm_rows[2], &SMALL_BOLD, Ink::Black);
             let day = cx.sys.rings_at(i).map_or(Str::new(), |m| s.day(m.day));
-            ui.c.text(81, 100, &day, &UI, Ink::Black);
+            ui.c.label(81, 100, 151, &day, &UI, Ink::Black);
             ui.c.dots(8, 118, 224, Ink::Black);
         } else if pop_row(ui, 92, s.alarm_rows[1], &days(s, &w)) {
             if cx.sys.knows_time() {
