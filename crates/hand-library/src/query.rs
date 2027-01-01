@@ -987,7 +987,6 @@ const CANDIDATES: usize = 4;
 
 #[derive(Default)]
 struct Found {
-    n: usize,
     c: [Option<Song>; CANDIDATES],
 }
 
@@ -995,9 +994,8 @@ impl Found {
     fn add(&mut self, s: Song) {
         if let Some(i) = self.c.iter().position(|c| c.is_some_and(|c| c.loc == s.loc)) {
             self.c[i] = Some(s);
-        } else if self.n < CANDIDATES {
-            self.c[self.n] = Some(s);
-            self.n += 1;
+        } else if let Some(free) = self.c.iter_mut().find(|c| c.is_none()) {
+            *free = Some(s);
         }
     }
 

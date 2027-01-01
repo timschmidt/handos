@@ -4,10 +4,85 @@
 //! `/.handos/queue.bin`, a window of it in RAM) and resolves an item index
 //! when the player asks to open it.
 
-use hand_fs::{BlockDevice, DirEntry, Volume};
+use hand_fs::{BlockDevice, DirEntry, Locator, Volume};
 
 use crate::shuffle::Shuffle;
-use crate::store::TrackRef;
+use crate::store::{TrackRef, name_hash};
+
+/// A song of the queue: where its file's directory entry is, and a trace of
+/// its name. The entry alone does not say which file it is: when the file is
+/// deleted, the next new one may take its place.
+///
+/// Both fit into the 8 bytes of a [`Locator`], as the place of an entry in its
+/// folder never needs 32 bits: a folder of exFAT has 256 MB at most, so 23 are
+/// enough, and up to 2 MB, the most that FAT knows, 16. The rest is for the
+/// name. From the top: the locator's bit 31, a bit for a long folder, 14 bits
+/// of the name and 16 of the place, or 7 and 23.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Item {
+    pub(crate) dir: u32,
+    pub(crate) place: u32,
+}
+
+impl Item {
+    pub const EMPTY: Self = Self { dir: 0, place: 0 };
+    const CONTIGUOUS: u32 = 1 << 31;
+    const LONG: u32 = 1 << 30;
+
+    /// How many bits of `place` say where the entry is.
+    const fn low(place: u32) -> u32 {
+        if place & Self::LONG == 0 { 16 } else { 23 }
+    }
+
+    /// What `place` keeps of a name; 0 stands for one that is not known.
+    const fn name(place: u32, hash: u32) -> u32 {
+        let most = (1 << (30 - Self::low(place))) - 1;
+        (hash ^ hash >> 16) % most + 1
+    }
+
+    /// The song whose name has this [`name_hash`].
+    #[must_use]
+    pub const fn new(l: Locator, hash: u32) -> Self {
+        let at = Self::unnamed(l);
+        Self { dir: at.dir, place: at.place | Self::name(at.place, hash) << Self::low(at.place) }
+    }
+
+    /// From a file that says nothing about names: fits any.
+    #[must_use]
+    pub const fn unnamed(l: Locator) -> Self {
+        let index = l.index & !Self::CONTIGUOUS;
+        let long = if index < 1 << 16 { 0 } else { Self::LONG };
+        // No folder is as long as what is cut off here.
+        let index = index & ((1 << Self::low(long)) - 1);
+        Self { dir: l.dir, place: l.index & Self::CONTIGUOUS | long | index }
+    }
+
+    #[must_use]
+    pub const fn locator(&self) -> Locator {
+        let index = self.place & ((1 << Self::low(self.place)) - 1);
+        Locator { dir: self.dir, index: self.place & Self::CONTIGUOUS | index }
+    }
+
+    /// Whether the file that lies there now, whose name has this hash, is the
+    /// one that was meant.
+    #[must_use]
+    pub const fn fits(&self, hash: u32) -> bool {
+        let name = (self.place & (Self::LONG - 1)) >> Self::low(self.place);
+        name == 0 || name == Self::name(self.place, hash)
+    }
+}
+
+impl From<TrackRef> for Item {
+    fn from(t: TrackRef) -> Self {
+        Self::new(t.locator(), t.name_hash)
+    }
+}
+
+impl From<&DirEntry> for Item {
+    fn from(e: &DirEntry) -> Self {
+        Self::new(e.locator(), name_hash(e.name()))
+    }
+}
 
 /// File extensions the built codecs play (case-insensitive).
 pub const AUDIO_EXTENSIONS: [&str; 12] =
@@ -313,6 +388,25 @@ mod tests {
         let mut q2: Vec<u32> = (0..6).collect();
         assert_eq!(edit(&mut q2, 6, 2, Some(&s), Edit::Remove(1)), None);
         assert_eq!(q2, (0..6).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn an_item_is_a_place_and_a_name() {
+        for index in [0, 1, 0xFFFF, 0x1_0000, 0x7F_FFFF] {
+            for top in [0, 1 << 31] {
+                let l = Locator { dir: 0xFFFF_FF00, index: index | top };
+                let known = Item::new(l, name_hash("a song.mp3"));
+                let unknown = Item::unnamed(l);
+                assert_eq!((known.locator(), unknown.locator()), (l, l));
+                assert!(known.fits(name_hash("a song.mp3")) && unknown.fits(name_hash("a song.mp3")));
+                let others = (0..1000).filter(|i| known.fits(name_hash(&std::format!("{i}.mp3")))).count();
+                assert!(others <= if index > 0xFFFF { 20 } else { 1 }, "{index:x}: {others}");
+                for hash in [0, u32::MAX, 0x8000_8000, 0x3FFE, 0x3FFF] {
+                    let i = Item::new(l, hash);
+                    assert!(i.locator() == l && i.fits(hash) && i != unknown);
+                }
+            }
+        }
     }
 
     #[test]

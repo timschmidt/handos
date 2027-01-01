@@ -230,3 +230,100 @@ fn a_song_that_is_a_circle_is_not_begun_at_each_start() {
     // Said once, although nobody has touched anything.
     assert!(troubles[0].is_some() && troubles[1..].iter().all(Option::is_none), "{troubles:?}");
 }
+
+/// A card with `n` songs, of which one is long enough to stay in.
+fn many(n: u32) -> SparseDisk {
+    let (short, long) = (wav(RATE, &noise(1, 40)), wav(RATE, &noise(2, RATE as usize * 60)));
+    let names: Vec<_> = (0..n).map(|i| format!("/Music/{i:04}.wav")).collect();
+    let list: Vec<_> =
+        names.iter().map(|n| (&n[..], if n.contains("0005") { &long[..] } else { &short[..] })).collect();
+    card_with(&list)
+}
+
+/// The list was emptied before it was written anew, in several steps if it is
+/// a long one: the power gone in between left the song alone.
+#[test]
+fn a_long_queue_outlasts_a_cut_in_any_write() {
+    const SONGS: u32 = 1100;
+    let first = shared(many(SONGS));
+    with_rig(&first, &Card::slow(), |rig| {
+        rig.music.play_path("/Music/0005.wav", false);
+        rig.until(20_000, |r| r.track().of == SONGS as u16);
+        rig.run_ms(500);
+        block_on(rig.reader.keep(&mut rig.volume));
+    });
+    let first = std::rc::Rc::unwrap_or_clone(first).into_inner().freeze();
+    let session = |disk: &std::rc::Rc<std::cell::RefCell<SparseDisk>>, card: &std::rc::Rc<Card>| {
+        with_rig(disk, card, |rig| {
+            rig.run_ms(200);
+            rig.music.remove_queued(700);
+            rig.run_ms(300);
+            block_on(rig.reader.keep(&mut rig.volume));
+        });
+    };
+    let card = Card::slow();
+    session(&shared(first.clone()), &card);
+    let all = card.writes.get();
+    let (mut old, mut new) = (0, 0);
+    for cut in 0..=all {
+        let disk = shared(first.clone());
+        let card = Card::slow();
+        card.writes_left.set(Some(cut));
+        session(&disk, &card);
+        with_rig(&disk, &Card::slow(), |rig| {
+            rig.run_ms(300);
+            let t = rig.track();
+            assert_eq!((t.title.as_str(), t.place), ("0005", 6), "after {cut} of {all} sectors: {t:?}");
+            match u32::from(t.of) {
+                SONGS => old += 1,
+                n if n == SONGS - 1 => new += 1,
+                n => panic!("after {cut} of {all} sectors: {n} songs"),
+            }
+        });
+    }
+    println!("{all} sectors, the old queue {old} times, the new one {new}");
+    assert!(old > 0 && new > 0);
+}
+
+/// A song of the queue is deleted, and a new file takes its place in the
+/// folder. That one is none of the queue's, also after a restart.
+#[test]
+fn a_new_file_is_not_played_for_a_deleted_one() {
+    let (disk, songs) = card();
+    let disk = shared(disk);
+    let other = noise(77, 50_000);
+    let change = || {
+        let mut d = disk.borrow_mut();
+        let mut cache = vec![hand_fs::CacheSlot::EMPTY; 8];
+        let opts = hand_fs::MountOptions { read_only: false, write_prefix: None, partition: None };
+        block_on(async {
+            let mut v = hand_fs::Volume::mount(&mut *d, &mut cache, opts).await.unwrap();
+            v.remove("/Music/2.wav").await.unwrap();
+        });
+        add_files(&mut d, &[("/Music/x.wav", &wav(RATE, &other))]);
+    };
+    with_rig(&disk, &Card::slow(), |rig| {
+        rig.music.play_path("/Music/1.wav", false);
+        rig.run_ms(500);
+        block_on(rig.reader.keep(&mut rig.volume));
+    });
+    change();
+    for _ in 0..2 {
+        with_rig(&disk, &Card::slow(), |rig| {
+            rig.run_ms(500);
+            assert_eq!((rig.track().title.as_str(), rig.track().of), ("1", 5));
+            rig.music.play();
+            rig.run_ms(200);
+            rig.music.player_key(PlayerKey::Next);
+            rig.run_ms(1000);
+            assert_eq!(rig.track().title.as_str(), "3", "{:?}", rig.music.take_trouble());
+            assert!(rig.music.take_trouble().is_some());
+            let sound = rig.sound();
+            let part = &sound[sound.len() - 300..][..100];
+            assert!(songs[3].windows(100).any(|w| w == part));
+            rig.music.play_queued(1);
+            rig.run_ms(500);
+            block_on(rig.reader.keep(&mut rig.volume));
+        });
+    }
+}

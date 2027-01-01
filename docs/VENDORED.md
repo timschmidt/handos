@@ -1,6 +1,6 @@
 # Code taken from Orpheus
 
-Orpheus is the owner's firmware for a music player, licensed MIT OR Apache-2.0 like HandOS. The crates below started as copies of its revision `162afc97caacc6f339e40978b9510dd5c1aa691d` (2026-11-28). They are now part of HandOS and changed here freely; nothing is synchronised.
+Orpheus is the owner's firmware for a music player, licensed MIT OR Apache-2.0 like HandOS. The crates below started as copies of its revision `162afc97caacc6f339e40978b9510dd5c1aa691d` (2026-11-28). They are now part of HandOS and changed here freely; nothing is synchronised. What was taken over since is listed [below](#taken-later).
 
 What changed everywhere: files live under `/.handos` instead of `/.orpheus`, references to Orpheus's plan are gone, tests use `hand-testkit`, leave no files behind and do not pass when a tool or an input is missing, and the fuzz inputs are a selection (a few dozen small files per target; Orpheus has the full set).
 
@@ -23,6 +23,16 @@ What changed everywhere: files live under `/.handos` instead of `/.orpheus`, ref
 | `hand-index` | `orpheus-index`, names from `orpheus-apps` | What a file is and how names sort now live here (`names`), so nothing depends on the applications. |
 | `hand-library` | `orpheus-library` | No longer depends on the applications. Takes the names in Ogg files. |
 | `hand-player` | `orpheus-player` | Uses `hand-index`'s checksum. A queue that is edited may have 4096 songs instead of 256, its file is read and written in pieces, and the order of a shuffle can be left to chance (`stir`). |
+
+## Taken later
+
+Fixes and tests of Orpheus after that revision, from its branch `post-0.1`. None was copied over ours: each was put into the code as it stood here, after its test had failed on it.
+
+| Crate | From | What |
+|---|---|---|
+| `hand-player` | `63084b54`, `de4391c1` | A song of the queue knows its name, so that a new file in the place of a deleted one is not played for it; here the name needs no memory of its own, and the queue's file is named `YQU2`. Songs that open and then fail count as failures in a row. |
+| `hand-music` | the idea of `aecfe52f` | The queue is written under another name first. What is done about a cut between the queue and the place in it is our own. |
+| `hand-index`, `hand-library` | `b705acc9`, `7110f809` | A damaged or unreadable old library, one file that cannot be read, and wrong data in the files of the sort no longer end every scan. A song that was recorded and deleted four times is found again. Not taken: the limit for folders in a circle, as they are walked once here. |
 
 ## Work of others inside these crates
 

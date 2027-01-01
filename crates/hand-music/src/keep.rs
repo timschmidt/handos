@@ -2,12 +2,14 @@
 //!
 //! Two files, as `hand-player` lays them out: `queue.bin` is written when the
 //! queue changes, and `player.bin` when the song does, at a pause and once a
-//! minute. Both have checksums, and the second holds two places in turn, so
-//! that a power cut costs a minute at most.
+//! minute. Both have checksums. The queue is written under another name, which
+//! it gives up when it is complete, and the second file holds two places in
+//! turn, so that a power cut costs a minute at most.
 
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_fs::{BlockDevice, Error, File, OpenMode, Volume};
 use hand_player::image::{IMAGE_LEN, QueueReader, QueueWriter, StoreImage};
+use hand_player::queue::Item;
 use hand_player::{Actions, Command, Config, Event, Player};
 
 use crate::Complaint;
@@ -16,6 +18,7 @@ use crate::reader::{Failure, Reader};
 const FOLDER: &str = "/.handos";
 const PLACE: &str = "/.handos/player.bin";
 const QUEUE: &str = "/.handos/queue.bin";
+const NEW_QUEUE: &str = "/.handos/queue.new";
 /// Of the queue's file, written or read in a step.
 const PIECE: usize = 4096;
 
@@ -34,6 +37,8 @@ pub(crate) struct Keep {
     pub load: Load,
     reading: Option<(File, QueueReader)>,
     writing: Option<(File, QueueWriter)>,
+    /// It is written, and has to get its name.
+    written: bool,
     /// The queue in memory is not the one in the file.
     changed: bool,
     /// The card takes no writes: do not try again until the next one.
@@ -42,7 +47,15 @@ pub(crate) struct Keep {
 
 impl Keep {
     pub fn new(load: Load) -> Self {
-        Self { image: StoreImage::new(), load, reading: None, writing: None, changed: false, failed: false }
+        Self {
+            image: StoreImage::new(),
+            load,
+            reading: None,
+            writing: None,
+            written: false,
+            changed: false,
+            failed: false,
+        }
     }
 
     pub fn queue_changed(&mut self) {
@@ -104,8 +117,20 @@ impl<M: RawMutex> Reader<'_, M> {
 
     async fn resume<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) {
         let mut out = Actions::default();
-        let saved = self.player.saved().and_then(|r| r.track);
-        if saved.is_some() && self.player.resume(self.queue, self.len as u32, false, &mut out) {
+        let record = self.player.saved();
+        let saved = record.and_then(|r| r.track);
+        let (id, len) = (self.queue, self.len as u32);
+        // The power may have gone after the queue was written and before the
+        // place was: the song is in the new queue then, too.
+        let item = record.filter(|r| (r.queue_id, r.queue_len) != (id, len)).and(saved).and_then(|t| {
+            let same = |i: &Item| i.locator() == t.locator() && i.fits(t.name_hash);
+            self.queue().iter().position(same)
+        });
+        let begun = match item {
+            Some(i) => self.player.resume_at(id, len, i as u32, false, &mut out),
+            None => saved.is_some() && self.player.resume(id, len, false, &mut out),
+        };
+        if begun {
             let failed = self.act(card, &out).await.is_some();
             // The card may have been changed elsewhere since then, and places
             // on it mean other files now.
@@ -136,9 +161,10 @@ impl<M: RawMutex> Reader<'_, M> {
     async fn save_piece<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Result<bool, Failure<D>> {
         let keep = &mut self.keep;
         if let Some((mut f, mut w)) = keep.writing.take() {
-            // If the queue changed again, this file is closed as it is, which
-            // its checksum gives away, and then written anew.
-            if !keep.changed {
+            // If the queue changed again, this file is closed as it is, and
+            // then written anew.
+            keep.written = !keep.changed;
+            if keep.written {
                 let shelf = &mut *self.shelf;
                 let queue = &shelf.queues[self.side][..self.len];
                 let n = w.piece(self.serial, self.queue, queue, &mut shelf.chunk[..PIECE]);
@@ -151,9 +177,13 @@ impl<M: RawMutex> Reader<'_, M> {
             card.close(f).await?;
             return Ok(true);
         }
+        if core::mem::take(&mut keep.written) && !keep.changed {
+            card.rename(NEW_QUEUE, QUEUE).await?;
+            return Ok(true);
+        }
         if keep.changed {
             make_folder(card).await?;
-            let f = card.open(QUEUE, OpenMode::Create).await?;
+            let f = card.open(NEW_QUEUE, OpenMode::Create).await?;
             (keep.writing, keep.changed) = (Some((f, QueueWriter::default())), false);
             return Ok(true);
         }

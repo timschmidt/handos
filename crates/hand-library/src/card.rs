@@ -20,6 +20,8 @@ use crate::TagSource;
 pub struct TagState {
     /// The folder's first entry, and the next entry to read.
     start: Option<DirCursor>,
+    /// It is the card's root.
+    root: bool,
     cur: Option<DirCursor>,
     /// The audio file whose tags are being read.
     file: Option<File>,
@@ -36,7 +38,7 @@ const PATIENCE: u16 = 5000;
 impl TagState {
     #[must_use]
     pub const fn new() -> TagState {
-        TagState { start: None, cur: None, file: None, last: None, waited: None }
+        TagState { start: None, root: false, cur: None, file: None, last: None, waited: None }
     }
 }
 
@@ -66,12 +68,16 @@ impl<D: BlockDevice> DirSource for CardTags<'_, '_, '_, '_, D> {
         self.st.last = None;
         let Some(cur) = self.st.cur.as_mut() else { return Ok(None) };
         let e = &mut *self.e;
+        let root = self.st.root;
         let r = self.io.with_vol(|vol, cx| {
             loop {
                 match spin(cx, vol.read_dir_step(cur, e)) {
                     Ok(true) => {}
-                    // Of a damaged folder, what could be read.
-                    Ok(false) | Err(Error::Corrupt) => return Ok(None),
+                    Ok(false) => return Ok(None),
+                    // Of a damaged folder, what could be read. Not of the
+                    // root: a library without music would take the place of a
+                    // good one.
+                    Err(Error::Corrupt) if !root => return Ok(None),
                     Err(x) => return Err(x),
                 }
                 if is_dot(e) {
@@ -94,6 +100,7 @@ impl<D: BlockDevice> TagSource for CardTags<'_, '_, '_, '_, D> {
         self.st.start = None;
         self.st.cur = None;
         self.st.last = None;
+        self.st.root = dir.is_none();
         let e = &mut *self.e;
         let found = self.io.with_vol(|vol, cx| -> Result<Option<(DirCursor, DirCursor)>, Self::Error> {
             let start = match dir {
@@ -163,5 +170,9 @@ impl<D: BlockDevice> TagSource for CardTags<'_, '_, '_, '_, D> {
             }
             n => n,
         }
+    }
+
+    fn is_wait(e: &Self::Error) -> bool {
+        matches!(e, Error::Again)
     }
 }

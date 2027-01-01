@@ -23,8 +23,8 @@ use hand_fs::{BlockDevice, DirEntry, Error, File, Locator, Volume};
 use hand_index::card::Handles;
 use hand_library::card::TagState;
 use hand_library::{FindStep, Library, Suspended};
-use hand_player::queue::{Edit, edit};
-use hand_player::{Action, Actions, Command, Config, Event, Player, State, TrackRef, image};
+use hand_player::queue::{Edit, Item, edit};
+use hand_player::{Action, Actions, Command, Config, Event, Player, State, TrackRef, image, name_hash};
 use hand_stream::ByteSource;
 use hand_stream::ring::Target;
 use hand_ui::Str;
@@ -50,7 +50,7 @@ pub(crate) type Failure<D> = Error<<D as BlockDevice>::Error>;
 /// Memory for the [`Reader`], for PSRAM: 92 KB.
 pub struct Shelf {
     /// The queue, and the one that is being put together.
-    pub(crate) queues: [[Locator; QUEUE]; 2],
+    pub(crate) queues: [[Item; QUEUE]; 2],
     pub(crate) chunk: [u8; CHUNK],
     pub(crate) scratch: [u8; SCRATCH],
 }
@@ -58,7 +58,7 @@ pub struct Shelf {
 impl Shelf {
     #[must_use]
     pub const fn new() -> Self {
-        Self { queues: [[Locator { dir: 0, index: 0 }; QUEUE]; 2], chunk: [0; CHUNK], scratch: [0; SCRATCH] }
+        Self { queues: [[Item::EMPTY; QUEUE]; 2], chunk: [0; CHUNK], scratch: [0; SCRATCH] }
     }
 }
 
@@ -310,7 +310,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         self.deck.with(|f| f.trouble = Some(Trouble { what, name: name.into() }));
     }
 
-    pub(crate) fn queue(&self) -> &[Locator] {
+    pub(crate) fn queue(&self) -> &[Item] {
         self.shelf.queues.get(self.side).and_then(|q| q.get(..self.len)).unwrap_or(&[])
     }
 
@@ -350,7 +350,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
                 Action::OpenTrack { track, start_frame, paused } => {
                     self.want_ahead = None;
                     self.set_paused(paused);
-                    let at = (track.serial == self.serial).then(|| track.locator());
+                    let at = (track.serial == self.serial).then(|| track.into());
                     match self.open(card, at, u32::MAX).await {
                         Ok(song) if song.track == track => self.begin(song, start_frame).await,
                         _ => failed = Some(Event::OpenFailed),
@@ -390,11 +390,11 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         }
     }
 
-    /// Opens the file of a queue item.
+    /// Opens the file of a queue item, if it is still the same one.
     async fn open<D: BlockDevice>(
         &mut self,
         card: &mut Volume<'_, D>,
-        at: Option<Locator>,
+        at: Option<Item>,
         item: u32,
     ) -> Result<Song, (Complaint, Str<64>)> {
         let at = at.ok_or((Complaint::Gone, Str::new()))?;
@@ -403,7 +403,10 @@ impl<'d, M: RawMutex> Reader<'d, M> {
             Error::NotFound | Error::Corrupt | Error::IsADirectory => Complaint::Gone,
             _ => Complaint::Card,
         };
-        card.open_locator(at, e).await.map_err(|x| (why(x), Str::new()))?;
+        card.open_locator(at.locator(), e).await.map_err(|x| (why(x), Str::new()))?;
+        if !at.fits(name_hash(e.name())) {
+            return Err((Complaint::Gone, Str::new()));
+        }
         let (name, kind) = e.name().rsplit_once('.').unwrap_or((e.name(), ""));
         let name: Str<64> = name.into();
         let mut lower = Str::<8>::new();
@@ -413,7 +416,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         }
         let file = card.open_entry(e).map_err(|x| (why(x), name))?;
         self.ids = self.ids.wrapping_add(1).max(1);
-        let track = TrackRef::new(self.serial, at, e.name());
+        let track = TrackRef::new(self.serial, at.locator(), e.name());
         Ok(Song { id: self.ids, item, track, file, name, kind: lower, failed: 0 })
     }
 
@@ -602,7 +605,7 @@ impl<'d, M: RawMutex> Reader<'d, M> {
         self.tell(card, Event::Command(command)).await;
     }
 
-    async fn edit<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, e: Edit<Locator>) {
+    async fn edit<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, e: Edit<Item>) {
         if self.player.is_empty() {
             if let Edit::PlayNext(at) | Edit::Add(at) = e {
                 self.shelf.queues[1 - self.side][0] = at;

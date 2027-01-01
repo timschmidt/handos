@@ -12,7 +12,7 @@ use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_fs::{BlockDevice, DirCursor, DirEntry, Error, File, Locator, Volume};
 use hand_library::{List, SampleStep};
 use hand_player::TrackRef;
-use hand_player::queue::is_audio;
+use hand_player::queue::{Item, is_audio};
 use hand_ui::Str;
 
 use crate::front::LISTS;
@@ -101,7 +101,7 @@ struct Into<'a> {
 }
 
 impl Into<'_> {
-    fn add(&mut self, at: Locator) {
+    fn add(&mut self, at: Item) {
         if let Some(to) = self.shelf.queues[self.side].get_mut(self.n) {
             *to = at;
             self.n += 1;
@@ -111,17 +111,17 @@ impl Into<'_> {
 
 /// Up to [`ROWS`] songs of the library, for [`Reader::ask`].
 struct Batch {
-    songs: [Locator; ROWS as usize],
+    songs: [Item; ROWS as usize],
     n: usize,
 }
 
 impl Batch {
     const fn new() -> Self {
-        Self { songs: [Locator { dir: 0, index: 0 }; ROWS as usize], n: 0 }
+        Self { songs: [Item::EMPTY; ROWS as usize], n: 0 }
     }
     fn add(&mut self, t: TrackRef) -> bool {
         if let Some(to) = self.songs.get_mut(self.n) {
-            *to = t.locator();
+            *to = t.into();
             self.n += 1;
         }
         true
@@ -217,7 +217,7 @@ impl<M: RawMutex> Reader<'_, M> {
         if !alone && let Ok(at) = card.open_dir(folder).await {
             self.fill_with(Source::Folder { at, first }, 0, false);
         } else {
-            self.shelf.queues[1 - self.side][0] = first;
+            self.shelf.queues[1 - self.side][0] = (&*e).into();
             self.fill = None;
             self.play_queue(card, 1, 0, false).await;
         }
@@ -257,7 +257,7 @@ impl<M: RawMutex> Reader<'_, M> {
                     if entry.locator() == *first {
                         fill.start = into.n as u32;
                     }
-                    into.add(entry.locator());
+                    into.add((&*entry).into());
                 }
             }
             Source::Listed { file, at, folder, middle } => {
@@ -274,7 +274,7 @@ impl<M: RawMutex> Reader<'_, M> {
                     && card.stat(&p, entry).await.is_ok()
                     && !entry.is_dir()
                 {
-                    into.add(entry.locator());
+                    into.add((&*entry).into());
                 }
                 done = read == 0;
             }

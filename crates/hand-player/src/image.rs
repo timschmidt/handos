@@ -25,12 +25,15 @@
 //!
 //! | Offset | Bytes | Value |
 //! |---|---|---|
-//! | 0 | 4 | magic `YQU1` |
+//! | 0 | 4 | magic `YQU2` |
 //! | 4 | 4 | item count `n` |
 //! | 8 | 4 | queue identity ([`queue_id`]: CRC-32 of serial and locators) |
 //! | 12 | 4 | volume serial |
-//! | 16 | 8·n | locators: parent directory first cluster, entry index |
+//! | 16 | 8·n | songs: parent directory first cluster, entry index and name ([`Item`]) |
 //! | 16 + 8·n | 4 | CRC-32 of everything before |
+//!
+//! Until the end of 2026 the magic was `YQU1`, and nothing was said about the
+//! names. Such a file is still read.
 //!
 //! [`ResumeRecord`]: crate::ResumeRecord
 
@@ -39,6 +42,7 @@ use core::ops::Range;
 use hand_fs::Locator;
 use hand_index::crc32_update;
 
+use crate::queue::Item;
 use crate::store::{AUTO_MARKS_LEN, AutoMarks, BOOKMARKS_LEN, Bookmark, Bookmarks, Key, PlayerStore, RECORD_LEN};
 
 /// Size of `player.bin`.
@@ -191,8 +195,10 @@ impl PlayerStore for Loading<'_> {
 
 // ------------------------------------------------------------ queue file
 
-pub const QUEUE_MAGIC: [u8; 4] = *b"YQU1";
-/// Header bytes before the locators.
+pub const QUEUE_MAGIC: [u8; 4] = *b"YQU2";
+/// Without names.
+const QUEUE_MAGIC_1: [u8; 4] = *b"YQU1";
+/// Header bytes before the songs.
 pub const QUEUE_HEAD: usize = 16;
 
 /// Bytes of a queue file with `n` items.
@@ -209,17 +215,29 @@ pub struct QueueHeader {
     pub serial: u32,
 }
 
-fn loc_bytes(l: Locator) -> [u8; 8] {
-    let mut b = [0u8; 8];
-    b[..4].copy_from_slice(&l.dir.to_le_bytes());
-    b[4..].copy_from_slice(&l.index.to_le_bytes());
-    b
+fn pair(a: u32, b: u32) -> [u8; 8] {
+    (u64::from(a) | u64::from(b) << 32).to_le_bytes()
+}
+
+fn item_bytes(i: Item) -> [u8; 8] {
+    pair(i.dir, i.place)
+}
+
+/// What counts for the queue's identity: the place without the name, as it
+/// was before there were names.
+fn loc_bytes(i: Item) -> [u8; 8] {
+    let l = i.locator();
+    pair(l.dir, l.index)
+}
+
+fn item_of(named: bool, dir: u32, place: u32) -> Item {
+    if named { Item { dir, place } } else { Item::unnamed(Locator { dir, index: place }) }
 }
 
 /// The queue's identity (what the resume record compares): CRC-32 of the
 /// volume serial and the locators, never 0.
 #[must_use]
-pub fn queue_id(serial: u32, locs: &[Locator]) -> u32 {
+pub fn queue_id(serial: u32, locs: &[Item]) -> u32 {
     let mut c = crc32_update(0, &serial.to_le_bytes());
     for &l in locs {
         c = crc32_update(c, &loc_bytes(l));
@@ -230,7 +248,7 @@ pub fn queue_id(serial: u32, locs: &[Locator]) -> u32 {
 /// Write the queue file for `locs` into `out`; returns its length, or
 /// `None` if `out` is too small.
 #[must_use]
-pub fn encode_queue(serial: u32, locs: &[Locator], out: &mut [u8]) -> Option<usize> {
+pub fn encode_queue(serial: u32, locs: &[Item], out: &mut [u8]) -> Option<usize> {
     let len = queue_file_len(locs.len());
     let out = out.get_mut(..len)?;
     let n = u32::try_from(locs.len()).ok()?;
@@ -240,7 +258,7 @@ pub fn encode_queue(serial: u32, locs: &[Locator], out: &mut [u8]) -> Option<usi
     out[12..16].copy_from_slice(&serial.to_le_bytes());
     for (i, &l) in locs.iter().enumerate() {
         let o = QUEUE_HEAD + 8 * i;
-        out[o..o + 8].copy_from_slice(&loc_bytes(l));
+        out[o..o + 8].copy_from_slice(&item_bytes(l));
     }
     let crc = crc32_update(0, &out[..len - 4]);
     out[len - 4..].copy_from_slice(&crc.to_le_bytes());
@@ -250,9 +268,10 @@ pub fn encode_queue(serial: u32, locs: &[Locator], out: &mut [u8]) -> Option<usi
 /// Read a queue file back into `out`. `None` if it is damaged, or holds
 /// more items than `out` (the firmware's queue length).
 #[must_use]
-pub fn decode_queue(b: &[u8], out: &mut [Locator]) -> Option<QueueHeader> {
+pub fn decode_queue(b: &[u8], out: &mut [Item]) -> Option<QueueHeader> {
     let w = |o: usize| -> Option<u32> { Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?)) };
-    if b.get(..4)? != QUEUE_MAGIC {
+    let named = b.get(..4)? == QUEUE_MAGIC;
+    if !named && b[..4] != QUEUE_MAGIC_1 {
         return None;
     }
     let n = usize::try_from(w(4)?).ok()?;
@@ -265,7 +284,7 @@ pub fn decode_queue(b: &[u8], out: &mut [Locator]) -> Option<QueueHeader> {
     }
     for (i, slot) in out[..n].iter_mut().enumerate() {
         let o = QUEUE_HEAD + 8 * i;
-        *slot = Locator { dir: w(o)?, index: w(o + 4)? };
+        *slot = item_of(named, w(o)?, w(o + 4)?);
     }
     let h = QueueHeader { len: w(4)?, id: w(8)?, serial: w(12)? };
     // The stored identity must be the one these locators give.
@@ -285,7 +304,7 @@ impl QueueWriter {
     /// The next bytes of the file, as many as `out` takes (at least 16);
     /// their number, 0 after the last. `locs` and `id` ([`queue_id`]) must be
     /// the same each time.
-    pub fn piece(&mut self, serial: u32, id: u32, locs: &[Locator], out: &mut [u8]) -> usize {
+    pub fn piece(&mut self, serial: u32, id: u32, locs: &[Item], out: &mut [u8]) -> usize {
         let mut n = 0;
         while let Some(free) = out.get_mut(n..).filter(|_| self.at < locs.len() + 2) {
             let mut b = [0; QUEUE_HEAD];
@@ -298,7 +317,7 @@ impl QueueWriter {
                     QUEUE_HEAD
                 }
                 Some(Some(l)) => {
-                    b[..8].copy_from_slice(&loc_bytes(*l));
+                    b[..8].copy_from_slice(&item_bytes(*l));
                     8
                 }
                 Some(None) => {
@@ -324,6 +343,7 @@ pub struct BadQueue;
 pub struct QueueReader {
     head: Option<QueueHeader>,
     items: usize,
+    named: bool,
     crc: u32,
     id: u32,
 }
@@ -332,14 +352,15 @@ impl QueueReader {
     /// The next bytes of the file into `out`; every piece but the last is a
     /// multiple of 16 bytes. `Ok(Some(_))` when the queue is complete and
     /// sound, `Err` if it is damaged or longer than `out`.
-    pub fn piece(&mut self, mut b: &[u8], out: &mut [Locator]) -> Result<Option<QueueHeader>, BadQueue> {
+    pub fn piece(&mut self, mut b: &[u8], out: &mut [Item]) -> Result<Option<QueueHeader>, BadQueue> {
         let w = |b: &[u8], o: usize| Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?));
         let head = match self.head {
             Some(h) => h,
             None => {
                 let (h, rest) = b.split_first_chunk::<QUEUE_HEAD>().ok_or(BadQueue)?;
                 let (Some(len), Some(id), Some(serial)) = (w(h, 4), w(h, 8), w(h, 12)) else { return Err(BadQueue) };
-                if h[..4] != QUEUE_MAGIC || len as usize > out.len() {
+                self.named = h[..4] == QUEUE_MAGIC;
+                if !self.named && h[..4] != QUEUE_MAGIC_1 || len as usize > out.len() {
                     return Err(BadQueue);
                 }
                 self.crc = crc32_update(0, h);
@@ -355,8 +376,8 @@ impl QueueReader {
             let (Some(dir), Some(index), Some(to)) = (w(item, 0), w(item, 4), out.get_mut(self.items)) else {
                 return Err(BadQueue);
             };
-            *to = Locator { dir, index };
-            (self.crc, self.id) = (crc32_update(self.crc, item), crc32_update(self.id, item));
+            *to = item_of(self.named, dir, index);
+            (self.crc, self.id) = (crc32_update(self.crc, item), crc32_update(self.id, &loc_bytes(*to)));
             (self.items, b) = (self.items + 1, rest);
         }
         match w(b, 0) {
@@ -373,11 +394,25 @@ mod tests {
     use std::vec;
     use std::vec::Vec;
 
+    /// The same queue as it was written before there were names.
+    fn unnamed(file: &[u8]) -> Vec<u8> {
+        let mut old = b"YQU1".to_vec();
+        old.extend_from_slice(&file[4..QUEUE_HEAD]);
+        for i in file[QUEUE_HEAD..file.len() - 4].as_chunks::<8>().0 {
+            let w = |o: usize| u32::from_le_bytes(i[o..o + 4].try_into().unwrap());
+            old.extend_from_slice(&loc_bytes(Item { dir: w(0), place: w(4) }));
+        }
+        let crc = crc32_update(0, &old);
+        old.extend_from_slice(&crc.to_le_bytes());
+        old
+    }
+
     /// In pieces, the same file and the same queue as at once.
     #[test]
     fn a_queue_file_in_pieces() {
         for n in [0usize, 1, 7, 100, 700] {
-            let locs: Vec<Locator> = (0..n as u32).map(|i| Locator { dir: i / 9, index: i * 77 }).collect();
+            let song = |i: u32| Item::new(Locator { dir: i / 9, index: i * 77 }, i * 31);
+            let locs: Vec<Item> = (0..n as u32).map(song).collect();
             let mut want = vec![0; queue_file_len(n)];
             assert_eq!(encode_queue(5, &locs, &mut want), Some(want.len()));
             for size in [16, 48, 4096] {
@@ -392,7 +427,7 @@ mod tests {
                 }
                 assert!(file == want);
                 let load = |file: &[u8]| {
-                    let (mut r, mut out) = (QueueReader::default(), vec![Locator { dir: 0, index: 0 }; 700]);
+                    let (mut r, mut out) = (QueueReader::default(), vec![Item::EMPTY; 700]);
                     for part in file.chunks(size) {
                         if let Some(h) = r.piece(part, &mut out)? {
                             return Ok(Some((h, out[..h.len as usize].to_vec())));
@@ -402,6 +437,10 @@ mod tests {
                 };
                 let (h, got) = load(&file).unwrap().unwrap();
                 assert!(got == locs && h.serial == 5 && h.id == queue_id(5, &locs));
+                // One without names, from before.
+                let plain: Vec<Item> = locs.iter().map(|l| Item::unnamed(l.locator())).collect();
+                let (h, got) = load(&unnamed(&file)).unwrap().unwrap();
+                assert!(got == plain && h.id == queue_id(5, &locs));
                 assert!(matches!(load(&file[..file.len() - 1]), Err(BadQueue) | Ok(None)));
                 for at in (0..file.len()).step_by(1 + n / 20) {
                     let mut bad = file.clone();
@@ -503,11 +542,12 @@ mod tests {
 
     #[test]
     fn queue_file_round_trip_and_damage() {
-        let locs: [Locator; 5] = core::array::from_fn(|i| Locator { dir: 100 + i as u32, index: 3 * i as u32 });
+        let song = |i: u32| Item::new(Locator { dir: 100 + i, index: 3 * i }, 7 * i);
+        let locs: [Item; 5] = core::array::from_fn(|i| song(i as u32));
         let mut buf = [0u8; 128];
         let n = encode_queue(0xCAFE, &locs, &mut buf).unwrap();
         assert_eq!(n, queue_file_len(5));
-        let mut out = [Locator { dir: 0, index: 0 }; 8];
+        let mut out = [Item::EMPTY; 8];
         let h = decode_queue(&buf[..n], &mut out).unwrap();
         assert_eq!(h, QueueHeader { len: 5, id: queue_id(0xCAFE, &locs), serial: 0xCAFE });
         assert_eq!(&out[..5], &locs);
@@ -522,6 +562,8 @@ mod tests {
         assert_eq!(decode_queue(&buf[..n - 1], &mut out), None);
         assert_eq!(decode_queue(&buf[..n], &mut out[..4]), None);
         assert_eq!(encode_queue(1, &locs, &mut buf[..n - 1]), None);
+        assert_eq!(decode_queue(&unnamed(&buf[..n]), &mut out), Some(h));
+        assert_eq!(out[..5], locs.map(|l| Item::unnamed(l.locator())));
         // An empty queue is valid.
         let n0 = encode_queue(7, &[], &mut buf).unwrap();
         assert_eq!(decode_queue(&buf[..n0], &mut out).map(|h| h.len), Some(0));

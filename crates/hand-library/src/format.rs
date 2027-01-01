@@ -309,6 +309,15 @@ pub(crate) fn cat_fields(item: &[u8]) -> [&[u8]; cat::FIELDS] {
     out
 }
 
+/// Whether the strings of `item` are strings of the length they may have
+/// and fill it exactly.
+pub(crate) fn cat_fits(item: &[u8]) -> bool {
+    let f = cat_fields(item);
+    cat::FIXED + f.iter().map(|s| 1 + s.len()).sum::<usize>() == item.len()
+        && usize::from(rd16(item, 0)) == item.len()
+        && f.iter().all(|s| s.len() <= 127 && core::str::from_utf8(s).is_ok())
+}
+
 /// Bytes per `DIRS` row.
 pub(crate) const DIR_ROW: usize = 40;
 

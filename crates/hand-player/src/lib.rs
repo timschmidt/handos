@@ -504,6 +504,24 @@ impl Player {
         }
     }
 
+    /// [`resume`](Self::resume) after the power went between the writing of
+    /// the queue and that of the record: the queue is another one, but the
+    /// record's song is in it, as its `item`.
+    pub fn resume_at(&mut self, queue_id: u32, queue_len: u32, item: u32, play: bool, out: &mut Actions) -> bool {
+        let Some(r) = self.loaded.filter(|_| item < queue_len) else { return false };
+        (self.repeat, self.queue_id, self.len) = (r.repeat, queue_id, queue_len);
+        self.seed = r.seed;
+        if r.shuffle {
+            self.seed = seed_starting_with(queue_len, r.seed, item);
+        }
+        self.shuffle = r.shuffle.then(|| Shuffle::new(queue_len, self.seed));
+        self.open(self.pos_of(item), r.frame, false, !play, out);
+        if let Some(c) = &mut self.cur {
+            c.track = r.track;
+        }
+        true
+    }
+
     fn record(&self) -> ResumeRecord {
         let c = self.cur;
         ResumeRecord {
@@ -591,6 +609,7 @@ impl Player {
         if failed {
             self.cancel_prefetch(out);
         } else {
+            self.failures = 0;
             self.auto_done(store);
         }
         // Repeat-one after a failure would retry the same broken file.
@@ -633,6 +652,11 @@ impl Player {
     pub fn position(&mut self, frame: u64, out: &mut Actions) {
         let Some(c) = &mut self.cur else { return };
         c.frame = frame;
+        // It plays. Opened alone says nothing: a damaged file can be given up
+        // right after that.
+        if frame >= 2 * u64::from(c.rate) {
+            self.failures = 0;
+        }
         if let (Some(a), Some(b)) = self.ab
             && frame >= b
         {
@@ -655,7 +679,6 @@ impl Player {
                     c.rate = rate;
                     c.frames = frames;
                 }
-                self.failures = 0;
                 self.state = if self.open_paused { State::Paused } else { State::Playing };
                 // A long file opened at its start continues where it was
                 // left.

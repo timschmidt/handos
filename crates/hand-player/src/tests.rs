@@ -270,6 +270,39 @@ fn next_prev_seek() {
     assert_eq!(p.state(), State::Stopped);
 }
 
+/// A song that opens and then fails did not count as a failure in a row, so
+/// a repeated folder of such files was gone through for ever.
+#[test]
+fn songs_that_open_and_fail_are_not_repeated_for_ever() {
+    let lens = [441_000u64; 3];
+    let (mut p, mut st, mut sim) = setup(&lens);
+    sim.run(&mut p, &mut st, cmd(Command::Repeat(Repeat::All)));
+    sim.run(&mut p, &mut st, cmd(Command::PlayQueue { id: 1, len: 3, start: 0 }));
+    let mut n = 0;
+    while p.state() == State::Playing {
+        sim.play(&mut p, &mut st, 20_000);
+        sim.run(&mut p, &mut st, Event::DecoderFailed);
+        n += 1;
+        assert!(n <= 3, "goes on");
+    }
+    assert_eq!((n, p.state()), (3, State::Stopped));
+    // One that plays in between: never stopped.
+    sim.run(&mut p, &mut st, cmd(Command::PlayQueue { id: 1, len: 3, start: 0 }));
+    for _ in 0..10 {
+        for refused in [true, true, false] {
+            assert_eq!(p.state(), State::Playing);
+            let item = p.current().unwrap().item;
+            if refused {
+                sim.play(&mut p, &mut st, 20_000);
+                sim.run(&mut p, &mut st, Event::DecoderFailed);
+            } else {
+                sim.play(&mut p, &mut st, 441_000);
+            }
+            assert_ne!(p.current().unwrap().item, item);
+        }
+    }
+}
+
 #[test]
 fn broken_tracks_are_skipped_and_all_broken_stops() {
     let lens = [2000u64; 5];

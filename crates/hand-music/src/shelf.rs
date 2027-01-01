@@ -13,6 +13,8 @@ use hand_fs::{BlockDevice, File, Locator, Volume};
 use hand_index::card::{CardIo, CardStore, FsError, Handles, Mode, spin};
 use hand_library::card::{CardTags, TagState};
 use hand_library::{Config, Error, FileFormat, LIBRARY_DIR, Library, List, Progress, Suspended};
+use hand_player::name_hash;
+use hand_player::queue::Item;
 use hand_tags::window::{Budget, ReadAt, read_budgeted};
 use hand_tags::{Opts, Tags};
 use hand_ui::Str;
@@ -119,24 +121,25 @@ impl<M: RawMutex> Reader<'_, M> {
         found
     }
 
-    /// The names of the file in a row of the library's songs; with the hash of
-    /// its name, only if it is the same file still.
+    /// The names of the file in a row of the library's songs, if it is `same`
+    /// by the hash of its name; without `all`, only the title.
     async fn names_of<D: BlockDevice>(
         &mut self,
         card: &mut Volume<'_, D>,
         row: Option<u32>,
-        hash: Option<u32>,
+        all: bool,
+        same: impl Fn(u32) -> bool,
     ) -> Option<Names> {
         let row = row?;
         let names = self.ask(card, |store, l| {
             let t = l.track(store, row)?;
-            if hash.is_some_and(|h| h != t.r.name_hash) {
+            if !same(t.r.name_hash) {
                 return Ok(None);
             }
             let mut b = [0; 128];
             let mut names = Names { seconds: t.duration_ms / 1000, ..Names::default() };
             names.title = l.text(store, t.title, &mut b)?.into();
-            if hash.is_some() {
+            if all {
                 names.artist = l.text(store, t.artist, &mut b)?.into();
                 names.album = l.text(store, t.album, &mut b)?.into();
             }
@@ -153,7 +156,7 @@ impl<M: RawMutex> Reader<'_, M> {
         }
         let (id, track, file, kind) = (song.id, song.track, song.file.clone(), song.kind);
         let Some(row) = self.find(card, track.locator()).await else { return true };
-        let names = match self.names_of(card, row, Some(track.name_hash)).await {
+        let names = match self.names_of(card, row, true, |h| h == track.name_hash).await {
             Some(n) => n,
             None => {
                 // Opened anew, so that a long way to the end of it is not lost: see `Volume::reach`.
@@ -220,9 +223,12 @@ impl<M: RawMutex> Reader<'_, M> {
         let Some(row) = self.deck.with(|f| f.queue.missing(f.len)) else { return false };
         let mut title = Str::new();
         if let Some(at) = self.queue().get(self.player.item_at(row) as usize).copied() {
-            let Some(row) = self.find(card, at).await else { return true };
-            title = self.names_of(card, row, None).await.unwrap_or_default().title;
-            if title.is_empty() && card.open_locator(at, &mut self.entry).await.is_ok() {
+            let Some(row) = self.find(card, at.locator()).await else { return true };
+            title = self.names_of(card, row, false, |h| at.fits(h)).await.unwrap_or_default().title;
+            if title.is_empty()
+                && card.open_locator(at.locator(), &mut self.entry).await.is_ok()
+                && at.fits(name_hash(self.entry.name()))
+            {
                 let name = self.entry.name();
                 title = name.rsplit_once('.').map_or(name, |(n, _)| n).into();
             }
@@ -274,11 +280,11 @@ impl<M: RawMutex> Reader<'_, M> {
         card: &mut Volume<'_, D>,
         list: List,
         row: u32,
-    ) -> Option<Locator> {
+    ) -> Option<Item> {
         let mut found = None;
         self.ask(card, |store, l| {
             l.queue(store, list, row, 1, |t| {
-                found = Some(t.locator());
+                found = Some(t.into());
                 false
             })
         })
