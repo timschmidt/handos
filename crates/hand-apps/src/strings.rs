@@ -298,11 +298,20 @@ strings! {
 
     // Power
     power: &'static str = "Power",
-    at_todays_use: &'static str = "at today's use",
+    // Under how long it lasts: so many hours were measured for it. And under "Not measured yet".
+    as_in_the_last: &'static str = "as in the last",
+    not_measured_why: &'static str = "1 % must go first",
     charging: &'static str = "Charging",
     on_usb: &'static str = "On USB",
     not_charging: &'static str = "not charging",
     last_48_hours: &'static str = "Last 48 hours",
+    history: &'static str = "History",
+    history_tabs: [&'static str; 2] = ["2 days", "Week"],
+    was_on: [&'static str; 8] = ["In use", "Wi-Fi", "Bluetooth", "LoRa", "Cellular", "GPS", "Sound", "USB"],
+    history_note: [&'static str; 2] =
+        ["The gauge counts nothing below 5 mA.", "Sleep may take more than you see here."],
+    no_history: &'static str = "No history yet",
+    no_history_why: &'static str = "It is kept hour by hour,\nfor a week.",
     battery_low: [[&'static str; 2]; 2] = [
         ["Battery low", "Radios are off. Tap to change."],
         ["Charge it now", "Everything is stored."],

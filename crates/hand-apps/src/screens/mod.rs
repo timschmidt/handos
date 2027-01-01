@@ -142,6 +142,8 @@ screens! {
     KeyboardPair: keyboards::KeyboardPair,
     Power: power::Power,
     PowerUse: power::PowerUse,
+    /// The battery's last week, and what was on.
+    PowerPast: power::PowerPast,
     /// Sheet: what the USB port does.
     Usb: usb::Usb,
     Alarm: alarm::Alarm,

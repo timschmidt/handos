@@ -30,7 +30,7 @@ use hand_apps::services::{Battery, DateTime, Fix, LatLon, Moment, Satellite};
 use hand_board::{
     Error as Fault,
     charger::Phase,
-    gauge::{self, DEADBAND_MA, DESIGN_MAH, Gauge, Written},
+    gauge::{self, DESIGN_MAH, Gauge, Written},
     gps::{self, Clock, ClockSample, Gps, Message, Pvt, System, Utc, assist, config},
     power::Budget,
 };
@@ -486,19 +486,17 @@ pub async fn battery(bus: &'static Bus) {
         let played = Some(PLAYED.load(Ordering::Relaxed)).filter(|p| *p != REAL);
         match gauge.read().await {
             Ok(r) => {
-                let empty_in = |ma: u16| r.remaining_mah.checked_div(ma).unwrap_or(0);
                 let now = Battery {
                     percent: played.unwrap_or(r.percent),
                     charging: false,
                     millivolts: r.battery_mv,
                     milliamps: r.current_ma,
-                    // On USB nothing is drawn from the battery, and then
-                    // nobody can say.
-                    hours_left: if r.current_ma < -(DEADBAND_MA as i16) {
-                        empty_in(r.current_ma.unsigned_abs())
-                    } else {
-                        0
-                    },
+                    // A gauge that believes in another cell counts all the same,
+                    // but what it says is left means nothing.
+                    left_mah: if r.design_mah == DESIGN_MAH { r.remaining_mah } else { 0 },
+                    full_mah: r.full_mah,
+                    // `hand_system::drain` says how long it lasts.
+                    ..Battery::default()
                 };
                 let before = budget;
                 budget = match played {

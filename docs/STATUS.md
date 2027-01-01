@@ -4,6 +4,11 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **The battery page has a past,** and its time left comes from what was measured, no longer from the current of one moment.
+  - Each hour of the last week: how full, what was on (keys, radios, GPS, sound, USB), and how many mAh went without a cable. In PSRAM, and every six hours and before a restart in the flash: some 70 erased sectors a year for each of three. Power cuts while writing were tried in the tests, and lose at most the piece being written.
+  - The time left: what is in it less 3 %, by the use of the last 24 hours without USB. It says nothing before one percent was counted, nor if the gauge believes in another cell than ours.
+  - **What the gauge cannot see:** it counts nothing below 5 mA, and asleep the device takes less. Each hour counts as 2 mAh at least, 7 with the mesh, which comes from data sheets. So the estimate is as good as those until somebody has let a battery run empty.
+  - In tests and the simulator only, not on the unit.
 - **The LoRa radio has sent for the first time,** with the owner's word for it: three packets of 13 bytes, nothing but a pattern, on 919.3 MHz at -9 dBm, the weakest that the chip can, through the antenna in the case.
   - Each was on the air for 54.5 ms, and the chip reported its end 16 to 19 ms after that, listening first included. No device error, no reset. Afterwards, with the usual firmware again, the least and middle noise on eight frequencies between 916 and 922 MHz was the same as before, -104 to -102 dBm, and the highest differed by up to 3 dB.
   - Not known: whether anybody could hear it, and how far it reaches. That needs a second LoRa device. How well the built-in antenna is matched cannot be seen from the chip.

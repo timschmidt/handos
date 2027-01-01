@@ -252,7 +252,7 @@ fn what_is_missing_cannot_be_switched_on() {
     assert!((0..12).all(|p| p == 0 || !u.stage.sys.setting(p).contains("Wi-Fi")));
     assert_eq!((u.stage.sys.past_calls(), u.stage.sys.networks()), (0, 0));
     assert_eq!((u.stage.sys.collection(), u.stage.sys.track()), (Collection::NoCard, None));
-    assert_eq!(u.stage.sys.history(&mut [0; 48]), 0);
+    assert!((0..Hour::MOST).all(|i| u.stage.sys.hour(i).is_none()));
     assert!(
         [Sense::Motion, Sense::Steps, Sense::Light, Sense::Radio].iter().all(|s| u.stage.sys.reading(*s) == [None; 3])
     );

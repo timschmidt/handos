@@ -173,11 +173,12 @@ mod small {
     /// The networks that the owner has joined.
     pub const NETWORKS: (u32, u32) = after(HOSTS, kept::SIZE);
     pub const GAMES: (u32, u32) = after(NETWORKS, games::SIZE);
-    /// What pairing with keyboards has left.
-    #[cfg(feature = "bluetooth")]
+    /// What pairing with keyboards has left. Without Bluetooth its place stays free.
     pub const KEYBOARDS: (u32, u32) = after(GAMES, kept::SIZE);
+    /// The battery's last week.
+    pub const PAST: (u32, u32) = after(KEYBOARDS, kept::SIZE);
     // As in partitions.csv.
-    const _: () = assert!(GAMES.0 + GAMES.1 + kept::SIZE as u32 <= 0x2_0000);
+    const _: () = assert!(PAST.0 + PAST.1 <= 0x2_0000);
 
     const fn after(before: (u32, u32), size: usize) -> (u32, u32) {
         (before.0 + before.1, size as u32)
@@ -343,6 +344,10 @@ pub fn start() -> System {
                 broken("keyboards", ());
             }
         }
+    }
+    let place = small(small::PAST).filter(|_| on_flash).unwrap_or_else(|| Place::memory(kept::SIZE));
+    if all.open_drain(place).is_err() {
+        broken("battery", ());
     }
     all.load();
     if let Some(e) = all.mail_problem() {

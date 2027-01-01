@@ -6,12 +6,13 @@ use crate::bare::Rest;
 use crate::care::{Care, Goal, Held, NotFormatted};
 use crate::clocks::Clocks as Bells;
 use crate::dictaphone::{Dictaphone, Ended, Progress, params};
+use crate::drain::{self, Drain};
 use crate::fetch;
 use crate::folder::Folder;
 use crate::gallery::Gallery;
 use crate::games::Saves;
 use crate::keeper::{Keeper, strength};
-use crate::kept::{self, HostStore, Loss};
+use crate::kept::{self, Drawer, HostStore, Loss};
 use crate::keyboards::{self, Keyboards};
 use crate::listing::NextList;
 use crate::map::Map;
@@ -92,6 +93,9 @@ pub struct Joined<'m, F: NorFlash, R> {
     card_failed: Option<bool>,
     turns: Turns,
     mail_problem: Option<hand_pim::store::Error>,
+    /// The battery's last week, once there is a place to keep it.
+    drain: Drain,
+    drain_store: Option<Drawer<F>>,
     mixed: RefCell<Mixed>,
 }
 
@@ -147,6 +151,9 @@ struct Turns {
     /// It had the last one.
     was_front: bool,
 }
+
+/// Where the battery's last week lies in its store.
+const DRAIN: u16 = 1;
 
 /// A slider or a name being typed is written once, when it rests.
 const REST_MS: u64 = 1500;
@@ -206,6 +213,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             card_failed: None,
             turns: Turns::default(),
             mail_problem: None,
+            drain: Drain::default(),
+            drain_store: None,
             mixed: RefCell::new(Mixed::NEW),
         }
     }
@@ -225,6 +234,10 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             return Work::More;
         }
         if self.games.work(self.ms) {
+            return Work::More;
+        }
+        if self.drain_store.is_some() && self.drain.is_due(self.ms) {
+            self.keep_drain();
             return Work::More;
         }
         if self.rune.work(&mut self.organiser) || self.mail.work(&mut self.talk) {
@@ -584,6 +597,48 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.mail.save(&mut self.talk);
         while self.keep_some() {}
         self.games.keep();
+        self.keep_drain();
+    }
+
+    /// In a frame of its own, since its buffer would count for all of `work`.
+    #[inline(never)]
+    fn keep_drain(&mut self) {
+        let utc = Some(i64::from(self.organiser.utc())).filter(|t| *t != 0);
+        let mut buf = [0; drain::SIZE];
+        if let Some(store) = &mut self.drain_store
+            && let Some(b) = self.drain.write(self.ms, utc, &mut buf)
+        {
+            // Nobody has to hear of it: what is lost is a chart.
+            _ = store.put(DRAIN, b);
+        }
+    }
+
+    /// From now on the battery's last week is kept, and here. Once, at the
+    /// start.
+    ///
+    /// # Errors
+    /// Those of the flash. There is no such week then, and no estimate.
+    pub fn open_drain(&mut self, flash: F) -> Result<(), kept::Error<F>> {
+        let mut store = Drawer::mount(flash)?;
+        if let Some(b) = store.get(DRAIN, &mut [0; drain::SIZE]) {
+            self.drain.read(b);
+        }
+        self.drain_store = Some(store);
+        Ok(())
+    }
+
+    /// What is on now, a bit for each [`Was`].
+    fn on_now(&self) -> u8 {
+        let radio = |r| self.rest.radio(r).on == Some(true);
+        let all = [
+            (Was::Wifi, radio(Radio::Wifi)),
+            (Was::Bluetooth, radio(Radio::Bluetooth)),
+            (Was::Mesh, radio(Radio::Mesh)),
+            (Was::Cellular, radio(Radio::Cellular)),
+            (Was::Gps, radio(Radio::Gps)),
+            (Was::Sound, Player::track(self).is_some_and(|t| !t.paused)),
+        ];
+        all.iter().fold(0, |on, (w, is_so)| on | u8::from(*is_so) << *w as u8)
     }
 
     /// One step of writing settings and hosts down. True if there is more.
@@ -639,6 +694,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.tell_sync();
         self.rune.set_time(ms);
         let known = self.organiser.utc() != 0;
+        let on = self.on_now();
+        self.drain.tick(ms, known.then_some(utc), &self.rest.battery(), self.rest.on_usb(), on);
         // The time by itself says nothing if it counts from the start.
         self.clocks.set_time(if known { utc } else { 0 }, ms);
         self.talk.set_time(if known { utc } else { 0 }, zone, ms);
@@ -1187,8 +1244,20 @@ forward!(rest: Device {
     }
 });
 forward!(rest: Power {
-    &battery() -> Battery;
-    &history(out: &mut [u8]) -> usize;
+    = fn battery(&self) -> Battery {
+        let b = self.rest.battery();
+        if self.drain_store.is_none() {
+            return b;
+        }
+        let (hours_left, measured) = self.drain.estimate(self.ms, &b).unwrap_or_default();
+        Battery { hours_left, measured, ..b }
+    }
+    fn hour(&self, ago: usize) -> Option<Hour> {
+        if self.drain_store.is_some() { self.drain.hour(ago) } else { self.rest.hour(ago) }
+    }
+    fn note_use(&mut self) {
+        self.drain.note_use();
+    }
 });
 forward!(rest: Radios {
     = fn radio(&self, r: Radio) -> RadioState {

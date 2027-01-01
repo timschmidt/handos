@@ -240,8 +240,14 @@ pub struct Battery {
     pub millivolts: u16,
     /// Negative while discharging.
     pub milliamps: i16,
-    /// Until empty, at today's average use; 0 if nobody can say.
+    /// Until it is empty, if it goes on as in the last `measured` hours; 0 if
+    /// nobody can say.
     pub hours_left: u16,
+    pub measured: u16,
+    /// What the gauge believes is in it, and how much it holds when full; 0 if
+    /// it does not know this cell.
+    pub left_mah: u16,
+    pub full_mah: u16,
 }
 
 impl Battery {
@@ -252,11 +258,51 @@ impl Battery {
     }
 }
 
+/// What was on in an hour of the past. Indexes into `Strings::was_on`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Was {
+    /// Somebody has touched a key or the glass.
+    Used,
+    Wifi,
+    Bluetooth,
+    Mesh,
+    Cellular,
+    Gps,
+    Sound,
+    Usb,
+}
+
+impl Was {
+    pub const ALL: [Self; 8] =
+        [Self::Used, Self::Wifi, Self::Bluetooth, Self::Mesh, Self::Cellular, Self::Gps, Self::Sound, Self::Usb];
+}
+
+/// An hour of the past.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Hour {
+    /// The charge at its end.
+    pub percent: u8,
+    /// A bit for each [`Was`] that was so at any time in it.
+    pub on: u8,
+}
+
+impl Hour {
+    /// So many are kept: a week.
+    pub const MOST: usize = 7 * 24;
+
+    #[must_use]
+    pub fn was(&self, w: Was) -> bool {
+        self.on >> w as u8 & 1 != 0
+    }
+}
+
 pub trait Power {
     fn battery(&self) -> Battery;
-    /// The charge in percent over the last 48 hours, oldest first; returns
-    /// how many points were written.
-    fn history(&self, out: &mut [u8]) -> usize;
+    /// The hour that was so many before this one. `None`: nobody knows, or the
+    /// device was off.
+    fn hour(&self, ago: usize) -> Option<Hour>;
+    /// Somebody has touched a key or the glass.
+    fn note_use(&mut self) {}
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

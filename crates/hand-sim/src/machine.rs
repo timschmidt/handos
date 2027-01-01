@@ -84,6 +84,8 @@ pub struct Disk {
     pub games: Flash,
     pub keyboards: Flash,
     pub networks: Flash,
+    /// The battery's last week.
+    pub past: Flash,
 }
 
 impl Default for Disk {
@@ -106,12 +108,13 @@ impl Disk {
             games: Flash::new(games::SIZE),
             keyboards: small(),
             networks: small(),
+            past: small(),
         }
     }
 
     /// The store in this file, and the others in files beside it, with
-    /// `-messages`, `-lock`, `-settings`, `-hosts`, `-games`, `-keyboards` and
-    /// `-networks` behind its name.
+    /// `-messages`, `-lock`, `-settings`, `-hosts`, `-games`, `-keyboards`,
+    /// `-networks` and `-past` behind its name.
     ///
     /// # Errors
     /// Those of the files.
@@ -130,6 +133,7 @@ impl Disk {
             games: beside("-games", games::SIZE)?,
             keyboards: beside("-keyboards", kept::SIZE)?,
             networks: beside("-networks", kept::SIZE)?,
+            past: beside("-past", kept::SIZE)?,
         })
     }
 }
@@ -1062,6 +1066,7 @@ fn build<R: Outside>(
     }
     rest.set_started(100);
     let bluetooth = rest.radio(Radio::Bluetooth).on.is_some();
+    let invents = rest.hour(0).is_some();
     let memory = keep(hand_system::rune::Memory::new)?;
     let rune = keep(|| hand_system::rune::Desk::new(memory, hand_apps::workshop::shipped()))?
         .as_mut()
@@ -1122,6 +1127,9 @@ fn build<R: Outside>(
     all.load();
     if bluetooth {
         all.open_keyboards(disk.keyboards).map_err(|e| format!("the keyboards cannot be used: {e:?}"))?;
+    }
+    if !invents {
+        all.open_drain(disk.past).map_err(|e| format!("the battery's past cannot be used: {e:?}"))?;
     }
     helpers.insert(&mut all, Some(card)).map_err(|e| format!("no card: {e:?}"))?;
     Ok((all, helpers))

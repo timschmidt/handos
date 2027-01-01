@@ -36,6 +36,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - the LoRa radio: it listens for others nearby while **LoRa mesh** is on in **Radios**. On the device it has heard one packet of MeshCore so far
 - the sync with a computer: it worked with a few entries made for the trial, see [Backup](backup.md). There is no other backup of what is in the device
 - sleeping by itself on battery: it was tried for some minutes on a cable. Whether a key, a finger and the side key wake it at once, nobody has tried yet
+- how long the battery lasts: **Settings**, **Power** works it out from what was measured, but nobody has compared it with a battery that ran empty
 - **Battery saver**: whether it comes in time shows only when a battery runs low
 - recording a track, and your position on a map
 

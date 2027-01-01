@@ -140,9 +140,26 @@ const CONSOLE: [&str; 18] = [
     "pi@attic:~$ ",
 ];
 
-/// The charge every two hours.
-const HISTORY: [u8; 25] =
-    [38, 34, 30, 28, 27, 26, 24, 22, 40, 62, 84, 98, 97, 95, 94, 93, 90, 88, 86, 85, 84, 82, 78, 74, 72];
+/// The charge so many hours ago. Between two of these it goes evenly.
+#[rustfmt::skip]
+const CHARGE: [(usize, i32); 34] = [
+    (168, 81), (150, 74), (130, 66), (112, 52), (96, 41), (94, 45), (90, 97), (72, 88), (60, 66),
+    (48, 38), (46, 34), (44, 30), (42, 28), (40, 27), (38, 26), (36, 24), (34, 22), (32, 40), (30, 62),
+    (28, 84), (26, 98), (24, 97), (22, 95), (20, 94), (18, 93), (16, 90), (14, 88), (12, 86), (10, 85),
+    (8, 84), (6, 82), (4, 78), (2, 74), (0, 72),
+];
+
+/// From and to so many hours ago.
+#[rustfmt::skip]
+const WAS: [(Was, usize, usize); 24] = [
+    (Was::Used, 165, 158), (Was::Used, 142, 134), (Was::Used, 118, 110), (Was::Used, 93, 86), (Was::Used, 70, 60),
+    (Was::Used, 46, 38), (Was::Used, 20, 12), (Was::Used, 3, 0),
+    (Was::Wifi, 168, 150), (Was::Wifi, 118, 100), (Was::Wifi, 94, 84), (Was::Wifi, 72, 58), (Was::Wifi, 32, 0),
+    (Was::Mesh, 140, 96), (Was::Mesh, 60, 0),
+    (Was::Gps, 117, 113), (Was::Gps, 69, 61), (Was::Gps, 8, 6),
+    (Was::Sound, 141, 138), (Was::Sound, 64, 62), (Was::Sound, 16, 14), (Was::Sound, 2, 2),
+    (Was::Usb, 95, 90), (Was::Usb, 33, 26),
+];
 
 const PAGES: [&str; 14] = [
     "",
@@ -235,7 +252,16 @@ impl Fake {
             now: DateTime { year: 2026, month: 12, day: 24, weekday: 3, hour: 10, minute: 41 },
             knows_time: true,
             started: 40,
-            battery: Battery { percent: 72, charging: false, millivolts: 3910, milliamps: -8, hours_left: 124 },
+            battery: Battery {
+                percent: 72,
+                charging: false,
+                millivolts: 3910,
+                milliamps: -8,
+                hours_left: 124,
+                measured: 24,
+                left_mah: 1008,
+                full_mah: 1400,
+            },
             plugged: false,
             modem: false,
             card: true,
@@ -381,8 +407,13 @@ impl Power for Fake {
     fn battery(&self) -> Battery {
         self.battery
     }
-    fn history(&self, out: &mut [u8]) -> usize {
-        out.iter_mut().zip(HISTORY).map(|(o, v)| *o = v).count()
+    fn hour(&self, ago: usize) -> Option<Hour> {
+        let i = CHARGE.iter().position(|c| c.0 <= ago).filter(|_| ago < Hour::MOST)?;
+        let ((a, va), (b, vb)) = (CHARGE[i.saturating_sub(1)], CHARGE[i]);
+        let (way, all) = ((ago - b) as i32, (a - b).max(1) as i32);
+        let percent = (vb + ((va - vb) * way).div_euclid(all)) as u8;
+        let on = WAS.iter().filter(|w| (w.2..=w.1).contains(&ago)).fold(0, |on, w| on | 1 << w.0 as u8);
+        Some(Hour { percent, on })
     }
 }
 

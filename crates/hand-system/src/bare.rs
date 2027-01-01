@@ -355,8 +355,9 @@ impl Power for Bare {
     fn battery(&self) -> Battery {
         self.battery
     }
-    fn history(&self, _: &mut [u8]) -> usize {
-        0
+    /// That is the matter of [`drain`](crate::drain).
+    fn hour(&self, _: usize) -> Option<Hour> {
+        None
     }
 }
 

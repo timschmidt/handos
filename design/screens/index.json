@@ -136,7 +136,7 @@
   "id": "12-battery",
   "group": "System",
   "note": "Power. Real numbers from the fuel gauge; the estimate names the load it assumes.",
-  "black": 0.133,
+  "black": 0.137,
   "grey": false
  },
  {
@@ -144,6 +144,13 @@
   "group": "System",
   "note": "Use by app, the hungriest first. Nobody can measure one app alone, so the page says how it counts.",
   "black": 0.187,
+  "grey": false
+ },
+ {
+  "id": "12c-battery-history",
+  "group": "System",
+  "note": "What the battery did in the last week, and below it what was on meanwhile. An hour counts as on if it was so at any time in it. Where the device was off there is a gap.",
+  "black": 0.178,
   "grey": false
  },
  {

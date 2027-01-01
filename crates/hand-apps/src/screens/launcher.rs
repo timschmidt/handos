@@ -77,7 +77,7 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         Secret | SecretEdit => Vault,
         Game | GameRules | GameScores | GameHelp => Games,
         SettingsPage | Licences | Licence | HardwareTest | HardwareStep | Radios | Wifi | Vpn | VpnEdit | VpnFiles
-        | VpnOpened | Power | PowerUse | LockSetup | Recovery => Settings,
+        | VpnOpened | Power | PowerUse | PowerPast | LockSetup | Recovery => Settings,
         id => id,
     };
     APPS.iter().position(|a| a.screen == Some(first))

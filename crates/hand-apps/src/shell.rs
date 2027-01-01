@@ -475,6 +475,7 @@ impl Shell {
         // A sticky modifier shows in the title bar.
         self.dirty = true;
         self.somebody(now);
+        sys.note_use();
         self.obey(sys);
         self.trade(sys, now);
         self.play(sys, Some((s, down)), now);
@@ -498,6 +499,7 @@ impl Shell {
             return;
         };
         self.somebody(now);
+        sys.note_use();
         let strokes = self.typist.change(c, now, self.mode());
         if let Some((s, down)) = strokes.switch {
             self.play_outer(sys, s, down, now);
@@ -525,6 +527,7 @@ impl Shell {
     pub fn touch(&mut self, sys: &mut dyn System, fingers: &[Point], now: u64) {
         if !fingers.is_empty() {
             self.somebody(now);
+            sys.note_use();
         }
         self.obey(sys);
         self.trade(sys, now);
