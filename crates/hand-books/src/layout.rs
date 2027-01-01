@@ -1059,6 +1059,68 @@ pub(crate) mod tests {
         assert!(before.short && before.lines == 0);
     }
 
+    /// A word longer than the line behind a shorter one: the short one's
+    /// line ends at the space, the long one is cut where the line is full
+    /// (also when it is full just as the word moves down); nothing is lost.
+    #[test]
+    fn long_words() {
+        let long = "x".repeat(70);
+        for before in 1..30 {
+            let text = std::format!("{} {long} end\n\n", "a".repeat(before));
+            let b = stream(&text);
+            for width in [18u16, 20, 40, 60, 66] {
+                let p = Params { width, ..P };
+                let (mut l, mut lines) = (Liner::new(p, Mark::START), Vec::new());
+                let mut keep = |line: &Line| {
+                    assert!(line.width <= p.avail(line.mark.kind, line.mark.first), "{before}, {width}");
+                    lines.push((line.mark.offset as usize, line.end as usize));
+                    true
+                };
+                l.feed(&b, &Mono, &mut keep);
+                l.finish(&Mono, &mut keep);
+                let got: Vec<u8> = lines.iter().flat_map(|&(a, e)| b[a..e].to_vec()).collect();
+                let want: Vec<u8> = b.iter().copied().filter(|c| *c != b' ').collect();
+                assert_eq!(got.iter().copied().filter(|c| *c != b' ').collect::<Vec<_>>(), want);
+            }
+        }
+    }
+
+    /// One line up at the end of a book whose last page is not full.
+    #[test]
+    fn line_up_at_the_end() {
+        let b = stream("One.\n\nTwo.\n\nThree.\n\n");
+        let mut marks = Vec::new();
+        page(&b, 0, true, Mark::START, Skip::None, P, &Mono, &mut |l, _| marks.push(l.mark));
+        assert_eq!(marks.len(), 3);
+        for (before, from) in [(marks[1].offset, 0), (marks[2].offset, 1), (b.len() as u32, 2), (u32::MAX, 2)] {
+            let mut seen = Vec::new();
+            let i = page(&b, 0, true, Mark::START, Skip::Before(before), P, &Mono, &mut |l, _| seen.push(l.mark));
+            assert_eq!(seen, marks[from..], "before {before}");
+            assert_eq!((usize::from(i.skip), i.next, i.short), (from, None, false));
+        }
+    }
+
+    /// The stream ends inside a character (a cut cache file): a box for it.
+    #[test]
+    fn a_character_cut_off() {
+        let mut b = stream("abc\n\n");
+        b.extend_from_slice(&[0xD0]);
+        for piece in [1, 2, 64] {
+            let (mut l, mut end) = (Liner::new(P, Mark::START), 0);
+            for c in b.chunks(piece) {
+                let mut at = 0;
+                while at < c.len() {
+                    at += l.feed(&c[at..], &Mono, &mut |_| true);
+                }
+            }
+            l.finish(&Mono, &mut |line| {
+                end = line.end;
+                true
+            });
+            assert_eq!(end as usize, b.len(), "in pieces of {piece}");
+        }
+    }
+
     #[test]
     fn marks_pack() {
         for kind in 0..Kind::COUNT {

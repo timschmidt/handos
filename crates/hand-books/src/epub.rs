@@ -453,9 +453,9 @@ impl Epub {
     }
 
     /// A record to its table. If the card does not take it, the job is given
-    /// up: [`Fail::Card`].
+    /// up at the end of the step ([`Fail::Card`]), and nothing more is written.
     async fn put<S: Store>(&mut self, s: &mut S, t: Table, at: u32, data: &[u8]) {
-        self.lost_record |= !s.put(t, at, data).await;
+        self.lost_record = self.lost_record || !s.put(t, at, data).await;
     }
 
     fn find(&mut self, look: Look, hash: u64) {

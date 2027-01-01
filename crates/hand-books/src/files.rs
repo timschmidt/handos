@@ -36,7 +36,8 @@ pub const EPUB_TABLES: [&str; 3] =
 pub const DIRS: [&str; 4] = ["/.handos", "/.handos/books", "/.handos/cache", "/.handos/cache/books"];
 
 /// Bumped when the normalised stream changes (caches are made again).
-pub const NORM_VERSION: u8 = 1;
+/// 2: texts of before may be short or wrong and still say that they are whole.
+pub const NORM_VERSION: u8 = 2;
 
 fn rd32(b: &[u8], o: usize) -> u32 {
     let mut a = [0u8; 4];
@@ -188,8 +189,14 @@ impl NormHeader {
     /// `None` unless a whole header of this version with a good sum.
     #[must_use]
     pub fn decode(b: &[u8]) -> Option<NormHeader> {
+        Self::decode_any(b).filter(|_| b[4] == NORM_VERSION)
+    }
+
+    /// The same of any version: in which text the places of a book were kept.
+    #[must_use]
+    pub fn decode_any(b: &[u8]) -> Option<NormHeader> {
         let b = b.get(..NORM_HEADER)?;
-        if &b[..4] != b"OBN1" || b[4] != NORM_VERSION {
+        if &b[..4] != b"OBN1" {
             return None;
         }
         let sum = b[..28].iter().fold(0u32, |a, &x| a.wrapping_mul(31).wrapping_add(u32::from(x)));
@@ -309,10 +316,17 @@ pub struct BookState {
     pub percent: u8,
     /// The book with the largest number was read last; 0 if nobody knows.
     pub turn: u16,
+    /// The text that the places are in: its length, 0 if nobody knows, and the
+    /// size of the book that it was made from.
+    pub text_len: u32,
+    pub src_size: u32,
 }
 
-/// Size of a state file.
-pub const STATE_BYTES: usize = 16 + MAX_BOOKMARKS * (6 + SNIPPET);
+/// Size of a state file of earlier versions, which do not know the last two.
+pub const STATE_OLD: usize = 16 + MAX_BOOKMARKS * (6 + SNIPPET);
+/// Size of a state file: what an earlier version reads, then the text's length,
+/// the book's size and the sum of both.
+pub const STATE_BYTES: usize = STATE_OLD + 12;
 
 impl BookState {
     /// As `BookState::default()`, in place (no 444-byte temporary).
@@ -320,6 +334,40 @@ impl BookState {
         self.pos = Mark::default();
         self.marks.fill(Bookmark::default());
         (self.n, self.percent, self.turn) = (0, 0, 0);
+        (self.text_len, self.src_size) = (0, 0);
+    }
+
+    /// Somebody has read in the book, or marked a place.
+    #[must_use]
+    pub fn has_places(&self) -> bool {
+        self.pos.offset > 0 || self.n > 0
+    }
+
+    /// The book's text is another one now, of `new` bytes: a place goes to the
+    /// same share of it. Those of the `same` book stay if it is not shorter: the
+    /// earlier text had an end or a part too little. What moves is marked as the
+    /// start of a paragraph, for which the view then looks. True if one has moved.
+    pub fn moved(&mut self, new: u32, same: bool) -> bool {
+        let same = same && new >= self.text_len;
+        let old = u64::from(if self.text_len == 0 { new } else { self.text_len }.max(1));
+        let mut any = false;
+        let n = usize::from(self.n).min(MAX_BOOKMARKS);
+        let marks = self.marks.iter_mut().take(n).map(|b| &mut b.mark);
+        for m in core::iter::once(&mut self.pos).chain(marks) {
+            if same && m.offset < new {
+                continue;
+            }
+            let at = u32::try_from(u64::from(m.offset) * u64::from(new) / old).unwrap_or(u32::MAX);
+            let at = at.min(new.saturating_sub(1));
+            if at != m.offset {
+                *m = Mark::para(at, Kind::Body);
+                any = true;
+            }
+        }
+        if let Some(marks) = self.marks.get_mut(..n) {
+            marks.sort_unstable_by_key(|b| b.mark.offset);
+        }
+        any
     }
 
     #[must_use]
@@ -369,15 +417,18 @@ impl BookState {
             b[o + 5] = m.snippet.len.min(SNIPPET as u8);
             b[o + 6..o + 6 + SNIPPET].copy_from_slice(&m.snippet.buf);
         }
-        let sum = b.iter().skip(8).fold(0u16, |a, &x| a.wrapping_mul(31).wrapping_add(u16::from(x)));
+        let sum = b[8..STATE_OLD].iter().fold(0u16, |a, &x| a.wrapping_mul(31).wrapping_add(u16::from(x)));
         wr16(&mut b, 6, sum);
+        wr32(&mut b, STATE_OLD, self.text_len);
+        wr32(&mut b, STATE_OLD + 4, self.src_size);
+        wr32(&mut b, STATE_OLD + 8, text_sum(self.text_len, self.src_size));
         b
     }
 
-    /// `None` if it is not a good state file.
+    /// `None` if it is not a good state file, of this version or an earlier one.
     #[must_use]
-    pub fn decode(b: &[u8]) -> Option<BookState> {
-        let b = b.get(..STATE_BYTES)?;
+    pub fn decode(raw: &[u8]) -> Option<BookState> {
+        let b = raw.get(..STATE_OLD)?;
         if &b[..4] != b"OBP1" {
             return None;
         }
@@ -388,6 +439,10 @@ impl BookState {
         let (percent, turn) = (b[13].min(100), rd16(b, 14));
         let mut s = BookState { n: b[4].min(MAX_BOOKMARKS as u8), percent, turn, ..BookState::default() };
         s.pos = Mark::from_state(rd32(b, 8), b[12]);
+        let (text_len, src_size) = (rd32(raw, STATE_OLD), rd32(raw, STATE_OLD + 4));
+        if rd32(raw, STATE_OLD + 8) == text_sum(text_len, src_size) {
+            (s.text_len, s.src_size) = (text_len, src_size);
+        }
         for i in 0..usize::from(s.n) {
             let o = 16 + i * (6 + SNIPPET);
             let mut snippet = MetaText::<SNIPPET>::default();
@@ -397,6 +452,11 @@ impl BookState {
         }
         Some(s)
     }
+}
+
+/// Not 0 for zeros, which are all that an earlier file has there.
+fn text_sum(text_len: u32, src_size: u32) -> u32 {
+    !text_len.wrapping_mul(31).wrapping_add(src_size)
 }
 
 /// Books the library holds at most.
@@ -680,6 +740,49 @@ mod tests {
         bad[100] ^= 0x40;
         assert!(BookState::decode(&bad).is_none());
         const { assert!(STATE_BYTES <= 512, "one sector") };
+    }
+
+    /// A file of an earlier version, which does not know the text of its places.
+    #[test]
+    fn an_earlier_state_is_read() {
+        let mut s = BookState { text_len: 9000, src_size: 9500, percent: 47, turn: 3, ..BookState::default() };
+        s.pos = Mark { offset: 4242, ..Mark::START };
+        s.add(Bookmark { mark: Mark { offset: 77, ..Mark::START }, ..Bookmark::default() });
+        let raw = s.encode();
+        assert_eq!(BookState::decode(&raw), Some(s));
+        let earlier = BookState { text_len: 0, src_size: 0, ..s };
+        assert_eq!(BookState::decode(&raw[..STATE_OLD]), Some(earlier));
+        let mut zeros = raw;
+        zeros[STATE_OLD..].fill(0);
+        assert_eq!(BookState::decode(&zeros), Some(earlier));
+        assert_eq!(BookState::decode(&raw[..STATE_OLD - 1]), None);
+    }
+
+    /// Another text: the same share of it. The same book, whose text was too
+    /// short: as it was.
+    #[test]
+    fn places_move_with_the_text() {
+        let at = |offset| Mark { offset, ..Mark::START };
+        let mut s = BookState { pos: at(500), text_len: 1000, ..BookState::default() };
+        for k in [0, 250, 999] {
+            s.add(Bookmark { mark: at(k), ..Bookmark::default() });
+        }
+        let marks = |s: &BookState| s.bookmarks().iter().map(|b| b.mark.offset).collect::<std::vec::Vec<_>>();
+        let was = s;
+        assert!(!s.moved(3000, true));
+        assert_eq!(s, was);
+        assert!(s.moved(3000, false));
+        assert_eq!((s.pos.offset, marks(&s)), (1500, std::vec![0, 750, 2997]));
+        let mut s = was;
+        assert!(s.moved(100, true));
+        assert_eq!((s.pos.offset, marks(&s)), (50, std::vec![0, 25, 99]));
+        // No text at all, and one whose length nobody knows.
+        let mut s = was;
+        s.moved(0, false);
+        assert_eq!((s.pos.offset, marks(&s)), (0, std::vec![0, 0, 0]));
+        let mut s = BookState { text_len: 0, ..was };
+        assert!(s.moved(300, true));
+        assert_eq!((s.pos.offset, marks(&s)), (299, std::vec![0, 250, 299]));
     }
 
     #[test]
