@@ -1,0 +1,25 @@
+[package]
+name = "hand-usb"
+description = "The memory card as a USB drive: Bulk-Only Transport, SCSI, the control requests, and when it ends"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# For the PC: a controller that is none, and a computer at its other end.
+std = []
+
+[dependencies]
+hand-fs = { path = "../hand-fs" }
+embassy-futures = "0.1.2"
+embassy-sync = "0.8"
+embassy-usb-driver = "0.3"
+
+[dev-dependencies]
+hand-usb = { path = ".", features = ["std"] }
+hand-fs = { path = "../hand-fs", features = ["std"] }
+
+[lints]
+workspace = true

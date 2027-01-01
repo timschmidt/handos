@@ -868,6 +868,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "embassy-usb-driver"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "709b49b63e9d407dec4a3fb227d212f0469d885ecf0496fb7a2dc1dbbdd678c7"
+
+[[package]]
 name = "embedded-graphics"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1653,6 +1659,7 @@ dependencies = [
  "hand-term",
  "hand-ui",
  "hand-update",
+ "hand-usb",
  "hand-vault",
  "hand-wg",
  "sunset",
@@ -1835,6 +1842,17 @@ dependencies = [
  "proptest",
  "sha2",
  "slh-dsa",
+]
+
+[[package]]
+name = "hand-usb"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "embassy-sync",
+ "embassy-usb-driver",
+ "hand-fs",
+ "hand-usb",
 ]
 
 [[package]]
