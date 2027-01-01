@@ -53,6 +53,10 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
     std::fs::remove_dir_all(&raw).ok();
     std::fs::create_dir_all(&raw)?;
 
+    // As in the gate: without this folder, the tests against a real server pass without having done anything.
+    let ssh = folder.join("ssh");
+    std::fs::create_dir_all(&ssh)?;
+
     let cargo = || {
         let mut c = Command::new("cargo");
         // The host is named, so that programs of the build and macros are built without it.
@@ -67,6 +71,7 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
             .env("CARGO_TARGET_DIR", &folder)
             .env("RUSTFLAGS", "-C instrument-coverage")
             .env("CARGO_INCREMENTAL", "0")
+            .env("HAND_SSH_TEST_DIR", &ssh)
             // Costs only room here.
             .env("CARGO_PROFILE_TEST_DEBUG", "0")
             .env("CARGO_PROFILE_DEV_DEBUG", "0")
@@ -98,9 +103,13 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
             .args(["export", "-format=text", "-skip-expansions"])
             .arg(format!("-instr-profile={}", all.display()))
             .arg(p)
-            .stderr(Stdio::null())
             .output()?;
-        ensure!(out.status.success(), "llvm-cov export {}", p.display());
+        let said = String::from_utf8_lossy(&out.stderr);
+        // A test for other features is an empty program with these.
+        if said.contains("no coverage data found") {
+            continue;
+        }
+        ensure!(out.status.success(), "llvm-cov export {}: {said}", p.display());
         let v = serde_json::from_slice(&out.stdout).with_context(|| format!("the answer for {}", p.display()))?;
         add(&mut files, &v, crate::gate::root(), &crates);
     }

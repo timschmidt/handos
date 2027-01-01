@@ -60,6 +60,8 @@ That file is what `espflash save-image --merge --chip esp32s3 -s 16mb -m dio -f 
 
 The page Try also follows Orpheus: `site/try/try.js`, `xtask/src/web.rs` and `crates/hand-web/tests/page.mjs` say where. The recordings, books and pictures are from its demo card.
 
+`cargo xtask coverage` (`xtask/src/coverage.rs`) has its approach from `xtask cover` of Orpheus, but no code: Orpheus also counts branches, with a nightly compiler, and keeps a list of accepted gaps.
+
 The licence texts must also reach the user of a finished firmware. `cargo xtask licences` collects them into the crate `hand-about` for the About screen, from the packages that the firmware is really built from; work inside our own crates, as in the table above, is listed by hand in `xtask/src/licences.rs`. Run it when the firmware's dependencies change.
 
 ## Defects to fix in Orpheus
