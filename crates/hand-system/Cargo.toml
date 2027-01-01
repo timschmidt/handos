@@ -28,6 +28,8 @@ hand-map = { path = "../hand-map" }
 hand-games = { path = "../hand-games" }
 hand-term = { path = "../hand-term" }
 hand-meshcore = { path = "../hand-meshcore" }
+# Only the limits of each region: the code that sends is not in it.
+hand-radio = { path = "../hand-radio", optional = true }
 hand-rns = { path = "../hand-rns", default-features = false }
 hand-rune-abi = { path = "../hand-rune-abi" }
 hand-otp = { path = "../hand-otp" }
@@ -62,6 +64,8 @@ tls = ["hand-net/tls"]
 pq = ["hand-ssh/pq"]
 # Calls and text messages over the modem of the 4G model.
 cellular = ["dep:hand-cell", "hand-apps/cellular"]
+# What a LoRa radio needs that sends. This alone sends nothing: it knows regions and their limits, and has the pages.
+mesh-sends = ["dep:hand-radio", "hand-apps/mesh-sends"]
 # The card as a USB drive.
 card-reader = ["dep:hand-usb", "hand-apps/card-reader"]
 # The licences of what the firmware has more in it for Bluetooth keyboards. The

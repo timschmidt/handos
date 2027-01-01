@@ -128,3 +128,61 @@ fn damaged_records_count_as_used_up() {
         a.left_ms(BAND, u64::MAX);
     }
 }
+
+/// Item 58 of the Australian class licence, and never more than the chip has.
+#[test]
+fn australian_power_counts_the_antenna_and_the_density() {
+    let grant = |khz, bw, gain| Region::Anz915.grant(&link(khz, bw), AntennaFitted::confirmed_by_owner(gain), 22);
+    assert_eq!(grant(916_575, Bandwidth::Khz62, 215).unwrap().power_dbm, 22);
+    for (bw, khz) in [(Bandwidth::Khz62, 62.5), (Bandwidth::Khz125, 125.0), (Bandwidth::Khz250, 250.0)] {
+        for gain in [0i16, 215, 500, 900, 1500] {
+            let got = grant(920_000, bw, gain).unwrap();
+            let radiated = got.power_dbm as f64 + gain as f64 / 100.0;
+            // 1 W in all, and 25 mW in 3 kHz with 2 dB to spare.
+            let most = f64::min(30.0, 10.0 * (25.0 * khz / 3.0f64).log10() - 2.0);
+            assert!(radiated <= most + 0.01 && got.rule == Rule::AuDigital, "{bw:?} {gain}: {radiated} of {most}");
+        }
+    }
+    for khz in [915_031, 927_970, 868_100, 910_525] {
+        assert_eq!(grant(khz, Bandwidth::Khz62, 215), Err(Refusal::OutsideBand), "{khz}");
+    }
+    assert!(grant(915_032, Bandwidth::Khz62, 215).is_ok());
+}
+
+/// Whatever is asked for, no region gives more than its table says, and nothing outside of its bands.
+#[test]
+fn no_region_gives_more_than_it_has() {
+    let bands: [(Region, &[(u32, u32)]); 3] = [
+        (Region::Us902, &[(902_000, 928_000)]),
+        (Region::Anz915, &[(915_000, 928_000)]),
+        (
+            Region::Eu863,
+            &[
+                (863_000, 865_000),
+                (865_000, 868_000),
+                (868_000, 868_600),
+                (868_700, 869_200),
+                (869_400, 869_650),
+                (869_700, 870_000),
+            ],
+        ),
+    ];
+    for (region, bands) in bands {
+        let mut given = 0;
+        for khz in (850_000..940_000).step_by(37) {
+            for bw in [Bandwidth::Khz62, Bandwidth::Khz125, Bandwidth::Khz250, Bandwidth::Khz500] {
+                let half = bw.hz().div_ceil(2);
+                let inside = bands.iter().any(|(a, b)| khz * 1000 - half >= a * 1000 && khz * 1000 + half <= b * 1000);
+                for wish in [-9, 0, 14, 22, i8::MAX] {
+                    let got = region.grant(&link(khz, bw), AntennaFitted::confirmed_by_owner(215), wish);
+                    assert_eq!(got.is_ok(), inside, "{region:?} {khz} {bw:?}");
+                    if let Ok(g) = got {
+                        given += 1;
+                        assert!(g.power_dbm <= wish.max(-9) && g.power_dbm <= 22);
+                    }
+                }
+            }
+        }
+        assert!(given > 100);
+    }
+}

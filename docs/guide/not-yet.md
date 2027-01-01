@@ -9,8 +9,8 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | Not there | What it means for you |
 |---|---|
 | Messages to the mesh | The LoRa radio listens and never transmits. What it hears for you is in **Messages**, and its sender gets no answer. You can write by [Reticulum](messages.md), over Wi-Fi. |
-| Pictures and files in messages | A message by Reticulum is text, up to 4,096 bytes. What comes with a small picture or file shows its text only, or nothing if it has none; what is larger is refused. |
-| **Radio region** | Neither this setting nor the name on the mesh, as that radio does not transmit. It listens where MeshCore is in the United States, on 910.525 MHz; elsewhere it hears nothing. |
+| Files and large pictures in messages | A message by Reticulum has up to 4,096 bytes, its [picture](messages.md#reticulum-over-wi-fi) counted. Of a small file that comes along only the text is shown; what is larger is refused. |
+| **Radio region** | Neither this setting, nor the name on the mesh, new channels, rooms and the way to a node, as that radio does not transmit. It listens where MeshCore is in the United States, on 910.525 MHz; elsewhere it hears nothing. |
 | Calls and text messages | Nothing of them is in this version, also on the 4G model: nobody has tried them on a device. See [Phone](messages.md#phone). |
 | **Sleep** | No button for it. On battery the device [sleeps by itself](first-start.md#the-battery). |
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
@@ -24,6 +24,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 These are in the firmware and work in the simulator. On the device they have not run at all, or only for a moment, or something of them has not:
 
 - messages by Reticulum: short and long ones went both ways on the device, with one other program in the same network
+- a picture in such a message: it went from one simulated device to another only, and none has come from another program yet
 - the [VPN](vpn.md): tried on the device in one Wi-Fi, with a server in the same one; not yet with a server on the Internet
 - the terminal: on the device it reached servers in the same network, by password and by a key, also two at a time. Files of a host went both ways, and the shell of the device listed folders, read a file and asked for a name and a web page. Not tried there: a server on the Internet, jump hosts, and snippets
 - the music player: it ran, but nobody has listened to it yet. **Lyrics**, **Speed** and **Add to a playlist** have not run there at all

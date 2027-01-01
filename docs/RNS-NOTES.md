@@ -204,6 +204,7 @@ A resource is one token over `4 random bytes | data` (data perhaps bzip2-compres
 - **Message stamp**: `H(message id | stamp)` must have the announced value. Sent with 32 bytes, 14 and 16 also accepted. We send 14, as in packets. [C]
 - The reference sends without stamp until its message layer has seen the receiver's announce, up to half a second after the announce arrives. [C]
 - A message from an unknown source is delivered marked as unverified. [C]
+- **A picture** is field 6 of the map: a list of the format's name as text (`png`, `jpg`, `webp`) and the bytes of the file. [the wiki page "LXMF-Fields" of the public documentation, revision 7 of 2024-06-02; not yet seen in a capture]
 
 **A long message**, sent by the reference with the method "direct": [C, all of it]
 

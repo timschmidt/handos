@@ -176,9 +176,9 @@ impl Core {
     #[inline(never)]
     fn written<M: RawMutex>(&self, line: &Line<M>, number: u32, room: &mut Room) -> Option<(usize, lxmf::Id)> {
         let o = line.with(|s| s.out.iter().flatten().find(|o| o.number == number).copied())?;
-        let text = line.text(number, &mut room.out)?;
-        // Address, time and text only: the id is the same each time.
-        let draft = Draft { to: o.to, time: o.time.into(), title: b"", content: text, fields: &[] };
+        let (content, fields) = line.text(number, &mut room.out)?;
+        // Address, time, text and picture only: the id is the same each time.
+        let draft = Draft { to: o.to, time: o.time.into(), title: b"", content, fields };
         let (n, id) = draft.write(self.node.identity(), &mut room.scratch).ok()?;
         let stamp = self.going.iter().flatten().find(|g| g.number == number)?.stamp;
         match stamp {

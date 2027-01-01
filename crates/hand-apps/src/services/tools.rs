@@ -65,6 +65,9 @@ pub enum Pref {
     Coordinates,
     /// The maps on the card show paths first, and roads after them.
     TrailMap,
+    /// Which of the region's networks the radio of the mesh is in, from 1. 0 as long as nobody has chosen a region:
+    /// [`Self::Region`] is kept as Europe on devices that were never asked.
+    MeshPreset,
 }
 
 /// The one with a converter for sound. The other has a modem at the same pins,
@@ -79,7 +82,7 @@ impl Pref {
     pub const COUNT: usize = Self::ALL.len();
     /// In their order. A new one goes to the end: the numbers are kept in
     /// flash.
-    pub const ALL: [Self; 38] = {
+    pub const ALL: [Self; 39] = {
         use Pref::*;
         [
             LightTime,
@@ -120,6 +123,7 @@ impl Pref {
             OnlineMap,
             Coordinates,
             TrailMap,
+            MeshPreset,
         ]
     };
 

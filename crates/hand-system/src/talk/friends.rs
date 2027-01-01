@@ -432,7 +432,8 @@ impl Talk<'_> {
         };
         let (hops, unproven, mark) = (Some(l.hops), !l.proven, u64::from_le_bytes(l.id));
         let (text, long) = beginning(text);
-        Kept { chat: chat as u8, text, long, mark, at, sent: l.time, fresh, hops, unproven, ..Kept::NEW }
+        let picture = l.picture;
+        Kept { chat: chat as u8, text, long, picture, mark, at, sent: l.time, fresh, hops, unproven, ..Kept::NEW }
     }
 
     /// Shows it to the owner.
@@ -495,7 +496,12 @@ impl Talk<'_> {
                 continue;
             }
             let Some(to) = self.friend(chat).map(|f| f.address) else { continue };
-            let len = if k.long != 0 { usize::from(k.long) } else { k.text.len() };
+            let len = match k.picture {
+                0 if k.long == 0 => k.text.len(),
+                0 => k.long.into(),
+                // As long as it may be: a picture never goes in one packet.
+                _ => LONGEST,
+            };
             let until = k.at.saturating_add(TOO_OLD);
             if !line.send(&Errand { number, to, time: k.sent, until, text: &k.text, len }) {
                 return;
@@ -539,7 +545,10 @@ impl Talk<'_> {
         let last = (1..=super::LINES).map(|i| (self.next + super::LINES - i) % super::LINES).find(|i| {
             self.kept.lines[*i].as_ref().is_some_and(|k| usize::from(k.chat) == chat && k.delivery.is_some())
         })?;
-        let failed = |k: &Kept| is_friend(k.chat) && k.stored != 0 && k.delivery.is_some_and(Delivery::has_failed);
+        let failed = |k: &Kept| {
+            (is_friend(k.chat) && k.stored != 0 || usize::from(k.chat) < super::POST)
+                && k.delivery.is_some_and(Delivery::has_failed)
+        };
         self.kept.lines[last].as_ref().is_some_and(failed).then_some(last).filter(|_| !self.is_hidden(chat))
     }
 

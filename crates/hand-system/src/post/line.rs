@@ -1,11 +1,12 @@
 //! What lies between the screens and the connection: see [`super`].
 
-use super::{Dice, LARGEST, LONGEST};
+use super::{Dice, LARGEST};
 use core::cell::RefCell;
 use embassy_sync::blocking_mutex::{Mutex, raw::RawMutex};
 use embassy_sync::signal::Signal;
 use hand_rns::Address;
 use hand_rns::identity::Public;
+use hand_rns::lxmf::png_field;
 use hand_rns::stamp::STAMP;
 use hand_ui::Str;
 use zeroize::Zeroize;
@@ -132,18 +133,20 @@ pub struct Errand<'a> {
     /// When it is given up. Both in seconds since 1970.
     pub until: u32,
     /// The text, and how long it is. If that is more than [`SHORT`], only the
-    /// length counts: see [`Line::wanted`].
+    /// length counts: see [`Line::wanted`]. One with a picture always counts as longer.
     pub text: &'a str,
     pub len: usize,
 }
 
-/// The text of the one long message whose turn it is.
+/// The one long message whose turn it is, or one whose picture is to be shown.
 struct Page {
     /// Whose text this is, and whose is wanted; 0 for none.
     number: u32,
     wanted: u32,
+    /// Bytes of the text, and where a picture begins and ends. Between them is what makes it a field of the message.
     len: usize,
-    text: [u8; LONGEST],
+    picture: (usize, usize),
+    text: [u8; LARGEST],
 }
 
 /// Somebody who has a place in the list.
@@ -182,6 +185,8 @@ pub struct Letter {
     /// The beginning of the message's id: the same message has the same one
     /// however often it comes.
     pub id: [u8; 8],
+    /// Bytes of its picture, behind the text. Nobody has looked at them.
+    pub picture: u16,
 }
 
 /// Something that one of the owner's people wanted to send and that is larger
@@ -327,7 +332,7 @@ impl<M: RawMutex> Line<M> {
             made: None,
             heard: Queue::NEW,
             tray: Tray::NEW,
-            page: Page { number: 0, wanted: 0, len: 0, text: [0; LONGEST] },
+            page: Page { number: 0, wanted: 0, len: 0, picture: (0, 0), text: [0; LARGEST] },
             took: Queue::NEW,
             large: Queue::NEW,
         };
@@ -443,15 +448,36 @@ impl<M: RawMutex> Line<M> {
         self.with(|s| Some(s.page.wanted).filter(|n| *n != 0 && *n != s.page.number))
     }
 
-    /// The whole text of a message, the same each time.
-    pub fn give(&self, number: u32, text: &str) {
-        let text = &text.as_bytes()[..text.len().min(LONGEST)];
+    /// The whole text of a message and its picture, the same each time.
+    pub fn give(&self, number: u32, text: &str, picture: &[u8]) {
+        let head = png_field(picture.len() as u16);
+        let head = if picture.is_empty() { &[][..] } else { &head };
+        let from = text.len() + head.len();
+        let end = from + picture.len();
         self.with(|s| s.page.number = 0);
-        for (i, part) in text.chunks(CHUNK).enumerate() {
-            self.with(|s| s.page.text[i * CHUNK..][..part.len()].copy_from_slice(part));
+        if end > LARGEST {
+            return;
         }
-        self.with(|s| (s.page.number, s.page.len) = (number, text.len()));
+        let mut at = 0;
+        for part in [text.as_bytes(), head, picture].into_iter().flat_map(|p| p.chunks(CHUNK)) {
+            self.with(|s| s.page.text[at..][..part.len()].copy_from_slice(part));
+            at += part.len();
+        }
+        self.with(|s| (s.page.number, s.page.len, s.page.picture) = (number, text.len(), (from, end)));
         self.poke.signal(());
+    }
+
+    /// Bytes of the picture of a message from `at` on, into `out`: how many there were. `None` if something else was
+    /// [given](Self::give) since.
+    pub fn picture(&self, number: u32, at: usize, out: &mut [u8]) -> Option<usize> {
+        let most = out.len().min(CHUNK);
+        self.with(|s| {
+            let (from, end) = s.page.picture;
+            let there = s.page.text.get(from..end).filter(|_| s.page.number == number)?.get(at..).unwrap_or(&[]);
+            let n = there.len().min(most);
+            out[..n].copy_from_slice(&there[..n]);
+            Some(n)
+        })
     }
 
     /// What became of a message, one after the other. After one that
@@ -478,7 +504,7 @@ impl<M: RawMutex> Line<M> {
         self.with(|s| s.heard.take())
     }
 
-    /// The next message for the owner and its text, which goes into `out`.
+    /// The next message for the owner and its text, which goes into `out`, and its picture behind it.
     /// Answer with [`took`](Self::took).
     pub fn letter<'o>(&self, out: &'o mut [u8; LARGEST]) -> Option<(Letter, &'o str)> {
         let (letter, len) = self.with(|s| s.tray.heads.all[s.tray.heads.at])?;
@@ -491,6 +517,7 @@ impl<M: RawMutex> Line<M> {
             (s.tray.at, s.tray.used) = ((s.tray.at + len) % TRAY, s.tray.used - len);
         });
         // It was a text when it went in.
+        let text = &text[..text.len() - usize::from(letter.picture).min(text.len())];
         Some((letter, core::str::from_utf8(text).unwrap_or("")))
     }
 
@@ -568,10 +595,10 @@ impl<M: RawMutex> Line<M> {
 
     /// Hands over a message, all of it or nothing. The title stands in front,
     /// in a line of its own.
-    pub(super) fn tell_letter(&self, head: Letter, title: &[u8], content: &[u8]) -> bool {
+    pub(super) fn tell_letter(&self, head: Letter, title: &[u8], content: &[u8], picture: &[u8]) -> bool {
         let gap = (!title.is_empty() && !content.is_empty()).then_some('\n');
         // Whoever cleans it makes nothing longer.
-        let most = title.len() + usize::from(gap.is_some()) + content.len();
+        let most = title.len() + usize::from(gap.is_some()) + content.len() + picture.len();
         let turn = self.with(|s| {
             let room = s.tray.heads.room() > 0 && TRAY - s.tray.used >= most && most <= LARGEST;
             room.then_some(s.tray.turn)
@@ -591,6 +618,11 @@ impl<M: RawMutex> Line<M> {
             now.push(c);
         }
         put(&mut now);
+        for part in picture.chunks(CHUNK) {
+            self.with(|s| s.tray.put(len, part));
+            len += part.len();
+        }
+        let head = Letter { picture: picture.len() as u16, ..head };
         let done = self.with(|s| {
             let same = s.tray.turn == turn;
             if same {
@@ -615,18 +647,18 @@ impl<M: RawMutex> Line<M> {
         self.news.signal(());
     }
 
-    /// The text of a long message, if it is here. Otherwise it is asked for.
-    pub(super) fn text<'o>(&self, number: u32, out: &'o mut [u8]) -> Option<&'o [u8]> {
+    /// The text of a long message and its fields, if they are here. Otherwise they are asked for.
+    pub(super) fn text<'o>(&self, number: u32, out: &'o mut [u8]) -> Option<(&'o [u8], &'o [u8])> {
         let len = self.with(|s| {
             let here = s.page.number == number;
             s.page.wanted = number;
-            here.then_some(s.page.len)
+            here.then_some((s.page.len, s.page.picture.1))
         });
-        let Some(len) = len else {
+        let Some((len, end)) = len else {
             self.news.signal(());
             return None;
         };
-        let out = out.get_mut(..len)?;
+        let out = out.get_mut(..end)?;
         for (i, part) in out.chunks_mut(CHUNK).enumerate() {
             let same = self.with(|s| {
                 part.copy_from_slice(&s.page.text[i * CHUNK..][..part.len()]);
@@ -636,7 +668,7 @@ impl<M: RawMutex> Line<M> {
                 return None;
             }
         }
-        Some(out)
+        Some(out.split_at(len))
     }
 }
 
@@ -658,6 +690,7 @@ impl hand_rns::Random for Rng {
 
 #[cfg(test)]
 mod tests {
+    use super::super::LONGEST;
     use super::*;
     use embassy_sync::blocking_mutex::raw::NoopRawMutex;
     use std::string::String;
@@ -666,10 +699,11 @@ mod tests {
         Errand { number, to: [1; 16], time: 5, until: 9, text, len: text.len() }
     }
 
-    const HEAD: Letter = Letter { ticket: 1, from: [1; 16], public: None, time: 5, hops: 1, proven: false, id: [0; 8] };
+    const HEAD: Letter =
+        Letter { ticket: 1, from: [1; 16], public: None, time: 5, hops: 1, proven: false, id: [0; 8], picture: 0 };
 
     fn through(line: &Line<NoopRawMutex>, title: &str, content: &[u8]) -> String {
-        assert!(line.tell_letter(HEAD, title.as_bytes(), content));
+        assert!(line.tell_letter(HEAD, title.as_bytes(), content, b""));
         let mut out = [0; LARGEST];
         let (head, text) = line.letter(&mut out).unwrap();
         assert_eq!(head, HEAD);
@@ -689,20 +723,20 @@ mod tests {
             assert_eq!(through(&line, "", all.as_bytes()), all);
         }
         assert_eq!(through(&line, "", &[0xff; LARGEST]).len(), LARGEST);
-        assert!(!line.tell_letter(HEAD, b"", &[b'x'; LARGEST + 1]));
-        assert!(!line.tell_letter(HEAD, b"x", &[b'x'; LARGEST - 1]), "the line of the title counts");
+        assert!(!line.tell_letter(HEAD, b"", &[b'x'; LARGEST + 1], b""));
+        assert!(!line.tell_letter(HEAD, b"x", &[b'x'; LARGEST - 1], b""), "the line of the title counts");
     }
 
     #[test]
     fn a_message_comes_whole_or_not_at_all() {
         let line = Line::<NoopRawMutex>::new();
         let long = [b'x'; 2500];
-        assert!(line.tell_letter(HEAD, b"", &long) && line.tell_letter(HEAD, b"", &long));
-        assert!(!line.tell_letter(HEAD, b"", &long), "there is no room, so its sender hears nothing");
+        assert!(line.tell_letter(HEAD, b"", &long, b"") && line.tell_letter(HEAD, b"", &long, b""));
+        assert!(!line.tell_letter(HEAD, b"", &long, b""), "there is no room, so its sender hears nothing");
         let mut out = [0; LARGEST];
         assert_eq!(core::iter::from_fn(|| line.letter(&mut out).map(|l| l.1.len())).count(), 2);
-        assert!((0..LETTERS).all(|_| line.tell_letter(HEAD, b"", b"short")));
-        assert!(!line.tell_letter(HEAD, b"", b"short"));
+        assert!((0..LETTERS).all(|_| line.tell_letter(HEAD, b"", b"short", b"")));
+        assert!(!line.tell_letter(HEAD, b"", b"short", b""));
     }
 
     #[test]
@@ -712,9 +746,40 @@ mod tests {
         assert!(line.send(&errand(7, &long)));
         assert_eq!((line.with(|s| s.out[0].unwrap().text), line.wanted()), (Str::new(), None));
         assert_eq!((line.text(7, &mut out), line.wanted()), (None, Some(7)));
-        line.give(7, &long);
-        assert_eq!((line.text(7, &mut out), line.wanted()), (Some(long.as_bytes()), None));
+        line.give(7, &long, b"");
+        assert_eq!((line.text(7, &mut out), line.wanted()), (Some((long.as_bytes(), &b""[..])), None));
         assert_eq!((line.text(8, &mut out), line.wanted()), (None, Some(8)));
+    }
+
+    #[test]
+    fn a_picture_goes_along_both_ways() {
+        let line = Line::<NoopRawMutex>::new();
+        let (picture, mut out) = ((0..3000).map(|i| i as u8).collect::<std::vec::Vec<_>>(), [0; LARGEST]);
+        // In, wherever the ring stands.
+        for _ in 0..5 {
+            assert!(line.tell_letter(HEAD, b"", b"a\xffb", &picture));
+            let (head, text) = line.letter(&mut out).unwrap();
+            assert_eq!((usize::from(head.picture), text), (3000, "a?b"));
+            assert_eq!(out[3..3003], picture);
+        }
+        assert!(!line.tell_letter(HEAD, b"", b"text", &[0; LARGEST - 3]));
+        // Out, as a field, and to be looked at.
+        let all = |n| {
+            let (mut all, mut part) = (std::vec::Vec::new(), [0; 700]);
+            while let Some(n) = line.picture(n, all.len(), &mut part).filter(|n| *n > 0) {
+                all.extend_from_slice(&part[..n]);
+            }
+            all
+        };
+        line.give(7, "Look", &picture);
+        let (text, fields) = line.text(7, &mut out).unwrap();
+        assert_eq!((text, hand_rns::lxmf::picture(fields)), (&b"Look"[..], Some(&picture[..])));
+        assert_eq!((all(7), line.picture(8, 0, &mut [0; 9])), (picture, None));
+        // What does not fit is not given in part.
+        line.give(7, "Look", &[0; LARGEST]);
+        assert_eq!(line.picture(7, 0, &mut [0; 9]), None);
+        line.give(7, "Look", b"");
+        assert_eq!((line.text(7, &mut out), all(7).len()), (Some((&b"Look"[..], &b""[..])), 0));
     }
 
     #[test]

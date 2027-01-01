@@ -43,6 +43,8 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "mesh-sends")]
+pub mod air;
 pub mod backup;
 pub mod bare;
 pub mod care;
@@ -79,6 +81,7 @@ pub mod online;
 pub mod organiser;
 mod outgoing;
 pub mod part;
+mod png;
 pub mod port;
 pub mod post;
 mod proof;

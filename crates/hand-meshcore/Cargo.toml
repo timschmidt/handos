@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[features]
+# A repeater and a room for the simulator and for tests.
+server = []
+
 [dependencies]
 aes = { version = "0.9", default-features = false }
 curve25519-dalek = { version = "5", default-features = false }

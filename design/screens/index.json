@@ -126,6 +126,20 @@
   "grey": false
  },
  {
+  "id": "10h-mesh",
+  "group": "System",
+  "note": "The mesh radio, where it can send. The region sets where it sends, how loud and for how long; the networks are those that people use there.",
+  "black": 0.086,
+  "grey": false
+ },
+ {
+  "id": "10i-mesh-no-region",
+  "group": "System",
+  "note": "Before a region is chosen. It listens, and nothing is sent.",
+  "black": 0.071,
+  "grey": false
+ },
+ {
   "id": "11-setup",
   "group": "System",
   "note": "First start. Six steps, all skippable except the radio region, without which LoRa stays off.",
@@ -609,6 +623,20 @@
   "grey": false
  },
  {
+  "id": "31j-with-picture",
+  "group": "Communication",
+  "note": "Messages with a picture, by Reticulum. Nothing of it is read before a tap on it, or O, opens it.",
+  "black": 0.116,
+  "grey": false
+ },
+ {
+  "id": "31k-picture",
+  "group": "Communication",
+  "note": "The picture of a message. A small one is not made larger, and one that this device cannot read says so.",
+  "black": 0.18,
+  "grey": false
+ },
+ {
   "id": "32-nodes",
   "group": "Communication",
   "note": "Who is out there. Sorted by when they were last heard; bars show the signal of the last packet.",
@@ -618,7 +646,7 @@
  {
   "id": "32b-channels",
   "group": "Communication",
-  "note": "Channels. The lock says that a key protects it; everyone can read the others.",
+  "note": "Channels. The lock says that a key protects it; everyone can read the others. New and Join are there only with a radio that sends.",
   "black": 0.099,
   "grey": false
  },
@@ -634,6 +662,27 @@
   "group": "Communication",
   "note": "Nobody was heard. Who was only heard is forgotten at a restart, so the page says since when, and what the radio does.",
   "black": 0.091,
+  "grey": false
+ },
+ {
+  "id": "32e-node",
+  "group": "Communication",
+  "note": "The way to somebody, and how well each step of it was heard, there and back.",
+  "black": 0.075,
+  "grey": false
+ },
+ {
+  "id": "32f-room",
+  "group": "Communication",
+  "note": "A room, which keeps what people write and hands it to whoever comes later. It lets in who knows the word, and says nothing to a wrong one.",
+  "black": 0.072,
+  "grey": false
+ },
+ {
+  "id": "32g-repeater",
+  "group": "Communication",
+  "note": "A repeater that one may ask how it is.",
+  "black": 0.068,
   "grey": false
  },
  {
@@ -696,7 +745,28 @@
   "id": "35-channel",
   "group": "Communication",
   "note": "A channel. Shows what protects it in plain words, and who can read it.",
-  "black": 0.114,
+  "black": 0.108,
+  "grey": false
+ },
+ {
+  "id": "35b-new-channel",
+  "group": "Communication",
+  "note": "A new channel. Its key is made here, by chance.",
+  "black": 0.072,
+  "grey": false
+ },
+ {
+  "id": "35c-join",
+  "group": "Communication",
+  "note": "Joining a channel by what somebody has sent or read out: a link, a key, or a name with a # that everybody may use. A link may also be that of a person.",
+  "black": 0.081,
+  "grey": false
+ },
+ {
+  "id": "35d-invite",
+  "group": "Communication",
+  "note": "The key of a channel as a QR code. MeshCore's app for telephones reads it, too.",
+  "black": 0.193,
   "grey": false
  },
  {
@@ -1335,6 +1405,13 @@
   "note": "A picture twice as near, by two fingers, by O or by Enter. A finger or the arrows move it then, and the edge of the picture stops at the edge of the page. The file is read again for it, so it is as sharp as it can be.",
   "black": 0.085,
   "grey": true
+ },
+ {
+  "id": "73d-send-picture",
+  "group": "Media",
+  "note": "S in a picture sends it by Reticulum. It is shown as it goes: small, and in black and white, so that it fits into one message.",
+  "black": 0.219,
+  "grey": false
  },
  {
   "id": "74-game",

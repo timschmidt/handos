@@ -34,6 +34,8 @@ pub mod model;
 mod node;
 pub mod presets;
 mod request;
+#[cfg(feature = "server")]
+pub mod server;
 #[cfg(test)]
 mod tests;
 mod text;

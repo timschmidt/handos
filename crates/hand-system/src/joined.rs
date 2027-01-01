@@ -21,6 +21,7 @@ use crate::listing::NextList;
 use crate::map::Map;
 use crate::nets::{self, Nets};
 use crate::organiser::Organiser;
+use crate::png;
 use crate::post;
 use crate::reader::Reader;
 use crate::remote::Remote;
@@ -963,7 +964,12 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// hear of the notice.
     pub fn exchange_post<M: RawMutex>(&mut self, line: &post::Line<M>, online: bool) -> Option<Notice> {
         let news = self.talk.exchange(line, online);
-        self.mail.exchange(&mut self.talk, line, self.words).or(news)
+        let news = self.mail.exchange(&mut self.talk, line, self.words).or(news);
+        if let Some(number) = self.gallery.lacks() {
+            self.mail.lay(number, line);
+            self.gallery.has_laid(number);
+        }
+        news
     }
 
     /// From now on Wi-Fi is [`nets`]'s and not `rest`'s, which only says
@@ -1103,6 +1109,18 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// Something to be kept was learned outside.
     pub fn has_learned(&mut self) {
         self.setting_changed();
+    }
+
+    /// Sets the mesh as the owner has chosen. `on`: its radio is switched on, and sends. Gives how that is to be set;
+    /// `None` if it may not send.
+    #[cfg(feature = "mesh-sends")]
+    pub fn tune_mesh(&mut self, on: bool) -> Option<crate::air::Plan> {
+        let plan = crate::air::Plan::chosen(&self.rest).filter(|p| on && p.air().is_some());
+        if let Some(p) = &plan {
+            self.talk.set_link(p.timing(), p.link.spreading as u8, p.path_hash_size);
+        }
+        self.talk.set_silent(plan.is_none());
+        plan
     }
 
     pub(crate) fn setting_changed(&mut self) {
@@ -1445,6 +1463,16 @@ forward!(talk: Messages {
         self.letter_chat(number)?;
         self.mail.letter(number)
     }
+    fn send_picture(&mut self, chat: u32, i: usize, turn: u8) -> bool {
+        // By radio it would be far too long.
+        if self.talk.chat(chat).is_none_or(|c| c.net != Net::Reticulum) {
+            return false;
+        }
+        let Self { gallery, mail, talk, .. } = self;
+        let Some((w, h)) = gallery.mail_picture(i, turn) else { return false };
+        let bits = |x: usize, y: usize| gallery.mail_picture_row(y as i32).get(x).copied().unwrap_or(0);
+        mail.send_picture(talk, chat, |out| png::write(w as usize, h as usize, bits, out))
+    }
     fn letter_chat(&self, number: u32) -> Option<u32> {
         self.talk.letter_chat(self.mail.chat_of(number)?)
     }
@@ -1476,6 +1504,68 @@ forward!(talk: MeshNet {
     delete_node(id: u32);
     = fn trace(&mut self, i: usize) -> Traced {
         if self.rest.built(Feature::Pref(Pref::Region)) { self.talk.trace(i) } else { Traced::No }
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn air(&self) -> Option<Air> {
+        crate::air::Plan::chosen(&self.rest)?.air()
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn preset(&self, region: i32, i: usize) -> Option<&'static str> {
+        crate::air::preset(region, i)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn introduce(&mut self) -> bool {
+        MeshNet::introduce(&mut self.talk)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn my_link(&self) -> Str<224> {
+        self.talk.my_link()
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn make_channel(&mut self, name: &str) -> Option<u32> {
+        self.talk.make_channel(name)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn add_by_text(&mut self, text: &str, name: &str) -> Added {
+        self.talk.add_by_text(text, name)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn invitation(&self, channel: u32) -> Str<224> {
+        self.talk.invitation(channel)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn link_code(&self, link: &str, draw: &mut dyn FnMut(&hand_qr::Code<'_>)) {
+        self.mail.with_page(|page| {
+            let (work, out) = page.split_at_mut(hand_qr::WORK);
+            if let Some(code) = hand_qr::encode(link.as_bytes(), work, out) {
+                draw(&code);
+            }
+            page.fill(0);
+        });
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn way(&self, node: u32) -> Option<Way> {
+        self.talk.way(node)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn trace_step(&self, node: u32, i: usize) -> Option<(Str<32>, i8)> {
+        self.talk.trace_step(node, i)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn log_in(&mut self, node: u32, password: &str) -> bool {
+        self.talk.log_in(node, password)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn ask_status(&mut self, node: u32) -> bool {
+        self.talk.ask_status(node)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn find_way(&mut self, node: u32) -> bool {
+        self.talk.find_way(node)
+    }
+    #[cfg(feature = "mesh-sends")]
+    fn forget_way(&mut self, node: u32) {
+        self.talk.forget_way(node);
     }
 });
 forward!(talk: Post {
@@ -2251,6 +2341,10 @@ forward!(gallery: Pictures {
     &picture_size(i: usize) -> Option<(u32, u32)>;
     &look_at_picture(i: usize, look: Look) -> bool;
     &picture_row(i: usize, look: Look, y: i32) -> [u32; 8];
+    &mail_picture(i: usize, turn: u8) -> Option<(i32, i32)>;
+    &mail_picture_row(y: i32) -> [u32; 6];
+    &letter_picture(number: u32) -> Option<bool>;
+    &letter_picture_row(y: i32) -> [u32; 8];
     = fn set_lock_picture(&mut self, i: usize, look: Look) -> bool {
         let above = (PICTURE.1 - LOCK_PICTURE.1) / 2;
         let Self { gallery, wall, .. } = self;

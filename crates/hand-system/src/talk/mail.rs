@@ -18,7 +18,7 @@
 use super::friends::{Friend, Own};
 use super::numbers::{CELLULAR, Calls, RECORD, is_text};
 use super::{CHATS, Delivery, Kept, LINES, NONE, PEERS, POST, Room, Str, Talk, beginning};
-use crate::post::{self, LARGEST, Letter};
+use crate::post::{self, LARGEST, LONGEST, Letter};
 use crate::{blank, finish};
 use core::cell::RefCell;
 use core::ops::Range;
@@ -60,6 +60,8 @@ const BYTES_OF_STRANGERS: usize = SIZE / 16;
 const LOOK_BACK: usize = 64;
 /// The longest record of a conversation or a message is less than half of it.
 const PAGE: usize = 2 * (LARGEST + 200);
+/// Bytes of a picture that we send: with what makes it a field it is no longer than a text may be.
+const MOST_OF_PICTURE: usize = LONGEST - 16;
 /// The number of MeshCore in the store.
 const MESHCORE: u8 = 1;
 const RETICULUM: u8 = 2;
@@ -83,6 +85,8 @@ struct Shown {
     /// The store's number; 0 for one that is not to be shown.
     number: u32,
     len: usize,
+    /// Bytes of a picture behind it.
+    picture: usize,
     text: [u8; LARGEST],
 }
 
@@ -96,6 +100,12 @@ impl TextBuf for Shown {
     }
 }
 
+impl Shown {
+    fn picture(&self) -> &[u8] {
+        self.text.get(self.len..self.len + self.picture).unwrap_or(&[])
+    }
+}
+
 impl Bag {
     #[allow(clippy::new_without_default, reason = "too large to build on a stack")]
     #[must_use]
@@ -104,7 +114,7 @@ impl Bag {
             arena: Arena::new(),
             ids: [0; MOST],
             page: [0; PAGE],
-            letter: Shown { number: 0, len: 0, text: [0; LARGEST] },
+            letter: Shown { number: 0, len: 0, picture: 0, text: [0; LARGEST] },
         }
     }
 }
@@ -278,11 +288,19 @@ impl<'m, F: NorFlash> Mail<'m, F> {
         loop {
             s.letter.number = 0;
             let Some((letter, text)) = line.letter(&mut s.letter.text) else { break };
-            s.letter.len = text.len();
+            (s.letter.len, s.letter.picture) = (text.len(), letter.picture.into());
             let done = if open { s.take_in(talk, &letter) } else { Err(Error::Locked) };
             line.took(letter.ticket, matches!(done, Ok((true, _))));
             match done {
-                Ok((_, n)) => n.into_iter().for_each(&mut tell),
+                Ok((_, mut n)) => {
+                    if let Some(Notice::Message { text, .. }) = &mut n
+                        && text.is_empty()
+                        && letter.picture != 0
+                    {
+                        *text = words.a_picture.into();
+                    }
+                    n.into_iter().for_each(&mut tell);
+                }
                 // Its sender tries again.
                 Err(_) => self.problem = true,
             }
@@ -293,7 +311,7 @@ impl<'m, F: NorFlash> Mail<'m, F> {
         }
         if let Some(n) = line.wanted().filter(|_| open) {
             match finish(s.all.message(n, s.page)) {
-                Ok(m) => line.give(n, m.text),
+                Ok(m) => line.give(n, m.text, m.picture),
                 // The connection hears of it with the next exchange.
                 Err(_) => {
                     if let Some(i) = talk.oldest(|k| k.stored == n && k.waits()) {
@@ -326,6 +344,34 @@ impl<'m, F: NorFlash> Mail<'m, F> {
         }
     }
 
+    /// Writes a message with a picture, which `make` puts into the room that it gets: how many bytes, or `None`. True
+    /// if it is stored, and so will be sent.
+    pub(crate) fn send_picture(
+        &mut self,
+        talk: &mut Talk<'_>,
+        chat: u32,
+        make: impl FnOnce(&mut [u8]) -> Option<usize>,
+    ) -> bool {
+        let Some(c) = talk.seat(chat).filter(|_| self.is_open()) else { return false };
+        let s = self.inner.get_mut();
+        s.writer.unix = talk.now.unix;
+        (s.letter.number, s.letter.len) = (0, 0);
+        let Some(n) = make(&mut s.letter.text[..MOST_OF_PICTURE]) else { return false };
+        s.letter.picture = n;
+        let done = s.send_this(talk, c);
+        self.tidy = Some(talk.now.ms + TIDY_MS);
+        self.problem |= done.is_err();
+        matches!(done, Ok(true))
+    }
+
+    /// Lays the picture of a message where whoever makes pictures finds it.
+    pub(crate) fn lay<M: RawMutex>(&mut self, number: u32, line: &post::Line<M>) {
+        let s = self.inner.get_mut();
+        if let Ok(m) = finish(s.all.message(number, s.page)) {
+            line.give(number, m.text, m.picture);
+        }
+    }
+
     /// The whole text of a message, for whoever reads it.
     pub(crate) fn letter(&mut self, number: u32) -> Option<&mut dyn TextBuf> {
         let s = self.inner.get_mut();
@@ -337,6 +383,12 @@ impl<'m, F: NorFlash> Mail<'m, F> {
             s.letter.number = number;
         }
         Some(&mut *s.letter)
+    }
+
+    /// Lends the memory for a record. What was there is gone.
+    #[cfg(feature = "mesh-sends")]
+    pub(crate) fn with_page(&self, f: impl FnOnce(&mut [u8])) {
+        f(&mut self.inner.borrow_mut().page[..]);
     }
 
     /// The store's number for the conversation of a message.
@@ -437,19 +489,31 @@ impl<F: NorFlash> Inner<'_, F> {
         if talk.is_hidden(c) {
             talk.let_go();
         }
-        // Without a clock it stays, and the screen says why.
-        let Some(mut k) = talk.to_friend(c, talk.written(c).trim()) else { return Ok(()) };
-        self.settle(talk, c)?;
         let text = talk.written(c).trim().as_bytes();
-        (self.letter.number, self.letter.len) = (0, text.len());
+        (self.letter.number, self.letter.len, self.letter.picture) = (0, text.len(), 0);
         self.letter.text.get_mut(..text.len()).ok_or(Error::TooLong)?.copy_from_slice(text);
+        // Without a clock it stays, and the screen says why.
+        if self.send_this(talk, c)? {
+            talk.clear_draft(c);
+        }
+        Ok(())
+    }
+
+    /// Stores what lies in `letter` as a message of the owner, and has it go. False if nobody knows the time.
+    #[inline(never)]
+    fn send_this(&mut self, talk: &mut Talk<'_>, c: usize) -> Result<bool, Error> {
+        if talk.is_hidden(c) {
+            talk.let_go();
+        }
+        let Some(mut k) = talk.to_friend(c, self.letter.text()) else { return Ok(false) };
+        k.picture = self.letter.picture as u16;
+        self.settle(talk, c)?;
         k.stored = self.post(talk.kept.rooms[c].stored, &k, true)?;
         k.unsaved = false;
         let r = &mut talk.kept.rooms[c];
         r.last_stored = r.last_stored.max(k.stored);
-        talk.clear_draft(c);
         talk.said_to_friend(k);
-        Ok(())
+        Ok(true)
     }
 
     fn fill(&mut self, talk: &mut Talk<'_>) -> Result<(), Error> {
@@ -728,6 +792,7 @@ impl<F: NorFlash> Inner<'_, F> {
             at: k.at,
             sent_at: k.sent,
             data: mark(k, &mut room),
+            picture: if there { self.letter.picture() } else { &[] },
             hops: k.hops,
             rssi_dbm: k.dbm,
             delivery,
@@ -885,6 +950,7 @@ fn kept(id: u32, m: &Message<'_>) -> Kept {
         author: author.into(),
         text,
         long,
+        picture: m.picture.len() as u16,
         mark: m.data.get(1..).and_then(|b| b.try_into().ok()).map_or(0, u64::from_le_bytes),
         aside: what == ASIDE,
         at: m.at,

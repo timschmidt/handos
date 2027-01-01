@@ -307,8 +307,9 @@ impl Device for Bare {
             // Until something sends, by mesh, over the Wi-Fi or as text messages.
             Feature::App(id) if self.lacks.contains(&id) => false,
             Feature::App(Id::Messages) => self.modem || self.can_mesh() || self.radios[Radio::Wifi as usize].is_some(),
-            Feature::App(Id::Post | Id::WriteTo) => self.radios[Radio::Wifi as usize].is_some(),
+            Feature::App(Id::Post | Id::WriteTo | Id::SendPicture) => self.radios[Radio::Wifi as usize].is_some(),
             // To hear who is near is enough for these.
+            Feature::App(Id::MeshRadio | Id::MeshNode | Id::MeshLink | Id::ChannelAdd) => self.can_mesh(),
             Feature::App(Id::Channel) => self.radios[Radio::Mesh as usize].is_some(),
             Feature::App(Id::Nodes) => {
                 self.radios[Radio::Mesh as usize].is_some() || self.radios[Radio::Wifi as usize].is_some()
@@ -437,6 +438,18 @@ impl Radios for Bare {
             () if saved => self.words.off_to_save,
             _ if r == Radio::Mesh && on == Some(true) && self.mesh_fails => self.words.chip_silent,
             _ if r == Radio::Mesh && on == Some(true) && !self.mesh_sends => self.words.only_listens,
+            #[cfg(feature = "mesh-sends")]
+            _ if r == Radio::Mesh && on == Some(true) => match crate::air::Plan::chosen(self).and_then(|p| p.air()) {
+                Some(a) => {
+                    return RadioState {
+                        on,
+                        short: word.into(),
+                        detail: text!("{}.{:03} MHz", a.khz / 1000, a.khz % 1000),
+                    };
+                }
+                None if self.pref(Pref::MeshPreset) == 0 => self.words.no_region_short,
+                None => self.words.only_listens,
+            },
             _ => word,
         };
         let short = match () {

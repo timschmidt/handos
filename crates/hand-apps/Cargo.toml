@@ -8,9 +8,12 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["card-reader", "cellular"]
+default = ["card-reader", "cellular", "mesh-sends"]
 # The pages for calls. The usual firmware leaves them out, as no modem can be there.
 cellular = []
+# The pages for a LoRa radio that sends: its region, rooms, channels. The usual firmware leaves them out, as its radio
+# only listens.
+mesh-sends = []
 # The page for lending the card to a computer by USB.
 card-reader = []
 
