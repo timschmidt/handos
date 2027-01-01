@@ -2,7 +2,7 @@
 
 ## What there is today
 
-The device makes backups onto its card and can go back to one. Both have worked on the device with a few entries; what happens when the power goes at any step is tried in the simulator only. The sync with a computer has worked on the device with a few entries made for the trial, but not with those of somebody who uses it. Until then:
+The device makes backups onto its card and can go back to one. Both have worked on the device with a few entries; what happens when the power goes at any step is tried in the simulator only. The sync with a computer has worked on the device with a few entries too. Nobody has used either over weeks. Until then:
 
 - Do not keep the only copy of anything important on the device.
 - Copy the card with a computer now and then. Take it out for that, or the backups on it are lost together with the device. Maps, music, books, pictures and tracks are ordinary files on it, and no part of a backup.
@@ -10,7 +10,7 @@ The device makes backups onto its card and can go back to one. Both have worked 
 
 ## Backups on the card
 
-**Settings**, **Backup**. With **Every night** HandOS makes one each night from 3:00 on, if the device has lain still for five minutes, is on a charger or has 30 % left, and neither plays nor records. **Back up now** makes one at once. It takes about half a minute, and the card has to stay in.
+**Settings**, **Backup**. With **Every night** HandOS makes one each night from 3:00 on, if the device has lain still for five minutes, is on a charger or has 30 % left, and neither plays nor records. **Back up now** makes one at once. With few entries that took some 20 seconds, and the card has to stay in.
 
 ![Backups](../../design/screens/88f-backup.png)
 

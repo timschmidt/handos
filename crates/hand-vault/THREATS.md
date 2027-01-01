@@ -76,7 +76,7 @@ Flash is not changed in place: a new version is written elsewhere, and the old o
 - **Vault entries** (records of kind 5 in `hand-pim`) are therefore overwritten with zeros as soon as they are changed or deleted, just like private records and messages. After a power cut or a failed write the store looks for what is left; do not say "erased" before `Store::remains` says `Gone`. What is in the trash is still there, sealed, until the trash is emptied.
 - **The lock** has its own 16 KB, where the old wrapping of the master key goes by erasing the sector.
 - **Wi-Fi passwords** are sealed, but lie in a small store beside the settings, which does not overwrite old versions. An old one, also of a network that was forgotten, can stay there for some time; it can only be read with the PIN. The keys of the VPN lie there too, and the same goes for them. Not sealed beside them: whether there is a VPN, whether it is on and alone, and roughly when it was last begun.
-- **This holds only on flash like ours:** plain NOR flash, where a second write may turn more ones into zeros. It does not with the chip's flash encryption switched on, nor with flash that corrects errors; the store then notices that the zeros are missing and erases the sector instead. **It is tested only against a model on the PC, and not yet on the real chip.**
+- **This holds only on flash like ours:** plain NOR flash, where a second write may turn more ones into zeros. It does not with the chip's flash encryption switched on, nor with flash that corrects errors; the store then notices that the zeros are missing and erases the sector instead. **The overwriting is tested against a model on the PC.** On the real chip only this much was seen: a second write without an erase works.
 - Copies of the flash that somebody made earlier are out of reach.
 
 # Apps from other people (Rune)
@@ -119,7 +119,7 @@ A Rune app runs in the same memory as the system, and nothing in the hardware is
 1. **The sign helps only an owner who looks.** Whoever types the PIN into a white tab gives it away; the app can store it, and send it if it may use the network.
 2. **Rune's memory is not wiped after such an app.** What it saw may lie there until something else needs the room, or until Rune starts anew.
 3. **For apps that the owner does not trust at all:** also [`keys::Keys::forget`] and radios off, so that there is no key in memory and nothing leaves the device while the app runs; and a restart after it, which removes whatever is only in memory.
-4. **Later:** the chip has a permission controller that can refuse memory and peripherals to a part of the program. Espressif separates programs with it on the ESP32-C3. Whether that can work here, with Rust and with PSRAM, has not been looked into. It would be the only real wall.
+4. **Later:** the chip has a permission controller that can refuse memory and peripherals to a part of the program. Espressif separates programs with it on the ESP32-C3. It was tried here and dropped for now, as it would need our own handling of exceptions throughout the system (R.3 in `docs/PLAN.md`). It would be the only real wall.
 
 Nothing of this but the last stops an app that breaks out and changes the firmware. It limits what such an app finds before the owner types the PIN again.
 

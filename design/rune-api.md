@@ -252,8 +252,10 @@ Nobody writes a list of permissions. HandOS reads from the compiled program whic
 
 A refusal gives an `Err` with a sentence, and the app goes on.
 
-## Open questions for the bindings
+## What the bindings made of it
 
-- The state is changed in place by handlers. If saving it after each handler is too slow, save when the app has been idle for a second or leaves the front.
-- Whether `view` may run 30 times a second is unknown until R.1. A canvas alone is redrawn after a handler if the page stays the same.
+What holds today is in the [reference](../docs/rune/README.md) and in [RUNE-ABI](../docs/RUNE-ABI.md).
+
+- The state is changed in place by handlers. It is saved a second after the last change, at the latest after ten.
+- `view` runs after a handler, not at a fixed pace.
 - Rune does not mix whole and decimal numbers (`2 * 1.5` fails). Hence the rule that a field keeps the kind it finds.

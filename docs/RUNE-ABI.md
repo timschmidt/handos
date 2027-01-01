@@ -7,7 +7,7 @@ Rune apps run in an image of their own, on a thread of their own. This file says
 ## Rules
 
 1. **Only bytes cross.** No Rust type with a layout that the compiler chooses. The two structs in "Starting" have the layout of C.
-2. **No pointers.** Rune gets the link block, its heap block and five functions that take and give numbers. HandOS gets nothing from Rune but the link. So the chip's permission controller can later close all other memory to Rune without a change here.
+2. **No pointers.** Rune gets the link block, its heap block and five functions that take and give numbers. HandOS gets nothing from Rune but the link. So the chip's permission controller could close all other memory to Rune without a change here; it is not used.
 3. **The interface never waits for Rune.** Sending to a full ring fails at once. Rune waits for HandOS.
 4. **Each side checks everything it reads.** A damaged message is dropped, and damaged counters mean that Rune is started again. Neither may lead outside a buffer.
 5. **Numbers are never used twice.** New messages, functions, value tags and icons go to the end.
@@ -184,7 +184,7 @@ HandOS keeps beside each app whether it was made here. The file cannot say so. `
 - While `Session::origin()` gives `Foreign`, HandOS asks for neither the PIN nor the vault.
 - The status and title line is drawn by HandOS and begins every page; a drawing cannot reach it. For `Foreign` apps it always begins with the app's name in the launcher: "Name: Title", or only the title if that begins with the name.
 
-After `ended`, memory that the app used may still hold what it saw. HandOS does not wipe it yet; starting the image again would. Nothing brings foreign apps to the device until then.
+After `ended`, memory that the app used may still hold what it saw. HandOS does not wipe it yet; starting the image again would. Foreign apps come from a file on the card, so this is open: see `crates/hand-vault/THREATS.md`.
 
 ## What is not possible from an app
 

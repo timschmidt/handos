@@ -13,7 +13,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
 - `screens/`: 296 screens at native size, plus `index.json` with their notes. Those that begin with `l` show large text, and those with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
-- `icons/`: 27 app icons (32 px), 37 action icons (16 px), 16 status icons (12 px). App and action icons are SVG and 1-bit PNG.
+- `icons/`: 27 app icons (32 px), 42 action icons (16 px), 19 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
 - `fonts/`: Spleen (BSD-2-Clause) for the terminal, and Literata (SIL OFL) for books.
 - `rune-api.md`: the HandOS functions for Rune apps, a proposal. `rune/`: six complete small apps; five are the templates of a new project.
@@ -57,7 +57,7 @@ Free-standing controls have touch targets of at least 34 px (6.7 mm) both ways. 
 - **DejaVu Sans Condensed Bold 17** for names and headings inside a page, and **DejaVu Sans Condensed 17** for large text.
 - **Fira Sans Medium** at 26, 56 and 84 for figures: time, battery, calculator, codes.
 - **Literata** for the reader only: 16 for text and bold 17 for headings, 20 and 21 with large text. It was made for reading books on screens. Its cut for small print is used, with wider letters and spaces. The few letters that it lacks, of some Cyrillic alphabets, come from DejaVu Serif Condensed.
-- **Spleen** 5 × 8, 6 × 12 and 8 × 16 for the terminal, coordinates, keys and logs. A 4 × 8 face for 80 columns still has to be drawn. Keywords in code are bold: the same glyph struck twice, one pixel apart.
+- **Spleen** 5 × 8, 6 × 12 and 8 × 16 for the terminal, coordinates, keys and logs. For 80 columns in the terminal there is a 4 × 8 face of our own, `crates/hand-term/fonts/hand-4x8.bdf`; the drawings here do not have it. Keywords in code are bold: the same glyph struck twice, one pixel apart.
 
 Fonts are rasterised once, on the PC, to 1 bit with whole-pixel widths. There is no antialiasing and no scaling on the device. Text is left-aligned; only figures and single labels inside a control are centred. Text that does not fit ends in "…".
 
@@ -267,7 +267,7 @@ The rules below use figures measured on the UC8253 driver. New content is visibl
 
 Hardware differs by board revision, and the interface asks instead of assuming. The first board revision has a light sensor and no screen light; the later one has a screen light and no light sensor. Both have a keyboard light. Without a sensor nobody knows whether it is dark, so the keys shine together with the screen: "With screen". With the screen light at 0 both stay dark. A missing part removes its control; it is never shown greyed out. Its app is absent from the launcher. Settings is the exception: it names the missing part ("Not fitted"), so that people can find out why.
 
-Key presses are silent. Haptics: one short tick for a completed hold, two for a message, a pattern for alarms. Sound exists only on the audio model, and through the modem on the 4G model.
+Key presses are silent. The motor shakes for alarms and for Rune apps that ask for it, and nothing else so far. Sound exists only on the audio model, and through the modem on the 4G model.
 
 ## Access
 

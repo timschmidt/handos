@@ -880,7 +880,7 @@ def snippets(c):
     ui.bar(c, "Insert", "New", "icon:menu")
 
 
-@screen("51-terminal-wide", "Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns until that face exists.", TOOL)
+@screen("51-terminal-wide", "Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns; the face of the device is in crates/hand-term/fonts.", TOOL)
 def terminal_wide(c):
     d = Canvas(H, W)
     d.rect(0, 0, H, 14)

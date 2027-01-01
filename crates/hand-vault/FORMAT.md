@@ -1,6 +1,6 @@
 # Forms of stored data
 
-Numbers are little-endian. "Hash" is SHA-256. Nothing here is in use yet, so it may still change; after the first release only with a new version number.
+Numbers are little-endian. "Hash" is SHA-256. All of it is in use, and nothing is released, so it may still change; after the first release only with a new version number.
 
 ## Sealed data
 

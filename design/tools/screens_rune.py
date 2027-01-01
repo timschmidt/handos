@@ -243,7 +243,7 @@ async fn fetch(s) {
 }""".split("\n")
 
 
-@screen("r05-editor-wide", "On its side, for reading and for long lines: 60 columns by 21 rows in 5 x 8, with line numbers. The 4 x 8 face, still to be drawn, gives 75 with them and 80 without. Keys work as before; W turns it back, which the bar says in programs of your own. This one is from someone else.", RUNE)
+@screen("r05-editor-wide", "On its side, for reading and for long lines: 60 columns by 21 rows in 5 x 8, with line numbers. The 4 x 8 face of the terminal would give 75 with them and 80 without, and is not used here. Keys work as before; W turns it back, which the bar says in programs of your own. This one is from someone else.", RUNE)
 def edit_wide(c):
     d = Canvas(H, W)
     d.rect(0, 0, H, 14)

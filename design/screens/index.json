@@ -821,7 +821,7 @@
  {
   "id": "51-terminal-wide",
   "group": "Tools",
-  "note": "Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns until that face exists.",
+  "note": "Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns; the face of the device is in crates/hand-term/fonts.",
   "black": 0.214,
   "grey": false
  },
@@ -1885,7 +1885,7 @@
  {
   "id": "r05-editor-wide",
   "group": "Rune",
-  "note": "On its side, for reading and for long lines: 60 columns by 21 rows in 5 x 8, with line numbers. The 4 x 8 face, still to be drawn, gives 75 with them and 80 without. Keys work as before; W turns it back, which the bar says in programs of your own. This one is from someone else.",
+  "note": "On its side, for reading and for long lines: 60 columns by 21 rows in 5 x 8, with line numbers. The 4 x 8 face of the terminal would give 75 with them and 80 without, and is not used here. Keys work as before; W turns it back, which the bar says in programs of your own. This one is from someone else.",
   "black": 0.12,
   "grey": false
  },

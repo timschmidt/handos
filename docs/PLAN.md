@@ -4,18 +4,16 @@ HandOS turns the LilyGO T-Deck Pro into a pocket organiser in the spirit of Palm
 
 The design packet is part of this plan: [`design/`](../design/) (open `index.html`; rules in `README.md`).
 
-## New in this version (2026-12-25): Rune
-
-The goal now includes a small IDE for Rune, bindings for the HandOS interface and services, a language reference on the device, and Rune apps in the launcher. See "Rune apps and IDE", decisions D-11 to D-13, the changed flash layout, and milestone MR. Accepted by the owner on 2026-12-25; the work has begun with R.1, R.2 and the parts that need no device.
+Since 2026-12-25 the goal includes a small IDE for Rune, bindings for the HandOS interface and services, a language reference on the device, and Rune apps in the launcher: see "Rune apps and IDE", decisions D-11 to D-13 and milestone MR. What is built and what was seen on the device is in [STATUS](STATUS.md); here it is only named where the plan has changed by it.
 
 ## Read these first
 
-- **Rune fits, but not inside the firmware.** Its compiler and runtime build for the ESP32-S3 without an operating system. They take 2.3 MB of flash, and the firmware already fills 2.1 MB of its 4 MB slot with TLS, Reticulum and media still to come. So Rune becomes a second image of its own, and the space comes from the world map and the record store (D-12).
+- **Rune fits, but not inside the firmware.** Its compiler and runtime build for the ESP32-S3 without an operating system. They take 2.3 MB of flash, and a release of the firmware fills nearly 4.8 of the 5 MB that its slot has. So Rune is a second image of its own (D-12, D-14).
 - **OpenStreetMap's own tile servers forbid offline downloads.** Their policy says "Offline use is not permitted" for `tile.openstreetmap.org`, and also forbids bulk download from their vector server. Offline maps are still fully possible with OpenStreetMap *data* from another host. The plan does that (see Maps).
-- **Internal memory is the tightest resource.** The display code was cut from about 180 KB to 58 KB, and Wi-Fi, Bluetooth and the interface now run together at 30 fps. About 28 KB is left before any connection exists. Rune must therefore live entirely in PSRAM.
+- **Memory is tight everywhere.** Internal memory first: the display code was cut from about 180 KB to 58 KB, Rune lives entirely in PSRAM, and Bluetooth is in no usual firmware, as its controller takes 28 KB from the main stack even while it is off. Then the slot of the firmware, of which a release has to leave 200 KB free, and then PSRAM. [WORKING](WORKING.md#firmware) says how much is left and where more could come from.
 - **One radio, one mesh at a time.** The SX1262 listens to one modulation at once, so MeshCore, Reticulum and Meshtastic cannot be heard together. The owner picks the active network. Reticulum can also run over Wi-Fi at the same time as another network uses LoRa.
 - **The two T-Deck Pro models differ.** The 4G modem and the audio DAC share the same pins, so a device has cellular or sound output, never both. HandOS detects which.
-- **The bench unit is a V1.1 board.** The first firmware runs on it and finds its chips. Most other hardware facts still come from the vendor's V1.0 schematic and source code; display figures come from the driver project's measurements.
+- **The bench unit is a V1.1 board,** and the only one HandOS was ever started on. Hardware facts that were not measured on it come from the vendor's V1.0 schematic and source code; display figures come from the driver project's measurements.
 - **The display driver had a defect, now fixed.** Black that stayed black across a page change faded. `docs/STATUS.md` has the cause and the figures.
 
 ## Decisions (settled 2026-12-24; D-11 to D-13 on 2026-12-25)
@@ -31,8 +29,8 @@ The goal now includes a small IDE for Rune, bindings for the HandOS interface an
 - **D-9 Bench and display driver.** Both belong to this project now. No lock with another project is needed; a lock file still stops two of our own tools from colliding.
 - **D-10 SIM and paid services.** Tested with a SIM you supply; no calls or messages without your number and permission.
 - **D-11 App language.** Rune replaces the WebAssembly apps once planned for after 1.0. One way to write apps, not two.
-- **D-12 Flash space.** Rune gets 3 MB. The world overview map moves to the card, and the record store shrinks from 5 to 3.75 MB. By my estimate that means a limit of 10,000 events instead of 20,000 if notes are to keep about 1.3 MB.
-- **D-13 Apps from other people.** Allowed from a file, card or mesh, never started by themselves, always with the list of what they ask for. HandOS will not call this safe: Rune's own book says its limits are only "meant to move Rune toward running untrusted code", and nothing in the hardware stops a faulty app yet. Correction: an earlier version said the chip has no memory protection. It has a permission controller and a "world controller" that could fence off the Rune image; whether they work with Rust and PSRAM is looked into in R.3.
+- **D-12 Flash space.** Rune gets 3 MB. The world overview map moves to the card, and the record store shrinks from 5 to 3.75 MB. By my estimate that means a limit of 10,000 events instead of 20,000 if notes are to keep about 1.3 MB. *Changed by D-14:* 2.5 MB for Rune and 2.25 for the records.
+- **D-13 Apps from other people.** Allowed from a file, card or mesh, never started by themselves, always with the list of what they ask for. HandOS will not call this safe: Rune's own book says its limits are only "meant to move Rune toward running untrusted code", and nothing in the hardware stops a faulty app yet. Correction: an earlier version said the chip has no memory protection. It has a permission controller and a "world controller" that could fence off the Rune image; the first was tried in R.3 and dropped.
 - **D-14 A new flash layout before the first release.** With encryption for the web, music, sync, time zones and games the firmware needs about 4.4 MB, and the rest of 1.0 some 0.5 MB more. So each slot grows to 4.75 MB and the record store shrinks to 2.25 MB. The language reference moves into the Rune image, which becomes a general second image; codecs and speech can follow if space runs short. Without the second image the start, lock, notes, calendar, alarms, messages, maps and updates still work. After the first release this layout cannot change any more. *Changed once more on 2026-12-31:* Bluetooth and the protection against quantum computers together left 11 KB, so each slot has 4.94 MB now, and Rune's place 2.6 instead of 3 MB. *And on 2027-01-01,* when all parts for 1.0 had come together: 5 MB for each slot, 2.5 for Rune. Records, messages and settings stayed where they were both times.
 
 ## What 1.0 contains
@@ -114,14 +112,15 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 - `hand-apps`: every screen, behind service traits, no hardware access. Same `Screen`, `Nav` and resume-record pattern as Orpheus.
 - `hand-pim`: records, store, search, recurrence, import and export.
 - `hand-map`: tile format, projection, drawing, name index. Shared by device and PC tool.
-- `hand-term`: terminal state and shell. `hand-ssh`: SSH and SFTP on a patched `sunset`. `hand-net`: TLS, web, map downloads, time, updates. `hand-meshcore`: MeshCore and the common message model. `hand-radio`: the SX1262 with the legal limits. `hand-rns`: our Reticulum implementation, usable on its own. `hand-wg`: WireGuard.
+- `hand-term`: the terminal: its state, its faces, how it is drawn. `hand-ssh`: SSH and SFTP on a patched `sunset`. `hand-net`: TLS, web, map downloads, time, updates. `hand-meshcore`: MeshCore and the common message model. `hand-radio`: the SX1262 with the legal limits. `hand-rns`: our Reticulum implementation, usable on its own. `hand-wg`: WireGuard.
 - `hand-vault`: key derivation and encrypted records.
 - `hand-hid`: keyboards that speak HID, from their reports to keys. `hand-blue`: those over Bluetooth LE, a filter in front of `trouble-host`.
 - `hand-system`: puts the real services behind the screens' traits.
 - `hand-edit`: the editor core for code. `hand-reference`: reader and search of the Rune reference.
 - `hand-rune`: the Rune engine, its HandOS bindings and app packages; runs in the simulator too. Its editor screens are in `hand-apps`.
 - `hand-board`: pins, revision detection, drivers, bus arbiters.
-- `fw`: the firmware: tasks and wiring only. `sim`: desktop and browser simulator. `xtask`: every developer command. `handsync`: PC sync tool.
+- `fw`: the firmware: tasks and wiring only. `hand-sim`: the simulator on a PC. `hand-web`: the same in a browser. `xtask`: every developer command. `hand-sync` and `handsync`: the sync, on the device and on the PC.
+- `hand-install`: the page Install. `hand-trial`: a new firmware on trial. `hand-cuts`, `hand-soak` and `hand-testkit`: for tests only.
 - **Taken from Orpheus, vendored and changed where useful:** file system (FAT and exFAT), settings, books, images, one-time codes, codecs, DSP, player, library index, metadata, recorder, speech, update, USB, games (Bricks and Salvo need a new layout).
 - **Left behind:** chip support, demand pager, Bluetooth module, FM radio, tape.
 - The existing `t-deck-async-drivers-rs` is a reference for sensor, GPS and keyboard drivers; each is reviewed before reuse.
@@ -143,9 +142,9 @@ Order of importance when goals conflict: never lose the owner's data; never tran
 Budgets, checked by the build and measured on the device:
 
 - Display: at most 64 KB instruction RAM and 49 KB data.
-- Radios: at most 150 KB internal, with Wi-Fi and BLE both on. If that fails, only one of them runs at a time. In the firmware as it is: Wi-Fi stays, and Bluetooth rests while https or something else needs its memory.
+- Radios: at most 150 KB internal, with Wi-Fi and BLE both on. That did not fit: in a firmware with Bluetooth its controller rests while https or something else needs the memory, and the usual firmware has none.
 - UI, services and stacks: at most 130 KB internal. The rest is reserve, at least 40 KB.
-- PSRAM: maps 2.5 MB, terminals 0.5 MB, app work area 1.5 MB, audio and codecs 0.5 MB, index caches 1 MB, rest free. Rune gets up to 4 MB while it is in use; map pictures and idle caches are given up for it and rebuilt afterwards.
+- PSRAM, 8 MB: 2.25 MB are Rune's, 2 MB are the room in which a code is compared and which large work borrows meanwhile, and 3.75 MB are for all else, of which 64 KB have to stay free. `tools/check_psram.py` adds it up for each firmware.
 - System code allocates nothing at run time. Radio, TLS, maps and codecs get their own fixed arenas; a full arena stops one app, not the system. Rune allocates as it runs, but only from its own arena.
 
 ### Flash (16 MB)
@@ -193,7 +192,7 @@ Budgets, checked by the build and measured on the device:
 
 ## User interface
 
-The design packet is the specification: 187 screens by now, 27 of them for Rune, with tokens, icons, key map, movement rules. Implementation rules:
+The design packet is the specification: every screen, with tokens, icons, key map and movement rules. [Its README](../design/README.md) counts them. Implementation rules:
 
 - `hand-ui` draws into the driver's 1-bit frame and hands over whole frames; the driver finds the changes.
 - Key or touch to first changed pixel: at most 50 ms. App open: at most 150 ms, or at most 300 ms from SD.
@@ -202,7 +201,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - Fonts are rasterised on the PC from the same sources as the packet: Latin, Greek and Cyrillic in 1.0.
 - Text input: sticky modifiers, symbol sheet, key repeat, selection, clipboard, undo, optional word completion.
 - Each packet screen becomes a golden image. A changed image needs a reviewed update of the packet.
-- The 4 × 8 terminal face for 80 columns is still to be drawn, and the screens described but not drawn are made with their app.
+- The 4 × 8 face for 80 columns in the terminal is our own: `crates/hand-term/fonts/hand-4x8.bdf`.
 
 ## Apps
 
@@ -380,18 +379,18 @@ Asked for by the owner on 2026-12-31, after the model of timschmidt.github.io/or
   - Built, tried against a simulated chip, and all steps on the unit on 2026-12-31. The copy is read once and compared with checksums of the chip, instead of read twice, as a reading takes seven minutes.
   - It says how to begin the loader by hand (BOOT and reset), what to do after a broken cable, and that the battery should be charged.
   - *Done when* first installation, update, broken cable, going back to the maker's firmware and a refused wrong file have been seen on a unit, and all of it runs against a simulated loader in the tests.
-- **W.4 Publishing.** GitHub Actions builds the site on each push to `main`; Pages takes it only after the owner has switched that on. The files of a release lie on the site itself, as a page may not fetch them from GitHub's release list. Which releases it offers is written in `site/release.json`, with the SHA-256 of every file. The page Install offers nothing before the first release, and says that.
+- **W.4 Publishing.** GitHub Actions builds the site on each push to `main` and publishes it, as the owner has switched Pages on. The files of a release lie on the site itself, as a page may not fetch them from GitHub's release list. Which releases it offers is written in `site/release.json`, with the SHA-256 of every file. The page Install offers nothing before the first release, and says that.
 - **Order:** W.1 and W.2 at once; W.3 against the simulated loader at once, on the unit when the owner allows overwriting it; the installer goes live with the first release, after PQ.5.
 
 ## How it is tested
 
 - **Simulator first.** The same apps run on the PC and in a browser, with keyboard, touch, and scripted GPS, mesh and network.
 - **Host tests:** unit, property and golden-image tests; fuzzing of every parser that reads outside data (map, mesh, SSH, EPUB, vCard, images, NMEA/UBX, AT replies).
-- **Bench.** `cargo xtask dev` flashes, reads logs, injects keys and touches, takes webcam pictures. It builds on the display project's `board.py`, `capture.py` and `measure.py`.
-- **The webcam** finds the panel's corners, straightens the picture and compares it with the expected screen. It checks that the right screen is shown, contrast, ghosts and reaction time to its own frame limit. Finer timing comes from the driver's timestamps.
+- **Bench.** `tools/install.py` installs over the running firmware; `tools/bench.py` reads the log, sends keys and touches and fetches the screen; `tools/film.py` and `tools/panel.py` film and measure the glass.
+- **The webcam** shows what no number in the device tells: that the right screen is on the glass, contrast and ghosts. Finer timing comes from the driver's timestamps.
 - **What the bench cannot do:** press real keys, move the device, open the sky, or measure current. Those become a short list of checks for you, kept in `docs/USER-CHECKS.md`. A USB power meter or current probe would remove the largest gap.
-- **One gate,** `cargo xtask gate`: format, lints, tests, golden images, budgets, licences, firmware build for both cores. Nothing merges without it.
-- **Every fixed bug gets a regression test.** Full coverage and long fuzzing runs come at the end, as in Orpheus.
+- **One gate,** `cargo xtask gate`: format, lints, tests, golden images, budgets, licences, and the firmware in each of its builds. Nothing merges without it. What of it GitHub can run is in `.github/workflows/gate.yml`.
+- **Every fixed bug gets a regression test.** Those that had reached the owner are listed in [regressions](regressions.md), each with its test. Full coverage and long fuzzing runs come at the end, as in Orpheus.
 
 ## Milestones
 
@@ -453,16 +452,16 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 ### MR Rune (after M4; its first package at once), release 0.6
 - **R.1 (M)** Done, go: Rune runs in PSRAM; time and memory are above. 30 fps beside it was solved in R.3.
 - **R.2 (S)** Done. Design packet: 24 screens for projects, editor, completion, errors, output, console, reference, adding to the launcher, icon editor, permissions, stopped app.
-- **R.3 (L)** Mostly done: Rune is a second image with its own place in flash, checked by hash and version at each start, and replaced when it hangs. Scrolling holds 29 pictures a second while Rune compiles. Tried and dropped: the chip's permission controller, as it would need our own exception handling throughout the system. So a crash inside Rune's own machine code can still restart the device. Open: a signature checked when the image is installed, and its update.
+- **R.3 (L)** Done: Rune is a second image with its own place in flash, checked by hash and version at each start, and replaced when it hangs. Scrolling holds 29 pictures a second while Rune compiles. Tried and dropped: the chip's permission controller, as it would need our own exception handling throughout the system. So a crash inside Rune's own machine code can still restart the device. A release starts only an image with both signatures, and an update brings firmware and Rune in one file. Open: seeing that on a device, which needs the owner's keys.
 - **R.4 (L)** Bindings with permissions and limits. **R.5 (L)** Editor and Run. **R.6 (M)** Reference, made by `xtask`. **R.7 (M)** Launcher, Find, alarms, sharing, removal. **R.8 (S)** Five sample apps that are also the test: tip calculator, habit list, weather, track statistics, a small game. The firmware brings them: in the app Rune, New, Samples.
 - *Exit:* the "done when" above, done by you by hand on the unit.
-- R.4 to R.6 are built in the simulator first. R.3 must come before the first release, because the flash layout cannot change later without erasing the device. The sizes were looked at once more on 2026-12-31, and 384 KB moved from Rune's place to the slots.
+- R.4 to R.8 are built, and apps are written, run and kept on the unit. The flash layout cannot change after the first release without erasing the device; D-14 has its sizes.
 
 ### M9 Refinement
 - **9.1 (M)** Power tuning against measurements. **9.2 (M)** Speed tuning. **9.3 (M)** Large text, screen reader, reduced motion: built, for somebody with weak eyes and somebody who listens to try. **9.4 (S)** German and French as a test of translation. **9.5 (M)** A second week of daily use, then fixes.
 
 ### M10 Release 1.0
-- **10.1 (L)** Coverage, long fuzzing, 72 h soak: `cargo xtask coverage`, `cuts` and `soak` are there, and a soak goes on after a stop; the 72 hours themselves are still to come. **10.2 (M)** Security review by someone who did not write the code. **10.3 (M)** User guide, site with the simulator, browser installer. **10.4 (S)** Licence and attribution check. **10.5 (S)** Signed release after your approval.
+- **10.1 (L)** Coverage, long fuzzing, 72 h soak: `cargo xtask coverage`, `cuts` and `soak` are there, and a soak goes on after a stop; the 72 hours themselves are still to come. **10.2 (M)** Security review by someone who did not write the code. **10.3 (M)** User guide, site with the simulator, browser installer: built; the installer waits for a release. **10.4 (S)** Licence and attribution check. **10.5 (S)** Signed release after your approval.
 
 ### MW Website (at once; the installer goes live with the first release)
 - **W.1 (M)** Site and its generator. **W.2 (L)** HandOS in the browser. **W.3 (L)** Installer. **W.4 (S)** Publishing.
