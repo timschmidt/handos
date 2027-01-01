@@ -4,7 +4,7 @@
 use super::Id;
 use super::terminal::page_of_link;
 use crate::screen::{Cx, Message, Nav, Resume, Screen};
-use crate::services::{Feature, Link, Part, Program, unread};
+use crate::services::{Feature, Part, Program, unread};
 use crate::strings::Strings;
 use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD};
@@ -359,7 +359,7 @@ impl Screen for Launcher {
                 self.last = *i;
                 match first {
                     // An open shell is what one wants to go back to.
-                    Some((Id::Hosts, _)) if cx.sys.link() == Link::Open => nav = Nav::Go(page_of_link(cx), 0),
+                    Some((Id::Hosts, arg)) => nav = Nav::Go(page_of_link(cx).unwrap_or(Id::Hosts), arg),
                     Some((id, arg)) => nav = Nav::Go(id, arg),
                     None => {}
                 }

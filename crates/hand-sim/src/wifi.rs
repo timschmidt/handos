@@ -9,7 +9,7 @@
 
 use crate::flash::Flash;
 use crate::machine::{Outside, Real, random};
-use embassy_futures::join::join5;
+use embassy_futures::join::{join_array, join4, join5};
 use embassy_futures::select::{Either, select};
 use embassy_futures::{join::join, yield_now};
 use embassy_net::driver::{Capabilities, Driver, HardwareAddress, LinkState, RxToken, TxToken};
@@ -19,6 +19,7 @@ use embassy_net::{Config, ConfigV4, Ipv4Address, Ipv4Cidr, Runner, Stack, StackR
 use embassy_sync::blocking_mutex::raw::NoopRawMutex as Raw;
 use embassy_time::{Duration, Instant, Timer};
 use embedded_io_async::Write as _;
+use hand_apps::services::SESSIONS;
 use hand_net::wifi::{Offers, Seen, Ssid};
 use hand_ssh::{Random, RandomError, Time};
 use hand_system::nets::{Do, FOUND, News, Report, Trouble};
@@ -350,7 +351,7 @@ fn plug<D: Driver>(card: D, ipv4: ConfigV4) -> (Stack<'static>, Runner<'static, 
 pub struct Wifi {
     pub ways: Ways<'static, Raw>,
     nets: &'static nets::Line<Raw>,
-    ssh: &'static ssh::Line<Raw>,
+    ssh: [&'static ssh::Line<Raw>; SESSIONS],
     files: &'static far::Line,
     world: Rc<World>,
     link: Rc<Cell<bool>>,
@@ -417,19 +418,22 @@ impl Wifi {
         let (online, open): (&Online<Raw>, &Online<Raw>) = (stay(Online::new()), stay(Online::new()));
         let ways = Ways { near, far, line, open };
         let nets: &nets::Line<Raw> = stay(nets::Line::new());
-        let ssh: &ssh::Line<Raw> = stay(ssh::Line::default());
+        let ssh: [&ssh::Line<Raw>; SESSIONS] = [(); SESSIONS].map(|()| &*stay(ssh::Line::default()));
         let files: &far::Line = stay(far::Line::new());
         let device = async move {
-            let (wire, mut buffers) = (Box::new(Wire::<Raw>::new()), Box::new(ssh::Buffers::NEW));
-            let (mut room, mut sockets) = (Box::new(Room::new()), Box::<sockets::Buffers>::default());
-            let (mut dial, mut dice) = (wire.far(), Dice);
-            let terminal = ssh::run(ssh, files, &mut dial, &Now, &mut dice, &mut buffers, &hand_apps::strings::EN);
-            join5(
+            let mut room = Box::new(Room::new());
+            let one = |line| async move {
+                let (wire, mut buffers) = (Box::new(Wire::<Raw>::new()), Box::new(ssh::Buffers::NEW));
+                let (mut sockets, mut dial, mut dice) = (Box::<sockets::Buffers>::default(), wire.far(), Dice);
+                let words = &hand_apps::strings::EN;
+                let terminal = ssh::run(line, files, &mut dial, &Now, &mut dice, &mut buffers, words);
+                join(serve(&wire, ways, &mut sockets, PATIENCE), terminal).await;
+            };
+            join4(
                 join(wifi.run(), tunnelled.run()),
                 online.follow(near, async |_| {}),
                 tunnel::run(ways, online, pipe, &mut room, random),
-                serve(&wire, ways, &mut sockets, PATIENCE),
-                terminal,
+                join_array(ssh.map(one)),
             )
             .await;
         };
@@ -503,7 +507,7 @@ impl Wifi {
             // Somebody always looks at the list.
             news |= sys.exchange_nets(self.nets, true);
             news |= sys.exchange_vpn(self.ways.line);
-            news |= sys.exchange(self.ssh, self.ways.open.is_up(), true);
+            news |= sys.exchange(&self.ssh, self.ways.open.is_up(), true);
             if i == 0 {
                 self.beside(1, std::future::pending::<()>());
             }

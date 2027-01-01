@@ -294,7 +294,7 @@ fn a_session_goes_on_behind_the_lock_and_nobody_sees_it() {
     s.stage.sys.disconnect();
     s.wait(500);
     assert!(rows(&s).iter().all(|r| r.is_empty()), "{:#?}", rows(&s));
-    assert!(!s.helpers.ssh().unwrap().line.is_busy());
+    assert!(!s.helpers.ssh().unwrap().lines[0].is_busy());
 }
 
 #[test]
@@ -312,7 +312,7 @@ fn a_lock_takes_the_key_out_of_a_login() {
     lock(&mut s);
     until(&mut s, "end", |s| s.stage.sys.link() == Link::Closed("The vault was locked before the login".into()));
     s.wait(200);
-    assert!(!s.helpers.ssh().unwrap().line.is_busy());
+    assert!(!s.helpers.ssh().unwrap().lines[0].is_busy());
 }
 
 #[test]

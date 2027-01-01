@@ -687,9 +687,11 @@ pub enum FarNews {
 /// the connection goes is in [`Console::link`](super::Console::link), as for a
 /// shell.
 pub trait FarFiles {
-    /// Connects to host `i`, for its files and not for a shell.
-    fn open_host_files(&mut self, i: usize);
-    /// Whether the connection, as it is or was, is for files.
+    /// The same as [`Console::connect`](super::Console::connect), but for the
+    /// files of host `i` and not for a shell. False also if those of another
+    /// one are open: only one session can be for files.
+    fn open_host_files(&mut self, i: usize) -> bool;
+    /// Whether the session in use is for files.
     fn is_for_files(&self) -> bool;
     /// The folder's path as the host calls it; empty until one is open.
     fn host_folder(&self) -> Str<96>;
@@ -706,7 +708,6 @@ pub trait FarFiles {
     fn open_host_file(&mut self, id: u32) -> bool;
     /// False at the root, or if it is busy.
     fn leave_host_folder(&mut self) -> bool;
-    fn read_host_folder(&mut self);
     fn make_host_folder(&mut self, name: &str) -> Result<(), NameFault>;
     fn rename_host_file(&mut self, id: u32, name: &str) -> Result<(), NameFault>;
     /// For good: no host has a trash. A folder only if it is empty. False if it

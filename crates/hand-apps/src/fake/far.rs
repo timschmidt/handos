@@ -29,7 +29,7 @@ const THINGS: [(&str, &str, FarKind, u64); 11] = [
 
 /// See the module's description.
 pub struct Far {
-    for_files: bool,
+    pub for_files: bool,
     path: Str<96>,
     things: [Option<Thing>; 16],
     opened: u32,
@@ -76,11 +76,14 @@ impl Far {
 }
 
 impl FarFiles for Fake {
-    fn open_host_files(&mut self, i: usize) {
-        self.connect(i);
+    fn open_host_files(&mut self, i: usize) -> bool {
+        if !self.connect(i) {
+            return false;
+        }
         self.far = Far::new();
         self.far.for_files = true;
         self.far.go("/home/pi");
+        true
     }
     fn is_for_files(&self) -> bool {
         self.far.for_files
@@ -126,7 +129,6 @@ impl FarFiles for Fake {
         self.far.go(if above.is_empty() { "/" } else { above });
         true
     }
-    fn read_host_folder(&mut self) {}
     fn make_host_folder(&mut self, name: &str) -> Result<(), NameFault> {
         self.far.check(name)?;
         let above = THINGS.iter().map(|t| t.0).find(|a| self.far.path == **a).ok_or(NameFault::Busy)?;

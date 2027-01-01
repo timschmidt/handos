@@ -845,6 +845,13 @@ def terminal(c):
     ui.key_strip(c)
 
 
+@screen("50b-terminal-menu", "The menu of the terminal. Two connections can be open, here a shell and the files of another host: S goes to the other one.", TOOL)
+def terminal_menu(c):
+    terminal(c)
+    ui.menu(c, [[("On its side", "W"), ("Copy", "C"), ("Paste", "V")],
+                [("To files of build", "S"), ("Files", "F"), ("One more shell", "L"), ("Hosts", "H"), ("Disconnect", "D")]], sel=0)
+
+
 @screen("51-terminal-wide", "Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns until that face exists.", TOOL)
 def terminal_wide(c):
     d = Canvas(H, W)

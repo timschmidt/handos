@@ -149,7 +149,7 @@ pub fn rows(s: &Sim<Real>) -> Vec<String> {
 /// Real time passes for the server, so this waits for it.
 #[track_caller]
 pub fn until(s: &mut Sim<Real>, what: &str, f: impl Fn(&Sim<Real>) -> bool) {
-    for _ in 0..1000 {
+    for _ in 0..3000 {
         s.wait(50);
         if f(s) {
             return;

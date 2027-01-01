@@ -241,7 +241,7 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 
 - **Emulation.** `xterm`-compatible subset with a published terminfo entry; UTF-8; alternate screen; scroll regions; colours mapped to bold, inverse and underline. Text sizes for 30, 40, 48 and, sideways, 80 columns.
 - **Input.** Strip with Esc, Tab, Ctrl and arrows; `mic` key as Ctrl; symbol sheet for `| ~ \ [ ] { } < >`; snippets.
-- **SSH.** `sunset`: Ed25519 keys and passwords, host keys remembered, strong warning on change, keep-alive, three sessions, up to 5,000 lines of scrollback.
+- **SSH.** `sunset`: Ed25519 keys and passwords, host keys remembered, strong warning on change, keep-alive, two sessions with some 1,100 lines of scrollback each. Three with 5,000 lines were planned; a session costs about 100 KB of PSRAM (60 for the terminal, 43 for the connection), and there is no room for a third.
 - **Jump hosts** ("via attic" in the packet) need port forwarding, which `sunset` lacks today. That is an upstream contribution; without it the option is removed.
 - **Sleep.** Light sleep would drop connections. A session holds a Wi-Fi lease with modem sleep; the battery page shows its cost. Mosh is considered after 1.0.
 - **Also:** USB serial, Telnet for local equipment, SFTP get and put, and a local shell for files, network, radio and logs.

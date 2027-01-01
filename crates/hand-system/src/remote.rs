@@ -1,17 +1,22 @@
 //! The terminal on `hand-term`, and the hosts to use it on.
 //!
 //! [`Remote`] belongs to the screens and knows no network. Whoever carries
-//! the bytes, SSH or a cable, takes a [`Wish`] from [`Remote::take_wish`] and
-//! tells with [`Remote::set_link`] how it goes. While the link is open it
-//! passes what arrives to [`Remote::feed`] and sends what is in
-//! [`Remote::outgoing`]. For SSH, [`Remote::exchange`] does all that.
+//! the bytes, SSH or a cable, takes a [`Wish`] from [`Session::take_wish`] and
+//! tells with [`Session::set_link`] how it goes. While the link is open it
+//! passes what arrives to [`Session::feed`] and sends what is in
+//! [`Session::outgoing`]. For SSH, [`Remote::exchange`] does all that.
+//!
+//! There are [`SESSIONS`] at the same time, each with a terminal and a line of
+//! its own. One of them is the one that the screens show; that is what
+//! [`Remote`] stands for wherever nothing else is said.
 
 use crate::far::{self, Far};
 use crate::hosts::{Hosts, Saved};
 use crate::ssh::{Answer, Line, Target};
 use core::fmt;
+use core::ops::{Deref, DerefMut};
 use embassy_sync::blocking_mutex::raw::RawMutex;
-use hand_apps::services::{Console, Exchange, Host, HostForm, HostState, Link};
+use hand_apps::services::{Console, Exchange, Host, HostForm, HostState, Link, SESSIONS, SessionRow};
 use hand_apps::strings::Strings;
 use hand_term::{
     Cell, CursorLook, F4X8, F6X12, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal, Unit, cells_for,
@@ -42,15 +47,18 @@ const WORK_UNSEEN: u32 = WORK / 10;
 /// So long, in ms, a program can hold back a picture that it has begun. It may
 /// have died meanwhile.
 const HOLD_MS: u64 = 500;
-/// Scrollback: some 4000 lines of ordinary text.
-const HISTORY: usize = 128 << 10;
+/// Scrollback of each: some 1100 lines of ordinary text, or 800.
+const HISTORY: usize = if cfg!(feature = "cellular") { 24 << 10 } else { 36 << 10 };
 
-/// What the terminal works in, 147 KB. For PSRAM.
-pub struct Paper {
+/// What one terminal works in.
+struct Sheet {
     cells: [Cell; cells_for(WIDE.0, WIDE.1)],
     marks: [Marked; 64],
     history: [u8; HISTORY],
 }
+
+/// What the terminals work in, 110 KB. For PSRAM.
+pub struct Paper([Sheet; SESSIONS]);
 
 impl Default for Paper {
     fn default() -> Self {
@@ -61,7 +69,15 @@ impl Default for Paper {
 impl Paper {
     #[must_use]
     pub const fn new() -> Self {
-        Self { cells: [Cell::BLANK; cells_for(WIDE.0, WIDE.1)], marks: [Marked::FREE; 64], history: [0; HISTORY] }
+        Self(
+            [const {
+                Sheet {
+                    cells: [Cell::BLANK; cells_for(WIDE.0, WIDE.1)],
+                    marks: [Marked::FREE; 64],
+                    history: [0; HISTORY],
+                }
+            }; SESSIONS],
+        )
     }
 }
 
@@ -78,7 +94,7 @@ pub enum Wish {
     Replace,
     /// [`Link::OldExchange`] was read, and the connection is wanted.
     Anyway,
-    /// [`Remote::answer`] has the answer to [`Link::Password`] or
+    /// [`Session::answer`] has the answer to [`Link::Password`] or
     /// [`Link::Question`].
     Answer,
     /// Columns and rows are others now.
@@ -97,13 +113,11 @@ impl Surface for Ink<'_, '_> {
     }
 }
 
-/// See the [module's](self) description.
-pub struct Remote<'m> {
+/// One connection, or what is left of it, and its terminal.
+pub struct Session<'m> {
     term: Terminal<'m>,
-    pub hosts: Hosts,
-    plain: [Option<Host>; PLAIN],
-    /// The one that the link is or was with.
-    host: usize,
+    /// The one that the link is or was with. None until the first.
+    host: Option<usize>,
     link: Link,
     wide: bool,
     out: [u8; OUT],
@@ -117,30 +131,42 @@ pub struct Remote<'m> {
     held: Option<u64>,
     /// The connection is for files, and the terminal lends its memory.
     for_files: bool,
+}
+
+/// See the [module's](self) description.
+pub struct Remote<'m> {
+    all: [Session<'m>; SESSIONS],
+    /// The one that the screens show.
+    now: usize,
+    pub hosts: Hosts,
+    plain: [Option<Host>; PLAIN],
+    /// Of the one connection that is for files.
     pub(crate) far: Far<'m>,
+}
+
+impl<'m> Deref for Remote<'m> {
+    type Target = Session<'m>;
+    fn deref(&self) -> &Session<'m> {
+        &self.all[self.now]
+    }
+}
+
+impl<'m> DerefMut for Remote<'m> {
+    fn deref_mut(&mut self) -> &mut Session<'m> {
+        &mut self.all[self.now]
+    }
 }
 
 impl<'m> Remote<'m> {
     #[must_use]
     pub fn new(paper: &'m mut Paper) -> Self {
-        let memory = Memory { cells: &mut paper.cells, marks: &mut paper.marks, history: &mut paper.history };
-        let Ok(term) = Terminal::new(memory, UPRIGHT.0, UPRIGHT.1) else { unreachable!("the cells are for more") };
-        Self {
-            term,
-            hosts: Hosts::default(),
-            plain: [None; PLAIN],
-            host: 0,
-            link: Link::Closed(Str::new()),
-            wide: false,
-            out: [0; OUT],
-            waiting: 0,
-            wish: None,
-            answer: Str::new(),
-            resized: false,
-            held: None,
-            for_files: false,
-            far: Far::default(),
-        }
+        let all = paper.0.each_mut().map(Session::new);
+        Self { all, now: 0, hosts: Hosts::default(), plain: [None; PLAIN], far: Far::default() }
+    }
+
+    /// One of the [`SESSIONS`].
+    pub fn of(&mut self, k: usize) -> &mut Session<'m> {
+        &mut self.all[k]
     }
 
     /// From now on the files of hosts can be seen, by way of `line`, which
@@ -155,25 +181,173 @@ impl<'m> Remote<'m> {
         self.plain.iter_mut().zip(all).for_each(|(to, h)| *to = Some(h));
     }
 
-    /// Hands over the answer of [`Wish::Answer`], once.
-    pub fn answer(&mut self, f: impl FnOnce(&str)) {
-        f(&self.answer);
-        self.answer.wipe();
-    }
-
-    /// Brings everything both ways between the screens and an SSH connection.
+    /// Brings everything both ways between the screens and the SSH connection of
+    /// session `k`.
     /// `offline` is what to say if there is no network. `seed` finds the SSH
     /// key with a number of the vault. `seen`: the terminal can be on the
     /// screen; if not, less is done at once. `ms` is the time since the start.
     /// True if there is something else to see.
     pub fn exchange<M: RawMutex>(
         &mut self,
+        k: usize,
         line: &Line<M>,
         offline: Option<&str>,
         seed: impl FnOnce(u32) -> Option<Zeroizing<[u8; 32]>>,
         seen: bool,
         ms: u64,
     ) -> bool {
+        self.all[k].exchange(&mut self.hosts, line, offline, seed, seen && k == self.now, ms)
+    }
+
+    /// Wipes the terminals and what was typed into them: before the device goes
+    /// off, since memory outlives a restart.
+    pub fn forget(&mut self) {
+        self.all.iter_mut().for_each(Session::forget);
+        self.far.clear();
+    }
+
+    /// When to call [`Remote::exchange`] again even if nothing happens, ms.
+    #[must_use]
+    pub fn due(&self) -> Option<u64> {
+        self.all.iter().filter_map(|s| s.held).min().map(|t| t + HOLD_MS)
+    }
+
+    /// The one that is for files.
+    fn files_at(&self) -> Option<usize> {
+        self.all.iter().position(|s| s.for_files)
+    }
+
+    /// The same as [`exchange`](Self::exchange) for the files of a host, and
+    /// right after it. `card`: there is one.
+    pub(crate) fn exchange_files(&mut self, card: bool, words: &Strings) -> bool {
+        match self.files_at() {
+            Some(k) => {
+                let s = &mut self.all[k];
+                self.far.exchange(s.link == Link::Open, s.term.lend_history(), card, words)
+            }
+            // Otherwise the memory is the terminal's.
+            None => self.far.exchange(false, &mut [], card, words),
+        }
+    }
+
+    /// The memory where the names of the files lie, for what [`Far`] is asked.
+    pub(crate) fn room(&self) -> &[u8] {
+        self.files_at().map_or(&[], |k| self.all[k].term.lent_history())
+    }
+
+    pub(crate) fn files(&mut self) -> (&mut Far<'m>, &[u8]) {
+        let k = self.files_at();
+        (&mut self.far, k.map_or(&[], |k| self.all[k].term.lent_history()))
+    }
+
+    /// Goes to host `i` in a session that is over, and shows that. False if
+    /// there is none, or if the files of another host are open.
+    fn go(&mut self, i: usize, for_files: bool) -> bool {
+        if for_files && self.files_at().is_some_and(|k| self.all[k].is_live()) {
+            return false;
+        }
+        let same = self.all.iter().position(|s| s.host == Some(i) && s.for_files == for_files);
+        let free = |k: &usize| !self.all[*k].is_live();
+        // What was read elsewhere stays as long as it can.
+        let Some(k) = same.into_iter().chain([self.now]).chain(0..SESSIONS).find(free) else { return false };
+        if for_files {
+            for s in self.all.iter_mut().filter(|s| s.for_files) {
+                s.forget();
+                s.for_files = false;
+            }
+        }
+        if for_files || self.all[k].for_files {
+            self.far.clear();
+        }
+        let s = &mut self.all[k];
+        // Nothing of the last host stays, not even what was typed there.
+        s.term.wipe();
+        let (columns, rows) = s.size();
+        if !for_files {
+            // It may have been turned while the memory was lent.
+            _ = s.term.resize(columns, rows);
+        }
+        (s.host, s.for_files, self.now) = (Some(i), for_files, k);
+        self.all[k].start();
+        true
+    }
+
+    pub(crate) fn open_files(&mut self, i: usize) -> bool {
+        self.hosts.get(i).is_some() && self.go(i, true)
+    }
+
+    pub(crate) fn is_for_files(&self) -> bool {
+        self.for_files
+    }
+
+    /// Ends session `k`.
+    fn end(&mut self, k: usize) {
+        let s = &mut self.all[k];
+        if s.link == Link::Open {
+            // Nobody comes back to it: the next connection begins empty.
+            s.term.wipe();
+            if s.for_files {
+                self.far.clear();
+            }
+        }
+        // It may not have been read yet, and now nobody will.
+        s.answer.wipe();
+        (s.wish, s.link) = (Some(Wish::Close), Link::Closed(Str::new()));
+    }
+}
+
+impl<'m> Session<'m> {
+    fn new(sheet: &'m mut Sheet) -> Self {
+        let memory = Memory { cells: &mut sheet.cells, marks: &mut sheet.marks, history: &mut sheet.history };
+        let Ok(term) = Terminal::new(memory, UPRIGHT.0, UPRIGHT.1) else { unreachable!("the cells are for more") };
+        Self {
+            term,
+            host: None,
+            link: Link::Closed(Str::new()),
+            wide: false,
+            out: [0; OUT],
+            waiting: 0,
+            wish: None,
+            answer: Str::new(),
+            resized: false,
+            held: None,
+            for_files: false,
+        }
+    }
+
+    /// There is a connection, or there will be one.
+    fn is_live(&self) -> bool {
+        !matches!(self.link, Link::Closed(_))
+    }
+
+    fn forget(&mut self) {
+        self.sent(usize::MAX);
+        self.answer.wipe();
+        self.term.wipe();
+        self.link = Link::Closed(Str::new());
+        (self.wish, self.resized) = (None, false);
+    }
+
+    /// Hands over the answer of [`Wish::Answer`], once.
+    pub fn answer(&mut self, f: impl FnOnce(&str)) {
+        f(&self.answer);
+        self.answer.wipe();
+    }
+
+    fn exchange<M: RawMutex>(
+        &mut self,
+        hosts: &mut Hosts,
+        line: &Line<M>,
+        offline: Option<&str>,
+        seed: impl FnOnce(u32) -> Option<Zeroizing<[u8; 32]>>,
+        seen: bool,
+        ms: u64,
+    ) -> bool {
+        let is_plain = self.host.is_some_and(|i| hosts.get(i).is_none());
+        if is_plain && !matches!(self.wish, Some(Wish::Open(_))) {
+            // What is typed there is not for the line.
+            return false;
+        }
         match self.take_wish() {
             Some(Wish::Open(_)) if let Some(why) = offline => {
                 line.wish(Wish::Close);
@@ -181,15 +355,15 @@ impl<'m> Remote<'m> {
                 return true;
             }
             Some(Wish::Open(i)) => {
-                let Some(h) = self.hosts.get(i) else {
+                let Some(h) = hosts.get(i) else {
                     // No SSH: whoever carries that must have taken the wish.
                     self.set_link(Link::Closed(Str::new()));
                     return true;
                 };
                 let HostForm { address, port, user, key, command, old_is_fine, .. } = h.form;
-                let known = self.hosts.known(&address, port);
+                let known = hosts.known(&address, port);
                 let seed = key.and_then(seed);
-                let size = self.console_size();
+                let size = self.size();
                 let files = self.for_files;
                 let t = Target { address, port, user, command, known, old_is_fine, size, files };
                 line.open(t, seed.as_deref());
@@ -213,10 +387,10 @@ impl<'m> Remote<'m> {
         });
         let mut news = self.has_picture(fresh, ms);
         if let Some((address, port, key)) = line.learned() {
-            self.hosts.learn(&address, port, key);
+            hosts.learn(&address, port, key);
         }
         if let Some((address, port, exchange)) = line.agreed_by() {
-            self.hosts.used(&address, port, exchange);
+            hosts.used(&address, port, exchange);
         }
         if let Some(l) = line.link() {
             self.set_link(l);
@@ -225,65 +399,12 @@ impl<'m> Remote<'m> {
         news
     }
 
-    /// Wipes the terminal and what was typed into it: before the device goes
-    /// off, since memory outlives a restart.
-    pub fn forget(&mut self) {
-        self.sent(usize::MAX);
-        self.answer.wipe();
-        self.clear();
-        self.link = Link::Closed(Str::new());
-        (self.wish, self.resized) = (None, false);
-    }
-
-    /// Nothing of the host stays.
-    fn clear(&mut self) {
-        self.term.wipe();
-        self.far.clear();
-    }
-
-    /// The same as [`exchange`](Self::exchange) for the files of the host, and
-    /// right after it. `card`: there is one.
-    pub(crate) fn exchange_files(&mut self, card: bool, words: &Strings) -> bool {
-        let open = self.for_files && self.link == Link::Open;
-        // Otherwise it is the terminal's.
-        let room = if self.for_files { self.term.lend_history() } else { &mut [] };
-        self.far.exchange(open, room, card, words)
-    }
-
-    /// The memory where the names of the files lie, for what [`Far`] is asked.
-    pub(crate) fn room(&self) -> &[u8] {
-        if self.for_files { self.term.lent_history() } else { &[] }
-    }
-
-    pub(crate) fn files(&mut self) -> (&mut Far<'m>, &[u8]) {
-        (&mut self.far, if self.for_files { self.term.lent_history() } else { &[] })
-    }
-
-    fn go(&mut self, i: usize, for_files: bool) {
-        if self.host(i).is_some() {
-            // Nothing of the last host stays, not even what was typed there.
-            self.clear();
-            (self.host, self.for_files) = (i, for_files);
-            self.start();
-        }
-    }
-
-    pub(crate) fn open_files(&mut self, i: usize) {
-        if self.hosts.get(i).is_some() {
-            self.go(i, true);
-        }
-    }
-
-    pub(crate) fn is_for_files(&self) -> bool {
-        self.for_files
-    }
-
     pub fn take_wish(&mut self) -> Option<Wish> {
-        let (columns, rows) = self.console_size();
+        let (columns, rows) = self.size();
         self.wish.take().or_else(|| core::mem::take(&mut self.resized).then_some(Wish::Resize(columns, rows)))
     }
 
-    /// What [`Remote::take_wish`] would give.
+    /// What [`Session::take_wish`] would give.
     #[must_use]
     pub fn wish(&self) -> Option<Wish> {
         self.wish
@@ -342,12 +463,6 @@ impl<'m> Remote<'m> {
         !self.term.take_damage().is_empty()
     }
 
-    /// When to call [`Remote::exchange`] again even if nothing happens, ms.
-    #[must_use]
-    pub fn due(&self) -> Option<u64> {
-        self.held.map(|t| t + HOLD_MS)
-    }
-
     /// What was typed.
     #[must_use]
     pub fn outgoing(&self) -> &[u8] {
@@ -365,7 +480,7 @@ impl<'m> Remote<'m> {
 
     /// The column and row at a pixel of the picture.
     fn cell_at(&self, x: i32, y: i32) -> (usize, usize) {
-        let ((w, h), (columns, rows)) = (if self.wide { (4, 8) } else { (6, 12) }, self.console_size());
+        let ((w, h), (columns, rows)) = (if self.wide { (4, 8) } else { (6, 12) }, self.size());
         let at = |v: i32, size, end: usize| usize::try_from(v / size).unwrap_or(0).min(end - 1);
         (at(x, w, columns), at(y, h, rows))
     }
@@ -384,7 +499,7 @@ impl<'m> Remote<'m> {
     /// screen only the line of the cursor is news, and in what has gone by
     /// nothing is.
     fn tell_rows(&self, c: &mut Canvas<'_>, y: i32) {
-        let ((columns, rows), look) = (self.console_size(), self.look(y));
+        let ((columns, rows), look) = (self.size(), self.look(y));
         let here = self.term.cursor().map(|k| k.row);
         let news = !self.term.on_alternate() && self.term.view().0 == 0;
         // If there is too much for it, it misses the oldest.
@@ -400,6 +515,12 @@ impl<'m> Remote<'m> {
         }
     }
 
+    /// Columns and rows.
+    #[must_use]
+    pub fn size(&self) -> (usize, usize) {
+        if self.wide { WIDE } else { UPRIGHT }
+    }
+
     fn look(&self, y: i32) -> Look {
         Look::new(if self.wide { &F4X8 } else { &F6X12 }, 0, y)
     }
@@ -409,7 +530,7 @@ impl<'m> Remote<'m> {
         self.sent(usize::MAX);
         self.answer.wipe();
         self.link = Link::Connecting;
-        (self.wish, self.resized) = (Some(Wish::Open(self.host)), false);
+        (self.wish, self.resized) = (self.host.map(Wish::Open), false);
     }
 
     fn press(&mut self, key: TermKey, mods: Mods) {
@@ -435,7 +556,7 @@ impl Console for Remote<'_> {
             }
             None => (*self.plain.get(i.checked_sub(self.hosts.len())?)?)?,
         };
-        if i == self.host && self.link == Link::Open {
+        if self.all.iter().any(|s| s.host == Some(i) && s.link == Link::Open) {
             h.state = HostState::Connected;
         }
         Some(h)
@@ -450,8 +571,9 @@ impl Console for Remote<'_> {
         // A plain host moves on by one when another comes before it.
         let new = i >= self.hosts.len();
         let done = self.hosts.set(i, h);
-        if done && new && self.host + 1 >= self.hosts.len() {
-            self.host += 1;
+        if done && new {
+            let end = self.hosts.len();
+            self.all.iter_mut().filter_map(|s| s.host.as_mut()).filter(|h| **h + 1 >= end).for_each(|h| *h += 1);
         }
         done
     }
@@ -459,24 +581,41 @@ impl Console for Remote<'_> {
         if self.hosts.get(i).is_none() {
             return;
         }
-        if i == self.host && !matches!(self.link, Link::Closed(_)) {
-            self.disconnect();
+        for k in 0..SESSIONS {
+            let s = &mut self.all[k];
+            match s.host {
+                Some(h) if h == i => {
+                    if s.is_live() {
+                        self.end(k);
+                    }
+                    self.all[k].host = None;
+                }
+                Some(h) if h > i => s.host = Some(h - 1),
+                _ => {}
+            }
         }
         self.hosts.trash(i);
-        self.host -= usize::from(i < self.host);
     }
     fn restore_host(&mut self) {
-        let at = self.host;
-        let before = self.hosts.get(at).map(|h| h.form);
+        let count = self.hosts.len();
+        let before: [Option<HostForm>; SESSIONS] =
+            self.all.each_ref().map(|s| s.host.and_then(|h| self.hosts.get(h)).map(|h| h.form));
         self.hosts.restore();
-        // It may have come in before the one in use.
-        self.host += usize::from(self.hosts.get(at).map(|h| h.form) != before);
+        // It may have come in before one in use.
+        let more = self.hosts.len() - count;
+        for (s, before) in self.all.iter_mut().zip(before) {
+            if let Some(h) = &mut s.host
+                && self.hosts.get(*h).map(|h| h.form) != before
+            {
+                *h += more;
+            }
+        }
     }
     fn host_in_use(&self) -> Option<usize> {
-        self.host(self.host).map(|_| self.host)
+        self.host.filter(|i| Console::host(self, *i).is_some())
     }
     fn reconnect(&mut self) {
-        if self.host(self.host).is_some() {
+        if self.host_in_use().is_some() {
             if !self.for_files {
                 // Out of an editor that is gone, and to a line of its own; what
                 // was read before stays.
@@ -512,7 +651,7 @@ impl Console for Remote<'_> {
         }
         // Empty rows at the end are no text.
         let mut empty = 0;
-        for y in 0..self.console_size().1 {
+        for y in 0..self.size().1 {
             let row = self.row_text(y);
             let row = row.trim_end();
             empty += usize::from(row.is_empty());
@@ -523,8 +662,21 @@ impl Console for Remote<'_> {
             }
         }
     }
-    fn connect(&mut self, i: usize) {
-        self.go(i, false);
+    fn connect(&mut self, i: usize) -> bool {
+        Console::host(self, i).is_some() && self.go(i, false)
+    }
+    fn session(&self, k: usize) -> Option<SessionRow> {
+        let s = self.all.get(k)?;
+        let host = s.host?;
+        Some(SessionRow { host, name: Console::host(self, host)?.name, files: s.for_files, is_live: s.is_live() })
+    }
+    fn session_in_use(&self) -> usize {
+        self.now
+    }
+    fn use_session(&mut self, k: usize) {
+        if k < SESSIONS {
+            self.now = k;
+        }
     }
     fn link(&self) -> Link {
         self.link
@@ -547,10 +699,10 @@ impl Console for Remote<'_> {
         if self.link != Link::OldExchange {
             return;
         }
-        if always && let Some(h) = self.hosts.get(self.host) {
+        if always && let Some((i, h)) = self.host.and_then(|i| Some((i, self.hosts.get(i)?))) {
             let form = HostForm { old_is_fine: true, ..h.form };
             // The host is there, so there is room.
-            self.hosts.set(self.host, &form);
+            self.hosts.set(i, &form);
         }
         (self.wish, self.link) = (Some(Wish::Anyway), Link::Connecting);
     }
@@ -562,32 +714,27 @@ impl Console for Remote<'_> {
         }
     }
     fn disconnect(&mut self) {
-        if self.link == Link::Open {
-            // Nobody comes back to it: the next connection begins empty.
-            self.clear();
-        }
-        // It may not have been read yet, and now nobody will.
-        self.answer.wipe();
-        (self.wish, self.link) = (Some(Wish::Close), Link::Closed(Str::new()));
+        self.end(self.now);
     }
     fn name(&self) -> Str<32> {
         let title = self.term.title();
         // Before the shell is open, a title could only be a trick.
         if title.is_empty() || self.link != Link::Open {
-            return self.host(self.host).map_or(Str::new(), |h| h.name.as_str().into());
+            return self.host.and_then(|i| Console::host(self, i)).map_or(Str::new(), |h| h.name.as_str().into());
         }
         title.into()
     }
     fn set_wide(&mut self, wide: bool) {
-        if wide != self.wide {
-            self.wide = wide;
-            let (columns, rows) = self.console_size();
-            // Both sizes fit the memory.
-            self.resized = self.term.resize(columns, rows).is_ok();
+        // The device is turned, and with it all of them.
+        for s in self.all.iter_mut().filter(|s| s.wide != wide) {
+            s.wide = wide;
+            let (columns, rows) = s.size();
+            // Both sizes fit the memory. Where files are, it is lent.
+            s.resized = !s.for_files && s.term.resize(columns, rows).is_ok();
         }
     }
     fn console_size(&self) -> (usize, usize) {
-        if self.wide { WIDE } else { UPRIGHT }
+        self.size()
     }
     fn draw_console(&self, c: &mut Canvas<'_>, y: i32) {
         let mut look = self.look(y);
@@ -628,8 +775,8 @@ impl Console for Remote<'_> {
         self.term.paste(text, |b| len += b.len());
         let fits = self.waiting + len <= OUT;
         if fits {
-            let (out, waiting) = (&mut self.out, &mut self.waiting);
-            self.term.paste(text, |b| {
+            let Session { term, out, waiting, .. } = &mut **self;
+            term.paste(text, |b| {
                 out[*waiting..*waiting + b.len()].copy_from_slice(b);
                 *waiting += b.len();
             });

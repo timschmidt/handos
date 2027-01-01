@@ -75,6 +75,9 @@ pub struct Fake {
     pub typed: Str<96>,
     pub link: Link,
     host: Str<24>,
+    session: usize,
+    /// The other session.
+    beside: Option<(SessionRow, Link)>,
     wide: bool,
     /// Rows that the terminal was scrolled back.
     pub scrolled: i32,
@@ -264,6 +267,8 @@ impl Fake {
             typed: Str::new(),
             link: Link::Open,
             host: Str::new(),
+            session: 0,
+            beside: None,
             wide: false,
             scrolled: 0,
             marked: None,
@@ -721,8 +726,34 @@ impl Console for Fake {
     fn copy_console(&self, out: &mut dyn core::fmt::Write) {
         _ = out.write_str(if self.marked.is_some() { "marked" } else { "all" });
     }
-    fn connect(&mut self, i: usize) {
-        let Some(h) = self.host(i) else { return };
+    fn session(&self, k: usize) -> Option<SessionRow> {
+        if k != self.session {
+            return self.beside.map(|b| b.0);
+        }
+        let (host, is_live) = (self.host_in_use()?, !matches!(self.link, Link::Closed(_)));
+        Some(SessionRow { host, name: self.host, files: self.is_for_files(), is_live })
+    }
+    fn session_in_use(&self) -> usize {
+        self.session
+    }
+    fn use_session(&mut self, k: usize) {
+        if k != self.session && k < SESSIONS {
+            let beside = self.session(self.session).map(|r| (r, self.link));
+            (self.host, self.link, self.far.for_files) = match core::mem::replace(&mut self.beside, beside) {
+                Some((row, link)) => (row.name, link, row.files),
+                None => (Str::new(), Link::Closed(Str::new()), false),
+            };
+            self.session = k;
+        }
+    }
+    fn connect(&mut self, i: usize) -> bool {
+        let Some(h) = self.host(i) else { return false };
+        if self.session(self.session).is_some_and(|s| s.is_live) {
+            if self.beside.is_some_and(|b| b.0.is_live) {
+                return false;
+            }
+            self.use_session(1 - self.session);
+        }
         self.host = h.name;
         self.far.is_shell();
         self.link = match h.state {
@@ -733,6 +764,7 @@ impl Console for Fake {
             _ if h.name == "nas" => Link::Password { again: false },
             _ => Link::Open,
         };
+        true
     }
     fn link(&self) -> Link {
         self.link

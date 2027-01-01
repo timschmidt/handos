@@ -728,6 +728,13 @@
   "grey": false
  },
  {
+  "id": "50b-terminal-menu",
+  "group": "Tools",
+  "note": "The menu of the terminal. Two connections can be open, here a shell and the files of another host: S goes to the other one.",
+  "black": 0.131,
+  "grey": false
+ },
+ {
   "id": "51-terminal-wide",
   "group": "Tools",
   "note": "Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns until that face exists.",

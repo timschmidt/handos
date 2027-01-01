@@ -124,7 +124,7 @@ pub struct Target {
 pub type Learned = (Str<64>, u16, [u8; 32]);
 
 struct State {
-    typed: Ring<4096>,
+    typed: Ring<1024>,
     shown: Ring<8192>,
     target: Option<Target>,
     /// The present connection is to end.
@@ -164,7 +164,7 @@ impl State {
     }
 }
 
-/// What passes between the screens and the connection, 13 KB.
+/// What passes between the screens and the connection, 10 KB.
 pub struct Line<M: RawMutex> {
     state: Mutex<M, RefCell<State>>,
     /// For the connection.
@@ -398,15 +398,15 @@ pub trait Dial {
     fn close(&mut self);
 }
 
-/// What a connection works in, 29 KB. For PSRAM.
+/// What a connection works in, 21 KB. For PSRAM.
 pub struct Buffers {
     input: [u8; 9000],
     output: [u8; 4096],
-    window: [u8; 16 << 10],
+    window: [u8; 8 << 10],
 }
 
 impl Buffers {
-    pub const NEW: Self = Self { input: [0; 9000], output: [0; 4096], window: [0; 16 << 10] };
+    pub const NEW: Self = Self { input: [0; 9000], output: [0; 4096], window: [0; 8 << 10] };
 }
 
 /// How a connection was left.
@@ -869,13 +869,15 @@ mod tests {
         let open = |r: &mut Remote<'_>, a: &str| {
             let i = at(r, a);
             r.connect(i);
-            r.exchange(&line, None, |_| None, true, 0);
+            assert_eq!(r.session_in_use(), 0);
+            r.exchange(0, &line, None, |_| None, true, 0);
             line.with(|s| s.target.take()).unwrap()
         };
         let first = open(&mut remote, "a.example.org");
+        remote.disconnect();
         let _second = open(&mut remote, "b.example.org");
         line.learn(&first, [7; 32]);
-        remote.exchange(&line, None, |_| None, true, 0);
+        remote.exchange(0, &line, None, |_| None, true, 0);
         assert_eq!(remote.hosts.known("a.example.org", 22), Some([7; 32]));
         assert_eq!(remote.hosts.known("b.example.org", 22), None);
     }
@@ -927,8 +929,9 @@ mod tests {
     fn connected(paper: &mut crate::remote::Paper) -> crate::remote::Remote<'_> {
         use hand_apps::services::Console as _;
         let mut remote = crate::remote::Remote::new(paper);
-        remote.set_plain([hand_apps::services::Host::default()]);
-        remote.connect(0);
+        let address = "example.org".into();
+        assert!(remote.set_host(0, &hand_apps::services::HostForm { address, ..Default::default() }));
+        assert!(remote.connect(0));
         _ = remote.take_wish();
         remote.set_link(Link::Open);
         remote
@@ -954,7 +957,7 @@ mod tests {
             let took = |remote: &mut crate::remote::Remote<'_>, seen| {
                 let before = line.with(|s| s.shown.len);
                 line.news.reset();
-                remote.exchange(&line, None, |_| None, seen, 0);
+                remote.exchange(0, &line, None, |_| None, seen, 0);
                 assert!(line.news.signaled(), "it goes on by itself");
                 before - line.with(|s| s.shown.len)
             };
@@ -970,12 +973,12 @@ mod tests {
         line.show(b"\x1bc");
         flood(&line, b"A line of text, as programs write it\r\n");
         line.news.reset();
-        remote.exchange(&line, None, |_| None, true, 0);
+        remote.exchange(0, &line, None, |_| None, true, 0);
         assert!(!line.news.signaled() && line.with(|s| s.shown.len) == 0);
         // Whoever leaves waits for nothing.
         flood(&line, b"x\x1b[65535b");
         remote.disconnect();
-        remote.exchange(&line, None, |_| None, true, 0);
+        remote.exchange(0, &line, None, |_| None, true, 0);
         assert!(line.with(|s| s.leave && s.shown.len == 0));
     }
 
@@ -988,7 +991,7 @@ mod tests {
         // The connection takes nothing away: the host does not read.
         for _ in 0..20 {
             flood(&line, b"\x1b[c");
-            remote.exchange(&line, None, |_| None, true, 0);
+            remote.exchange(0, &line, None, |_| None, true, 0);
         }
         assert_eq!(line.with(|s| s.typed.room()), 0);
         let before = remote.outgoing().len();
@@ -1004,7 +1007,7 @@ mod tests {
         let mut remote = connected(&mut paper);
         let mut at = |ms, bytes: &[u8]| {
             line.show(bytes);
-            (remote.exchange(&line, None, |_| None, true, ms), remote.due())
+            (remote.exchange(0, &line, None, |_| None, true, ms), remote.due())
         };
         assert_eq!(at(1000, b"one"), (true, None));
         assert_eq!(at(1000, b"\x1b[?2026htwo"), (false, Some(1500)));
@@ -1035,7 +1038,7 @@ mod tests {
     fn no_password_waits_in_the_terminal() {
         use crate::remote::{Paper, Remote};
         use hand_apps::services::{Console as _, HostForm};
-        for go in [|r: &mut Remote<'_>| r.disconnect(), |r: &mut Remote<'_>| r.connect(0)] {
+        for go in [|r: &mut Remote<'_>| r.disconnect(), |r: &mut Remote<'_>| r.reconnect()] {
             let mut paper = Box::new(Paper::new());
             let mut remote = Remote::new(&mut paper);
             assert!(remote.hosts.set(0, &HostForm { address: "a.example.org".into(), ..HostForm::default() }));

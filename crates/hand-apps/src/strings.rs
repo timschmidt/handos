@@ -1236,6 +1236,12 @@ strings! {
     login_note: &'static str = "The password is asked for each time, also if the host does not take the key.",
     link_closed: &'static str = "Connection closed",
     disconnect: &'static str = "Disconnect",
+    // In front of the host's name.
+    to_session: &'static str = "To",
+    to_files_of: &'static str = "To files of",
+    new_session: &'static str = "One more shell",
+    sessions_taken: &'static str = "Two connections are open. Disconnect one first.",
+    files_taken: &'static str = "The files of a host are open. Disconnect there first.",
     on_its_side: &'static str = "On its side",
     upright: &'static str = "Upright",
     paste: &'static str = "Paste",
@@ -1289,7 +1295,6 @@ strings! {
     delete_far_ask: [&'static str; 2] = ["“", "” goes for good. It cannot be brought back."],
     replace_far_head: &'static str = "Replace the file?",
     replace_far_ask: [&'static str; 2] = ["The host has “", "” already. The old one goes for good."],
-    read_again: &'static str = "Read again",
 
     // Tools
     files: &'static str = "Files",

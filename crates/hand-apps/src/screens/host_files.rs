@@ -5,7 +5,7 @@ use super::Id;
 use super::launcher::LookUp;
 use super::parts::{Chosen, over, restore_list, save_list};
 use super::rename::{What, host_row};
-use super::terminal::Watch;
+use super::terminal::{Watch, Way};
 use crate::screen::{Cx, Message, Nav, Notice, Question, Reply, Resume, Screen};
 use crate::services::{Carried, FarKind, FarNews, Ferry, Link};
 use crate::strings::size;
@@ -30,10 +30,6 @@ mod command {
     pub const FOLDER: u16 = 5;
     pub const RENAME: u16 = 6;
     pub const DELETE: u16 = 7;
-    pub const READ: u16 = 8;
-    pub const HOSTS: u16 = 9;
-    pub const CLOSE: u16 = 10;
-    pub const AGAIN: u16 = 11;
 }
 
 #[derive(Default)]
@@ -85,7 +81,7 @@ fn put_here(cx: &mut Cx<'_>, replace: bool) {
 impl HostFiles {
     fn open_row(&mut self, cx: &mut Cx<'_>, i: usize) -> Nav {
         if matches!(cx.sys.link(), Link::Closed(_)) {
-            return self.watch.connect_again(cx);
+            return self.watch.go(cx, Way::Again);
         }
         if let Some(f) = cx.sys.host_file(i) {
             if f.kind == FarKind::Other {
@@ -108,7 +104,7 @@ impl HostFiles {
             }
             None => {}
         }
-        self.watch.follow(cx)
+        self.watch.follow(cx, Id::HostFiles)
     }
 }
 
@@ -196,7 +192,7 @@ impl Screen for HostFiles {
         let mut bar = ui.bar();
         if closed {
             if bar.left(s.connect_again) {
-                return self.watch.connect_again(cx);
+                return self.watch.go(cx, Way::Again);
             }
         } else if !open {
             _ = bar.left(Button::new(s.connecting).disabled(s.connecting));
@@ -223,11 +219,12 @@ impl Screen for HostFiles {
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         let s = cx.s;
         if cx.sys.link() != Link::Open {
-            m.item(s.connect_again, 'R', command::AGAIN).item(s.hosts, 'H', command::HOSTS);
-            return;
+            return Watch::menu(cx, m);
         }
         let chosen = cx.sys.host_file(self.list.sel());
-        if let Some(f) = chosen {
+        // Eight rows are all that a menu has. Where something is put down, the
+        // bar and Enter still open a folder.
+        if let Some(f) = chosen.filter(|_| cx.sys.ferry().is_some() || to_send(cx).is_none()) {
             m.item(if f.kind == FarKind::File { s.download } else { s.open }, 'O', command::OPEN);
         }
         if cx.sys.ferry().is_some() {
@@ -241,8 +238,7 @@ impl Screen for HostFiles {
         if chosen.is_some() {
             m.item(s.rename, 'E', command::RENAME).item(s.delete, 'T', command::DELETE);
         }
-        m.item(s.read_again, 'R', command::READ);
-        m.group().item(s.hosts, 'H', command::HOSTS).item(s.disconnect, 'D', command::CLOSE);
+        Watch::menu(cx, m);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -263,14 +259,7 @@ impl Screen for HostFiles {
                 let (body, head) = (text!("{a}{}{b}", f.name), cx.s.delete_far_head);
                 cx.ask(Question { id: f.id, head, body, icon: Some(&icons::ALERT), yes: cx.s.delete });
             }
-            Message::Command(command::READ) => cx.sys.read_host_folder(),
-            Message::Command(command::HOSTS) => return Nav::Replace(Id::Hosts, 0),
-            Message::Command(command::CLOSE) => {
-                self.watch.told = true;
-                cx.sys.disconnect();
-                return Nav::Replace(Id::Hosts, 0);
-            }
-            Message::Command(command::AGAIN) => return self.watch.connect_again(cx),
+            Message::Command(id) => return self.watch.command(cx, id),
             Message::Confirmed(REPLACE) => put_here(cx, true),
             Message::Confirmed(id) => {
                 if host_row(cx, id).is_none() || !cx.sys.delete_host_file(id) {
@@ -284,13 +273,12 @@ impl Screen for HostFiles {
     }
 
     fn save(&self) -> Resume {
-        save_list(&self.list, self.seen, self.watch.again.into())
+        save_list(&self.list, self.seen, self.watch.save())
     }
 
     fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
         (self.list, self.seen) = (restore_list(r), r.0[2]);
-        self.watch = Watch::begin(cx);
-        self.watch.restore(cx, r.0[3] != 0);
+        self.watch = Watch::restore(cx, r.0[3]);
     }
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {

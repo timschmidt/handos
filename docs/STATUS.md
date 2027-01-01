@@ -4,9 +4,14 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **Two connections in the terminal,** to two hosts or to the same one, one of them perhaps for files. `sym` `S` goes to the other, `L` opens one more shell, `F` the files of the host. In the list of hosts `Enter` leads back to one that is open. Guide: [Terminal](guide/tools.md).
+  - The plan said three with 5,000 lines each. Each costs some 100 KB of PSRAM by the sizes of the types: 60 for the terminal with its scrollback, 10 for the line, 21 for the buffers and 12 for the socket. No more stack: both take turns on the 56 KB of the one thread. To make room, the scrollback went from 128 KB to 36 each (some 1,100 lines of ordinary text; 24 KB with `cellular`), and the window of a connection from 16 to 8 KB, which may make a download slower. So two need about as much as the one before did, 217 KB in place of 216.
+  - In the simulator against OpenSSH 10.0 and a small server: two shells with half a line typed in each, a third refused, a file that comes while the shell works, a host that is deleted takes only its own session along.
+  - A menu with more than eight rows lost the last ones without a word. That is now an error in every test.
+  - Not tried on the unit: both at once, and how long the two hold up the thread while one logs in.
 - **Files of a host, by SFTP.** In the list of hosts, `sym` `F`. Browse, download to the card, upload what was copied in Files, new folder, rename, delete after a question. Guide: [Files of a host](guide/tools.md#files-of-a-host).
   - A file that comes is made in `/.handos/host` and moved to `Downloads` when it is whole; one that goes is `.NAME.handos-part` on the host until then. A note on the card says which one it is, with size and time, and the last 512 bytes are compared before it goes on. Only the last unfinished one is kept.
-  - In pieces of 4 KB, by the interface's own steps on the card, as with maps. No file is in memory. The list of a folder lies where the terminal has its scrollback, as there is no shell meanwhile: some 2,000 names of 20 letters, and it says if there are more.
+  - In pieces of 4 KB, by the interface's own steps on the card, as with maps. No file is in memory. The list of a folder lies where the terminal has its scrollback, as there is no shell meanwhile: some 1,100 names of 20 letters, and it says if there are more.
   - Against OpenSSH 10.0 in the simulator, with keys and with fingers: a line that breaks in the middle and goes on, a file that is another one by now, a name that no card can have, the lock, a server without files. The battery taken out at each moment of a download, and at each single write on exFAT and FAT16: never half a file under the name.
   - 9 KB more PSRAM by the sizes of the types. Not tried on the unit, so its speed is not known.
 - **A VPN is set up in Settings alone, with the words of OpenWrt.** Guide: [VPN](guide/vpn.md).

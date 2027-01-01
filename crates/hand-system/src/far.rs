@@ -960,12 +960,6 @@ impl<'m> Far<'m> {
         true
     }
 
-    pub(crate) fn read(&mut self) {
-        if self.can_ask() {
-            (self.a, self.wish) = (self.path, Some(Order::Look));
-        }
-    }
-
     fn check(&self, room: &[u8], name: &str) -> Result<Path, NameFault> {
         let name = name.trim();
         if name.is_empty()

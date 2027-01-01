@@ -558,7 +558,23 @@ pub enum Link {
     Open,
 }
 
-/// Hosts, and a terminal on one of them.
+/// Connections that can be open at the same time. Each costs some 100 KB of
+/// PSRAM: a terminal with its scrollback, and what the connection works in.
+pub const SESSIONS: usize = 2;
+
+/// One of the [`SESSIONS`], open or not any more.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SessionRow {
+    pub host: usize,
+    pub name: Str<24>,
+    /// For the files of the host, and not for a shell.
+    pub files: bool,
+    /// It is open, or about to be.
+    pub is_live: bool,
+}
+
+/// Hosts, and terminals on some of them. One of the [`SESSIONS`] is in use;
+/// all that says nothing else is about that one.
 pub trait Console {
     fn host(&self, i: usize) -> Option<Host>;
     /// For editing; none for a host that is not reached by SSH.
@@ -570,8 +586,13 @@ pub trait Console {
     fn set_host(&mut self, i: usize, h: &HostForm) -> bool;
     fn trash_host(&mut self, i: usize);
     fn restore_host(&mut self);
-    /// Leaves the present host. What follows is in [`Console::link`].
-    fn connect(&mut self, i: usize);
+    /// Opens a shell in a session that is free, and uses that. What follows is
+    /// in [`Console::link`]. False if all are taken.
+    fn connect(&mut self, i: usize) -> bool;
+    /// None if it was never used.
+    fn session(&self, k: usize) -> Option<SessionRow>;
+    fn session_in_use(&self) -> usize;
+    fn use_session(&mut self, k: usize);
     /// The same host again after the connection ended. What is on the screen
     /// stays.
     fn reconnect(&mut self);

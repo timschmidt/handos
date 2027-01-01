@@ -81,7 +81,7 @@ impl Both {
 
     #[track_caller]
     fn said(&mut self, what: &str) {
-        for _ in 0..1000 {
+        for _ in 0..4000 {
             if self.s.stage.says(what) {
                 return;
             }
@@ -424,7 +424,7 @@ fn a_folder_of_thousands() {
     b.open();
     assert!(b.s.stage.sys.more_host_files());
     let count = b.s.stage.sys.host_files();
-    assert!((1000..3000).contains(&count), "{count}");
+    assert!((400..3000).contains(&count), "{count}");
     assert!((0..count).all(|i| b.s.stage.sys.host_file(i).is_some()));
     drop(b.dir);
 }

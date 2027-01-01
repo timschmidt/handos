@@ -710,18 +710,21 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         due
     }
 
-    /// Carries the terminal over SSH; see
+    /// Carries the terminals over SSH, each over its line; see
     /// [`Remote::exchange`](crate::remote::Remote::exchange). `online`: there is
     /// a network. `seen`: the terminal is on the screen. Call it after each event, also while locked, whenever
     /// [`ssh::Line::news`] says so, and at [`Joined::console_due`].
-    pub fn exchange<M: RawMutex>(&mut self, line: &ssh::Line<M>, online: bool, seen: bool) -> bool {
+    pub fn exchange<M: RawMutex>(&mut self, lines: &[&ssh::Line<M>; SESSIONS], online: bool, seen: bool) -> bool {
         let Self { console, keeper, organiser, vpn, words, ms, .. } = self;
         if !keeper.is_open(Lock::Vault) {
-            line.lock(words.ssh_locked);
+            lines.iter().for_each(|l| l.lock(words.ssh_locked));
         }
         let why = if vpn.blocks() { words.vpn_down } else { words.ssh_offline };
         let offline = (!online).then_some(why);
-        let news = console.exchange(line, offline, |key| keeper.key_seed(organiser, key), seen, *ms);
+        let mut news = false;
+        for (k, line) in lines.iter().enumerate() {
+            news |= console.exchange(k, line, offline, |key| keeper.key_seed(organiser, key), seen, *ms);
+        }
         let card = self.folder.has_card() && !self.care.is_closed();
         self.console.exchange_files(card, self.words) | news
     }
@@ -1021,8 +1024,8 @@ forward!(organiser: Finder {
 });
 
 impl<F: NorFlash, R: Rest> FarFiles for Joined<'_, F, R> {
-    fn open_host_files(&mut self, i: usize) {
-        self.console.open_files(i);
+    fn open_host_files(&mut self, i: usize) -> bool {
+        self.console.open_files(i)
     }
     fn is_for_files(&self) -> bool {
         self.console.is_for_files()
@@ -1051,9 +1054,6 @@ impl<F: NorFlash, R: Rest> FarFiles for Joined<'_, F, R> {
     }
     fn leave_host_folder(&mut self) -> bool {
         self.console.far.leave()
-    }
-    fn read_host_folder(&mut self) {
-        self.console.far.read();
     }
     fn make_host_folder(&mut self, name: &str) -> Result<(), NameFault> {
         let (far, room) = self.console.files();
@@ -1094,7 +1094,10 @@ forward!(console: Console {
     mark_console(x: i32, y: i32, begin: bool);
     unmark_console();
     &copy_console(out: &mut dyn fmt::Write);
-    connect(i: usize);
+    connect(i: usize) -> bool;
+    &session(k: usize) -> Option<SessionRow>;
+    &session_in_use() -> usize;
+    use_session(k: usize);
     &link() -> Link;
     trust_key();
     replace_key(typed: &str) -> bool;
