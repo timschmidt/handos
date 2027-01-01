@@ -2,10 +2,10 @@
 
 use super::Id;
 use super::calendar::{ask_delete, title_of};
-use super::categories;
 use super::parts::{choose, restore_list, save_list};
 use super::phone::{self, dial, write_text};
 use super::pick::each_year;
+use super::{categories, exchange};
 use crate::screen::{Cx, Gone, Message, Nav, Reply, Resume, Screen};
 use crate::services::{Contact, DateTime, Feature, Field, Moment, Net, Record, day_number};
 use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI, UI_BOLD};
@@ -127,6 +127,7 @@ impl Screen for Contacts {
         let s = cx.s;
         m.item(s.new_contact, 'N', 0).item(s.delete_contact, 'T', 1);
         m.group().item(s.category, 'K', 2).item(s.show_category, 'L', 3);
+        exchange::menu(cx, m, 4);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -142,6 +143,7 @@ impl Screen for Contacts {
                 let shown = cx.sys.shown_category(Record::Contact);
                 categories::choose(cx, Record::Contact, 0, cx.s.all, shown);
             }
+            Message::Command(4) => return exchange::hand_out(Record::Contact),
             Message::Command(_) => {
                 if let Some(p) = row {
                     ask_delete(cx, p.id, cx.s.delete_contact, p.name.get(..40).unwrap_or(&p.name));

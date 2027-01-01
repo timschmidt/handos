@@ -1116,7 +1116,7 @@ def files_full(c):
 def files_open_with(c):
     folder(c, sel=4)
     ui.bar(c, "Open", "icon:menu", right=("pop:Card",))
-    ui.menu(c, [[("Maps", None), ("Books, as text", None)]], sel=0, corner=True)
+    ui.menu(c, [[("Maps", None), ("Books, as text", None), ("Notes, as a note", None)]], sel=0, corner=True)
 
 
 @screen("62g-files-not-copied", "What failed, with which file, and why. In another app the same comes as a line above the bar.", TOOL)
@@ -1124,6 +1124,54 @@ def files_not_copied(c):
     folder(c)
     ui.bar(c, "Open", "icon:menu", right=("pop:Card",))
     ui.dialog(c, "Not copied", "“north-coast.hmap”: The card is full.", [("OK", {"default": True})], "alert")
+
+
+def exchange(c, title, head, small, rows=()):
+    ui.title(c, title, back=True)
+    c.text(8, 32, head, "head")
+    c.text(8, 54, small, "small")
+    c.rect(0, 84, W, 1)
+    y = 94
+    for name, n in rows:
+        c.text(8, y, name, "ui")
+        c.text(232, y, str(n), "uib", align="r")
+        y += 20
+    return y
+
+
+TAKEN_IN = [("New", 196), ("Newer in the file", 4), ("Here already", 12), ("Newer here, stays so", 1), ("Left out", 2)]
+CUT = "Of some of them a part is left out, as it is too long or unknown here."
+
+
+@screen("62h-import", "A calendar, contacts or tasks from the card. The whole file is read first, and compared with what is there; until the owner agrees nothing is stored.", TOOL)
+def taking_in(c):
+    y = exchange(c, "Import", "Work calendar.ics", "212 events, 3 tasks", TAKEN_IN)
+    y = c.para(8, y + 6, "Nothing of yours is deleted.", 224, "small", 13)
+    c.para(8, y + 4, CUT, 224, "small", 13)
+    ui.bar(c, ("Import", {"default": True}))
+
+
+@screen("62i-imported", "What became of it. The same file once more would bring nothing.", TOOL)
+def taken_in(c):
+    y = exchange(c, "Import", "Everything is stored", "212 events, 3 tasks", TAKEN_IN)
+    c.para(8, y + 10, CUT, 224, "small", 13)
+    ui.bar(c, ("Done", {"default": True}))
+
+
+@screen("62j-export", "From the menus of calendar, contacts, tasks and notes. Private ones never go into a file that anybody can read.", TOOL)
+def handing_out(c):
+    exchange(c, "Export", "Calendar", "212 events")
+    y = c.para(8, 94, "One .ics file in the folder HandOS/Export of the card. The calendars of phones and computers open it.", 224, "ui", 16)
+    y = c.para(8, y + 8, "Whoever has the card can read it.", 224, "ui", 16)
+    c.para(8, y + 8, "3 private ones are not in it.", 224, "ui", 16)
+    ui.bar(c, ("Export", {"default": True}))
+
+
+@screen("62k-exported", "Where it is. Nothing that lay there is replaced: a second one of a day gets a number.", TOOL)
+def handed_out(c):
+    exchange(c, "Export", "It is on the card", "212 events")
+    c.para(8, 94, "HandOS/Export/Calendar 2026-12-24.ics", 224, "ui", 16)
+    ui.bar(c, ("Done", {"default": True}))
 
 
 @screen("63-vault", "Vault. Passwords, SSH keys and one-time codes behind the PIN. The bar runs down with the code.", TOOL)

@@ -102,6 +102,14 @@ impl<'b> Reader<'b> {
         }
     }
 
+    /// The same reader with other buffers, in which lies what was in the last
+    /// ones. So somebody who reads with pauses can give the memory away and
+    /// keep the reader, with `&mut []`.
+    pub fn with<'c>(self, lines: &'c mut [u8], texts: &'c mut [u8]) -> Reader<'c> {
+        let Self { lines: old, zones, zone_count, here, problems, .. } = self;
+        Reader { lines: old.with(lines), texts, zones, zone_count, here, problems }
+    }
+
     /// Returns how many bytes were taken. Fewer than given: an item is ready.
     pub fn push(&mut self, input: &[u8]) -> usize {
         self.lines.push(input)

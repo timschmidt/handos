@@ -8,6 +8,7 @@
 mod backup;
 mod bench;
 mod comms;
+mod exchange;
 mod games;
 mod media;
 mod nav;
@@ -21,6 +22,7 @@ mod vpn;
 pub use backup::*;
 pub use bench::*;
 pub use comms::*;
+pub use exchange::*;
 pub use games::*;
 pub use media::*;
 pub use nav::*;
@@ -669,6 +671,7 @@ pub trait System:
     + Programs
     + Computers
     + Backups
+    + CardRecords
 {
 }
 impl<
@@ -703,7 +706,8 @@ impl<
         + Maps
         + Programs
         + Computers
-        + Backups,
+        + Backups
+        + CardRecords,
 > System for T
 {
 }

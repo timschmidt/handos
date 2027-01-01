@@ -15,6 +15,7 @@ mod clock;
 mod code;
 pub(crate) mod computers;
 mod contacts;
+mod exchange;
 mod files;
 mod find;
 mod games;
@@ -187,6 +188,10 @@ screens! {
     /// Sheet: the PIN of the SIM card, or its PUK.
     SimPin: phone::SimPin,
     Files: files::Files,
+    /// What a file of the card would bring.
+    TakeIn: exchange::TakeIn,
+    /// Argument: the kind of record.
+    HandOut: exchange::HandOut,
     Calculator: calculator::Calculator,
     Games: games::Games,
     /// Argument of these: the game, as its place in `Strings::games`.

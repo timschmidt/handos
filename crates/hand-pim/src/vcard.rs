@@ -35,6 +35,11 @@ impl<'b> Reader<'b> {
         Reader { lines: Collector::new(lines, &["VCARD"]), texts, problems: Problems::default() }
     }
 
+    /// As [`crate::ics::Reader::with`].
+    pub fn with<'c>(self, lines: &'c mut [u8], texts: &'c mut [u8]) -> Reader<'c> {
+        Reader { lines: self.lines.with(lines), texts, problems: self.problems }
+    }
+
     /// Returns how many bytes were taken. Fewer than given: an item is ready.
     pub fn push(&mut self, input: &[u8]) -> usize {
         self.lines.push(input)

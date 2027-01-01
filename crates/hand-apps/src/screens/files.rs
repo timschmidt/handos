@@ -65,6 +65,7 @@ impl Files {
                 cx.toast(cx.s.app_from_inside);
                 Nav::Stay
             }
+            Some(Id::TakeIn) => Self::take_in(cx, i, false),
             Some(_) => {
                 if cx.sys.has(Part::Music) && cx.sys.play_file(i) {
                     return Nav::Go(Id::Music, 0);
@@ -84,14 +85,24 @@ impl Files {
         }
     }
 
+    fn take_in(cx: &mut Cx<'_>, i: usize, as_note: bool) -> Nav {
+        if cx.sys.look_into(i, as_note) {
+            return Nav::Go(Id::TakeIn, 0);
+        }
+        cx.toast(cx.s.app_from_inside);
+        Nav::Stay
+    }
+
     /// Offers the apps that can do something with file `i`.
     fn ask_app(&self, cx: &mut Cx<'_>, i: usize) {
         let Some(f) = cx.sys.file(i).filter(|f| !f.folder) else { return };
-        let app: Str<24> =
-            app_for(cx, &f.name).and_then(|id| launcher::app_of(id, 0)).map_or(Str::new(), |a| launcher::name(cx, a));
+        let app: Str<24> = match app_for(cx, &f.name) {
+            Some(Id::TakeIn) => cx.s.import_title.into(),
+            id => id.and_then(|id| launcher::app_of(id, 0)).map_or(Str::new(), |a| launcher::name(cx, a)),
+        };
         // Text is what any file can be shown as.
         let own = usize::from(app.is_empty());
-        let names = [&*app, cx.s.as_text];
+        let names = [&*app, cx.s.as_text, cx.s.as_note];
         choose(cx, WITH + own as u16, names[own..].iter().copied(), None);
     }
 }
@@ -106,15 +117,17 @@ fn app_for(cx: &Cx<'_>, name: &str) -> Option<Id> {
         () if is(&["jpg", "jpeg", "png", "bmp", "gif", "qoi"]) => Id::Pictures,
         () if is(&["rn"]) => Id::Received,
         () if is(&["conf"]) => Id::VpnOpened,
+        () if is(&["ics", "vcf", "vcard", "csv"]) => Id::TakeIn,
         () if is(&["mp3", "flac", "wav", "opus", "ogg", "m4a"]) => Id::Music,
         () => return None,
     })
     .filter(|id| cx.sys.built(Feature::App(*id)))
 }
 
-/// The answers to "Open with": its app, and as text.
+/// The answers to "Open with": its app, as text, and as a note.
 const WITH: u16 = 10;
 const AS_TEXT: u16 = WITH + 1;
+const AS_NOTE: u16 = WITH + 2;
 
 mod command {
     pub const WITH: u16 = 9;
@@ -278,6 +291,7 @@ impl Screen for Files {
             Message::Command(command::OPEN) | Message::Chosen(WITH) => return self.open_file(cx, i),
             Message::Command(command::WITH) => self.ask_app(cx, i),
             Message::Chosen(AS_TEXT) if cx.sys.open_as_text(i) => return Nav::Go(Id::Page, ASKED),
+            Message::Chosen(AS_NOTE) => return Self::take_in(cx, i, true),
             Message::Command(command::DELETE) if let Some(f) = cx.sys.file(i) => {
                 let id = cx.sys.trash_file(i);
                 cx.toast_file(if f.folder { cx.s.folder_deleted } else { cx.s.file_deleted }, id);

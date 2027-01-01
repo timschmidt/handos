@@ -76,6 +76,7 @@ pub struct Joined<'m, F: NorFlash, R> {
     pub updates: Updates,
     /// It makes none before whoever has the flash replaces it, too.
     pub backups: backup::Backups,
+    pub(crate) exchange: crate::exchange::Exchange,
     pub rune: &'static mut Desk,
     /// The telephone, as far as the modem has told of it.
     #[cfg(feature = "cellular")]
@@ -196,6 +197,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             care: Care::default(),
             updates: Updates::new(false),
             backups: backup::Backups::new(None, false),
+            exchange: crate::exchange::Exchange::default(),
             rune,
             #[cfg(feature = "cellular")]
             cell: crate::cell::Handset::default(),
@@ -248,6 +250,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.care.set_card(there);
         self.updates.set_card();
         self.backups.set_card(there);
+        self.exchange.set_card(self.words);
         self.rune.set_card(self.words);
         self.vpn.set_card(there, self.words);
         self.folder.set_card(there);
@@ -321,6 +324,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             Some(Held::Track)
         } else if self.folder.is_copying() {
             Some(Held::Copy)
+        } else if self.exchange.is_writing() {
+            Some(Held::Export)
         } else {
             self.care.takes_a_file.then_some(Held::Computer)
         }

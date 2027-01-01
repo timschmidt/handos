@@ -54,7 +54,7 @@ To copy a file: go to it, press `sym` `C` for **Copy**, open the folder where it
 | Keys | What they do |
 |---|---|
 | `⏎` | Opens the file or the folder |
-| `sym` `W` | **Open with…**: another app, or any file as text |
+| `sym` `W` | **Open with…**: another app, or any file as text or as a note |
 | `sym` `C` | **Copy** |
 | `sym` `X` | **Move** |
 | `sym` `V` | **Put here** |
@@ -65,6 +65,8 @@ To copy a file: go to it, press `sym` `C` for **Copy**, open the folder where it
 Letters look for a name. If something could not be copied or moved, HandOS says which file and why.
 
 On a full card there is no room to note what was deleted, so the trash cannot take it. HandOS asks then whether it may delete for good, without a way back.
+
+A file that ends in `.ics`, `.vcf` or `.csv` brings appointments, contacts or tasks: see [Import and export](organiser.md#import-and-export).
 
 A file that ends in `.rn` is an app. HandOS shows what it can ask for before you keep it: see [Rune](rune.md#apps-from-other-people).
 

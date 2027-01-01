@@ -124,7 +124,7 @@ impl<const S: usize, const B: usize, const T: usize, const N: usize> Memories<S,
 }
 
 /// The clock and the randomness that writing needs.
-struct Writer {
+pub(crate) struct Writer {
     now: u32,
     random: fn(&mut [u8]),
 }
@@ -989,6 +989,34 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
     #[must_use]
     pub fn mesh_of(&self, id: u32) -> Option<Str<72>> {
         self.0.borrow_mut().contact(id).map(|c| c.1).filter(|m| !m.is_empty())
+    }
+
+    /// How many of a kind a file may have, and how many are private.
+    pub(crate) fn open_and_private(&self, kind: Kind) -> (u16, u16) {
+        let s = self.0.borrow();
+        let all = (0..).map_while(|n| s.store.nth(n)).filter(|l| l.record && !l.deleted && l.kind == kind);
+        all.fold((0u16, 0u16), |(open, private), l| match l.private {
+            true => (open, private.saturating_add(1)),
+            false => (open.saturating_add(1), private),
+        })
+    }
+
+    /// A computer is reading or changing the records now.
+    pub(crate) fn is_visited(&self) -> bool {
+        self.0.borrow().store.is_visited()
+    }
+
+    /// The store with what writing to it needs, and the owner's zone: for
+    /// [`crate::exchange`], which comes back soon and wants to find the records
+    /// where they were.
+    pub(crate) fn lend<T>(&mut self, f: impl FnOnce(&mut Store<'m, F>, &mut Writer, ZoneRule) -> T) -> T {
+        let s = self.0.get_mut();
+        s.settle();
+        // Whoever has it may change anything.
+        s.open = None;
+        (s.next, s.tidy, s.used) = (None, true, s.ms);
+        let Inner { store, writer, here, .. } = s;
+        store.with(|store| f(store, writer, *here))
     }
 
     /// The store itself, for sync, import and backup.

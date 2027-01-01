@@ -2859,6 +2859,11 @@ impl<'m, F: NorFlash> Store<'m, F> {
         self.index.slots().iter().filter(|s| s.alive() && s.kind() == kind && s.id >= FIRST_ID).count()
     }
 
+    /// So many places has the list that [`Store::nth`] shows.
+    pub fn places(&self) -> usize {
+        self.index.slots().len()
+    }
+
     /// The change counter of the latest change.
     pub fn change(&self) -> u32 {
         self.change

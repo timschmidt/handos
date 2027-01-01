@@ -4,6 +4,7 @@
 
 mod backup;
 mod comms;
+pub(crate) mod exchange;
 pub(crate) mod games;
 mod media;
 mod nav;
@@ -94,6 +95,7 @@ pub struct Fake {
     pub rune: rune::Rune,
     pub sync: sync::Sync,
     pub copies: backup::Copies,
+    pub exchange: ExchangeState,
 }
 
 /// Title and text, day of December and minute, category, private.
@@ -281,6 +283,7 @@ impl Fake {
             rune: rune::Rune::new(),
             sync: sync::Sync::new(),
             copies: backup::Copies::new(),
+            exchange: ExchangeState::Rest,
         }
     }
 

@@ -98,7 +98,8 @@ impl<D: BlockDevice> Cards for Held<'_, '_, D> {
 pub struct Memory {
     piece: [u8; PIECE],
     path: [u8; 1024],
-    pub(crate) entry: DirEntry,
+    /// The rest is made of numbers.
+    pub entry: DirEntry,
 }
 
 impl Memory {
@@ -279,6 +280,11 @@ impl Put {
             whole = crc32(whole, piece);
             answer(line, b'K', 0, self.done).await?;
         }
+    }
+
+    /// The file becomes longer by so much than was said at the beginning.
+    pub(crate) fn grow(&mut self, by: usize) {
+        self.size += by as u64;
     }
 
     pub(crate) async fn piece(&mut self, cards: &mut impl Cards, piece: &[u8]) -> Result<(), Failed> {

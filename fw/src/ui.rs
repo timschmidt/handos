@@ -520,7 +520,7 @@ pub async fn run() {
                     shell.notify(sys, n, ms());
                 }
             }
-            if sys.code_waits() || sys.gallery.want().is_some() {
+            if sys.code_waits() || sys.gallery.want().is_some() || sys.exchange_wants() {
                 sys.make_room();
             }
             if let Some(l) = line

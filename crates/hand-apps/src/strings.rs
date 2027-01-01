@@ -702,7 +702,7 @@ strings! {
     eject_head: &'static str = "Eject the card?",
     eject_ask: &'static str = "The music stops, and an open book is closed. Your places are kept.",
     // Why not: see `hand_system::care`.
-    eject_held: [&'static str; 7] = [
+    eject_held: [&'static str; 8] = [
         "A recording is running. Stop it first.",
         "A track is being recorded. End it first.",
         "A file is being copied. Wait until it is there.",
@@ -710,6 +710,7 @@ strings! {
         "An update is being installed. Wait until it is there.",
         "A computer has pressed the keys. Only you can do this, by hand: try again in a minute.",
         "A backup is being written or read. Wait until it is done.",
+        "Records are being exported. Wait until the file is there.",
     ],
     eject_busy: &'static str = "The card is busy. Try again in a moment.",
     eject_failed: &'static str = "Not everything could be written. The card is still in use.",
@@ -735,6 +736,54 @@ strings! {
         "This card is divided in a way that HandOS does not know. Format it with a computer.",
         "The card is locked against writing.",
         "The card could not be formatted. Put it in again and try once more, or take another one.",
+    ],
+
+    // Import and export
+    import_title: &'static str = "Import",
+    import_it: &'static str = "Import",
+    import_done: &'static str = "Everything is stored",
+    import_looking: &'static str = "The file is read first. Nothing is stored yet.",
+    import_storing: &'static str = "Going back stops it. What is stored by then stays, and nothing comes twice if you begin again.",
+    import_rows: [&'static str; 6] = [
+        "New",
+        "Newer in the file",
+        "Here already",
+        "Newer here, stays so",
+        "Left out",
+        "Private, now locked",
+    ],
+    import_why: &'static str = "Nothing of yours is deleted.",
+    import_nothing: &'static str = "The file brings nothing new.",
+    import_cut: &'static str = "Of some of them a part is left out, as it is too long or unknown here.",
+    import_ended: &'static str = "This has ended. Open the file again.",
+    export: &'static str = "Export…",
+    export_title: &'static str = "Export",
+    export_it: &'static str = "Export",
+    export_none: &'static str = "There is nothing to export",
+    export_done: &'static str = "It is on the card",
+    export_writing: &'static str = "Leave the card in.",
+    // In the order of `Record`. They are the names of the files too.
+    export_names: [&'static str; 4] = ["Calendar", "Contacts", "Tasks", "Notes"],
+    export_why: [&'static str; 4] = [
+        "One .ics file in the folder HandOS/Export of the card. The calendars of phones and computers open it.",
+        "One .vcf file in the folder HandOS/Export of the card. Phones and computers open it.",
+        "One .ics file in the folder HandOS/Export of the card. Some calendars of phones and computers open it.",
+        "A text file for each, in a folder below HandOS/Export on the card.",
+    ],
+    export_table: &'static str = "One .csv file in the folder HandOS/Export of the card, for a spreadsheet.",
+    export_open: &'static str = "Whoever has the card can read it.",
+    export_private: [&'static str; 2] = ["1 private one is not in it.", " private ones are not in it."],
+    // In the order of `hand_system::exchange::Failed`.
+    exchange_failed: [&'static str; 9] = [
+        "There is no card, or it is another one now.",
+        "The card cannot be read or written.",
+        "There is not enough room on the card.",
+        "The file is not there any more.",
+        "This is no text that HandOS can read.",
+        "There is nothing in this file that HandOS knows.",
+        "There is not enough room inside for all of it. Nothing more was stored.",
+        "The memory of the device did not take it.",
+        "A computer is changing the records, or too much else. Try again in a moment.",
     ],
 
     // Backup
@@ -1338,6 +1387,7 @@ strings! {
     bad_name: &'static str = "A file name has none of \\ / : * ? \" < > |, and no dot at either end",
     open_with: &'static str = "Open with…",
     as_text: &'static str = "Books, as text",
+    as_note: &'static str = "Notes, as a note",
     copy: &'static str = "Copy",
     tape: &'static str = "Clear tape",
     degrees: &'static str = "Degrees",

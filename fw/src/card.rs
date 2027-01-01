@@ -893,12 +893,14 @@ pub static PAINTER: Signal<Cs, &'static mut map::Painter> = Signal::new();
 /// Write a file, compare it, remove it and tell the times.
 pub static TRY: Signal<Cs, ()> = Signal::new();
 
-static IS_FORMATTING: AtomicBool = AtomicBool::new(false);
+/// Never both at once: for the one the services have let go of the card.
+static IS_AT_WORK: AtomicBool = AtomicBool::new(false);
 
-/// The card is being formatted, so nobody sleeps.
+/// The card is being formatted, or records come from it or go there, so
+/// nobody sleeps.
 #[cfg(feature = "doze")]
-pub fn is_formatting() -> bool {
-    IS_FORMATTING.load(Ordering::Relaxed)
+pub fn is_at_work() -> bool {
+    IS_AT_WORK.load(Ordering::Relaxed)
 }
 
 /// How far an update has come.
@@ -1070,7 +1072,7 @@ async fn desk() {
                     }
                     *maps = map::Files::new();
                     let start = Instant::now();
-                    IS_FORMATTING.store(true, Ordering::Relaxed);
+                    IS_AT_WORK.store(true, Ordering::Relaxed);
                     let done = match last.take() {
                         None => Err(NotFormatted::Card),
                         Some((_, _, false)) => Err(NotFormatted::Locked),
@@ -1080,7 +1082,7 @@ async fn desk() {
                             care::format(&mut Far { sectors, card }, u32::from_le_bytes(serial), room.sectors()).await
                         }
                     };
-                    IS_FORMATTING.store(false, Ordering::Relaxed);
+                    IS_AT_WORK.store(false, Ordering::Relaxed);
                     println!("hand_card formatted {done:?} ms={}", start.elapsed().as_millis());
                     let count = MOUNTED.fetch_add(1, Ordering::Relaxed) + 1;
                     LOOK.signal(Want::Look(0));
@@ -1207,6 +1209,8 @@ pub struct Desk {
     asked: bool,
     /// [`darkroom`] makes this picture for us.
     develops: Option<gallery::Job>,
+    /// While an import or export runs.
+    records: Option<memory::LentRecords>,
 }
 
 impl Desk {
@@ -1365,6 +1369,10 @@ impl Desk {
     /// One short step of the services on the card. `None` while the file
     /// system is in use: come again soon.
     pub fn work(&mut self, sys: &mut System) -> Option<Work> {
+        // Also without a card, and before somebody compares a code.
+        if !sys.exchange_wants() && self.records.take().is_some() {
+            IS_AT_WORK.store(false, Ordering::Relaxed);
+        }
         let files = FILES.try_lock();
         ASKS.store(files.is_err(), Ordering::Relaxed);
         let mut files = files.ok()?;
@@ -1389,6 +1397,20 @@ impl Desk {
                 return Some(Work::Changed);
             }
             return Some(Work::Idle);
+        }
+        if sys.exchange_wants() {
+            if memory::is_room_lost() {
+                sys.exchange_has_no_memory();
+                return Some(Work::Changed);
+            }
+            if self.records.is_none() {
+                self.records = memory::lend().map(memory::Lent::records);
+                IS_AT_WORK.store(self.records.is_some(), Ordering::Relaxed);
+            }
+            // Somebody else who has the memory gives it back soon.
+            if let Some(m) = &mut self.records {
+                return Some(in_time(|| block_on(sys.exchange_step(card, m))));
+            }
         }
         let Some(line) = net::LINE.try_get() else { return Some(Work::Idle) };
         Some(in_time(|| block_on(sys.serve_net(line, &mut self.downloads, card))))

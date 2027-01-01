@@ -2,9 +2,9 @@
 
 use super::Id;
 use super::calendar::{NOTES, ask_delete, notes_area, title_of};
-use super::categories;
 use super::parts::{choose, pop_row, restore_list, save_list};
 use super::pick::one_time;
+use super::{categories, exchange};
 use crate::screen::{Cx, Gone, Message, Nav, Reply, Resume, Screen};
 use crate::services::{Day, Field, Moment, Record, Repeat, Task};
 use crate::strings::clock;
@@ -132,6 +132,7 @@ impl Screen for Tasks {
         let s = cx.s;
         m.item(s.new_task, 'N', 0).item(s.delete_task, 'T', 1);
         m.group().item(s.category, 'K', 2).item(s.show_category, 'L', 3);
+        exchange::menu(cx, m, 4);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -147,6 +148,7 @@ impl Screen for Tasks {
                 let shown = cx.sys.shown_category(Record::Task);
                 categories::choose(cx, Record::Task, 16, cx.s.all, shown);
             }
+            Message::Command(4) => return exchange::hand_out(Record::Task),
             Message::Command(_) => {
                 if let Some(t) = row {
                     ask_delete(cx, t.id, cx.s.delete_task, t.title.get(..40).unwrap_or(&t.title));

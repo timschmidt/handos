@@ -13,6 +13,14 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - Torn steps were not in our simulated flash until Orpheus, whose simulated chip has them, was compared with this. They found nothing wrong here.
   - Measured on the built firmware: @FLASH@; 8 KB of PSRAM, of which 42 KB stay free beside the reserve. No stack goes deeper.
   - Not known: how long it takes on the unit, what the night costs of the battery, and whether the picture of the restart stays while it copies. Nothing was compared with a damaged real card.
+- **Appointments, contacts, tasks and notes come from files of the card and go into such, on the device itself.** In the simulator, not on the unit yet. Guide: [Import and export](guide/organiser.md#import-and-export).
+  - Files opens `.ics`, `.vcf` and `.csv`; any text comes in as a note by "Open with". The whole file is read and compared first, and the page says what is new, newer, here already or left out. Only then, and if all of it has room, something is stored. Nothing is deleted.
+  - Export is in the menus of the four apps. Private entries never go into a file, and the page says how many there are. A file gets its name only when it is whole, and takes the place of no other.
+  - Names that HandOS gives to entries without one now carry a mark of the device in such files. Without it a file from another HandOS could have replaced an entry here that only has the same number.
+  - Tested by keys and fingers: to another device and home again, with a series and a changed day of it; stopped in the middle, the power going while it is stored, the card torn out, locking; files with damaged bytes; one that is larger than the store.
+  - The 484 KB that it works in are borrowed from the room where codes are compared, and wiped before they go back. So locking ends an import.
+  - A menu had room for eight lines and dropped the ninth without a word. That of the calendar was full; it has room for nine now.
+  - Not known: how long a large calendar takes on the unit. Files of real phones and calendars were not at hand; what was tried was written here.
 - **A VPN is set up in Settings alone, with the words of OpenWrt.** Guide: [VPN](guide/vpn.md).
   - Settings, VPN. **From card…** lists the `.conf` files that lie in no folder or one deep, so nobody needs the Files app, also to put another tunnel in place of the one that is there.
   - **By hand…** has two tabs, Interface and Peer, with the fields of OpenWrt's page under the same names. New are the private key, for whoever got one from the server's owner, and the MTU. If a field is wrong, its tab opens.

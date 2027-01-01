@@ -1,10 +1,10 @@
 //! The calendar: `20` a day, `21b` a week, `21` a month, `28` the agenda,
 //! `22` editing.
 
-use super::categories;
 use super::parts::{choose, pop_row};
 use super::pick::{lead, month_away, month_start, time_range, walk, week_letters};
 use super::{Id, TIME_PAGE};
+use super::{categories, exchange};
 use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Resume, SOME_DAY, Screen};
 use crate::services::{DateTime, Day, Event, Field, Leads, Moment, Record, Repeat, Times, weekday};
 use crate::strings::Strings;
@@ -43,6 +43,7 @@ mod command {
     pub const TODAY: u16 = 1;
     pub const DELETE: u16 = 2;
     pub const CATEGORY: u16 = 3;
+    pub const EXPORT: u16 = 4;
     /// The four views follow.
     pub const VIEW: u16 = 10;
     /// What to do with an event that repeats.
@@ -805,6 +806,7 @@ impl Screen for Calendar {
             m.item(name, letter, i);
         }
         m.group().item(s.show_category, 'L', command::CATEGORY);
+        exchange::menu(cx, m, command::EXPORT);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -818,6 +820,7 @@ impl Screen for Calendar {
                 return self.new_event(cx);
             }
             Message::Command(command::DELETE) => self.delete(cx),
+            Message::Command(command::EXPORT) => return exchange::hand_out(Record::Event),
             Message::Command(command::CATEGORY) => {
                 let shown = cx.sys.shown_category(Record::Event);
                 categories::choose(cx, Record::Event, command::FILTER, cx.s.all, shown);

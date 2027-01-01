@@ -393,7 +393,8 @@ impl Device {
 /// one of its chips: between two steps, or in the middle of one, which is then
 /// half done. At the start after it the power may go once more.
 fn cut_everywhere(before: &Device, mut f: impl FnMut(&mut Device) -> bool, mut then: impl FnMut(&mut Device, &str)) {
-    let cut = |chip: &Flash, torn: bool, step: u32| if torn { chip.tear_after(step) } else { chip.cut_after(Some(step)) };
+    let cut =
+        |chip: &Flash, torn: bool, step: u32| if torn { chip.tear_after(step) } else { chip.cut_after(Some(step)) };
     for (chip, torn) in (0..before.all().len()).flat_map(|c| [(c, false), (c, true)]) {
         let mut step = 0;
         loop {

@@ -24,7 +24,7 @@ fn made(cx: &Cx<'_>, row: &BackupRow) -> Str<40> {
 }
 
 /// What is being done, and how far it is.
-fn progress(ui: &mut Ui<'_>, y: i32, done: u16, words: &str) {
+pub fn progress(ui: &mut Ui<'_>, y: i32, done: u16, words: &str) {
     draw_progress(&mut ui.c, Rect::new(8, y + 1, 180, 11), done.into(), 1000);
     ui.c.text_right(232, y, &text!("{} %", done / 10) as &Str<8>, &UI, Ink::Black);
     ui.c.paragraph(8, y + 22, 224, 16, words, &UI, Ink::Black);

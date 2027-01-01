@@ -1,0 +1,205 @@
+//! `62h-import` and `62j-export`: records from a file of the card, and into one.
+
+use super::Id;
+use super::backup::progress;
+use super::parts::choose;
+use crate::screen::{Cx, Message, Nav, Resume, Screen};
+use crate::services::{ExchangeState, Intake, Part, Record};
+use hand_ui::font::{HEAD, SMALL, UI, UI_BOLD};
+use hand_ui::{Button, Ink, Menu, SCREEN, Str, Ui, icons, text};
+
+/// Below the name of what it is about.
+const RULE: i32 = 84;
+
+/// Why it did not work.
+fn refused(ui: &mut Ui<'_>, why: &str) {
+    ui.c.image(8, 40, &icons::ALERT, Ink::Black);
+    ui.c.paragraph(32, 40, 200, 16, why, &UI, Ink::Black);
+}
+
+/// "212 events, 3 tasks"
+fn what_it_has(cx: &Cx<'_>, x: &Intake) -> Str<96> {
+    let mut all = Str::new();
+    for (n, forms) in x.counts.iter().zip(cx.s.change_counts).filter(|c| *c.0 > 0) {
+        all.push_str(if all.is_empty() { "" } else { ", " });
+        all.push_str(&cx.s.count(usize::from(*n), forms));
+    }
+    all
+}
+
+/// What a file would bring, before anything of it is stored.
+#[derive(Default)]
+pub struct TakeIn;
+
+impl TakeIn {
+    fn found(ui: &mut Ui<'_>, cx: &Cx<'_>, x: &Intake, done: bool) {
+        let s = cx.s;
+        ui.c.text_fit(8, 32, 224, if done { s.import_done } else { &x.name }, &HEAD, Ink::Black);
+        ui.c.paragraph(8, 54, 224, 13, &what_it_has(cx, x), &SMALL, Ink::Black);
+        ui.c.hline(0, RULE, SCREEN.w);
+        let mut y = RULE + 10;
+        for (n, name) in [x.new, x.newer, x.same, x.kept, x.left, x.locked].into_iter().zip(s.import_rows) {
+            if n > 0 {
+                ui.c.text(8, y, name, &UI, Ink::Black);
+                ui.c.text_right(232, y, &text!("{n}") as &Str<8>, &UI_BOLD, Ink::Black);
+                y += 20;
+            }
+        }
+        y += 6;
+        if !done {
+            let words = if x.brings() { s.import_why } else { s.import_nothing };
+            y = ui.c.paragraph(8, y, 224, 13, words, &SMALL, Ink::Black);
+        }
+        if x.cut > 0 {
+            ui.c.paragraph(8, y + 4, 224, 13, s.import_cut, &SMALL, Ink::Black);
+        }
+    }
+}
+
+impl Screen for TakeIn {
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let s = cx.s;
+        ui.title_back(s.import_title);
+        let state = cx.sys.exchange_state();
+        let (mut takes, mut ends) = (false, false);
+        match &state {
+            ExchangeState::Looking(n) => progress(ui, 44, *n, s.import_looking),
+            ExchangeState::Storing(n) => progress(ui, 44, *n, s.import_storing),
+            ExchangeState::Found(x) => {
+                Self::found(ui, cx, x, false);
+                (takes, ends) = (x.brings(), !x.brings());
+            }
+            ExchangeState::Stored(x) => {
+                Self::found(ui, cx, x, true);
+                ends = true;
+            }
+            ExchangeState::Failed(why) => {
+                refused(ui, why);
+                ends = true;
+            }
+            // Somebody has locked the device meanwhile.
+            _ => {
+                ui.c.paragraph(8, 40, 224, 16, s.import_ended, &UI, Ink::Black);
+                ends = true;
+            }
+        }
+        let mut bar = ui.bar();
+        if takes && bar.left(Button::new(s.import_it).enter()) {
+            cx.sys.take_in();
+        }
+        if ends && bar.left(Button::new(s.done).enter()) {
+            return Nav::Back;
+        }
+        Nav::Stay
+    }
+
+    fn leave(&mut self, cx: &mut Cx<'_>) {
+        cx.sys.end_exchange();
+    }
+}
+
+/// The page for one kind of records, from its app.
+pub fn hand_out(what: Record) -> Nav {
+    Nav::Go(Id::HandOut, what as u32)
+}
+
+/// The same item in the menus of four apps.
+pub fn menu(cx: &Cx<'_>, m: &mut Menu, command: u16) {
+    m.group().item(cx.s.export, 'E', command);
+}
+
+/// Argument: the kind, as the place in [`KINDS`].
+#[derive(Default)]
+pub struct HandOut {
+    what: usize,
+    /// Tasks as a table.
+    table: bool,
+}
+
+const KINDS: [Record; 4] = [Record::Event, Record::Contact, Record::Task, Record::Note];
+const FORMS: [&str; 2] = [".ics", ".csv"];
+
+impl Screen for HandOut {
+    fn open(&mut self, _: &mut Cx<'_>, arg: u32) {
+        self.what = (arg as usize).min(KINDS.len() - 1);
+    }
+
+    fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
+        let (s, kind) = (cx.s, KINDS[self.what]);
+        ui.title_back(s.export_title);
+        let (mut asks, mut ends) = (false, false);
+        let (count, private) = match cx.sys.exchange_state() {
+            ExchangeState::Writing(n) => {
+                progress(ui, 44, n, s.export_writing);
+                (0, 0)
+            }
+            ExchangeState::Written(h) => {
+                ui.c.text(8, 32, s.export_done, &HEAD, Ink::Black);
+                let forms = s.change_counts[self.what];
+                ui.c.text(8, 54, &s.count(usize::from(h.count), forms), &SMALL, Ink::Black);
+                ui.c.hline(0, RULE, SCREEN.w);
+                ui.c.paragraph(8, RULE + 10, 224, 16, &h.path, &UI, Ink::Black);
+                ends = true;
+                (0, 0)
+            }
+            ExchangeState::Failed(why) => {
+                refused(ui, why);
+                ends = true;
+                (0, 0)
+            }
+            _ => {
+                asks = true;
+                cx.sys.to_hand_out(kind)
+            }
+        };
+        if asks {
+            ui.c.text(8, 32, s.export_names[self.what], &HEAD, Ink::Black);
+            ui.c.text(8, 54, &s.count(usize::from(count), s.change_counts[self.what]), &SMALL, Ink::Black);
+            ui.c.hline(0, RULE, SCREEN.w);
+            let why = if self.table { s.export_table } else { s.export_why[self.what] };
+            let y = ui.c.paragraph(8, RULE + 10, 224, 16, why, &UI, Ink::Black);
+            let y = ui.c.paragraph(8, y + 8, 224, 16, s.export_open, &UI, Ink::Black);
+            if private > 0 {
+                let [one, more] = s.export_private;
+                let words: Str<96> = if private == 1 { one.into() } else { text!("{private}{more}") };
+                ui.c.paragraph(8, y + 8, 224, 16, &words, &UI, Ink::Black);
+            }
+        }
+        let mut bar = ui.bar();
+        let go = Button::new(s.export_it).enter();
+        let go = match (cx.sys.has(Part::Card), count) {
+            (false, _) => go.disabled(s.no_card),
+            (_, 0) => go.disabled(s.export_none),
+            _ => go,
+        };
+        if asks && bar.left(go) {
+            cx.sys.hand_out(kind, self.table);
+        }
+        if asks && kind == Record::Task && bar.pop(FORMS[usize::from(self.table)]) {
+            choose(cx, 0, FORMS, Some(usize::from(self.table)));
+        }
+        if ends && bar.left(Button::new(s.done).enter()) {
+            return Nav::Back;
+        }
+        Nav::Stay
+    }
+
+    fn message(&mut self, _: &mut Cx<'_>, m: Message) -> Nav {
+        if let Message::Chosen(i) = m {
+            self.table = i == 1;
+        }
+        Nav::Stay
+    }
+
+    fn save(&self) -> Resume {
+        Resume([self.table.into(), 0, 0, 0, 0, 0])
+    }
+
+    fn restore(&mut self, _: &mut Cx<'_>, r: &Resume) {
+        self.table = r.0[0] != 0;
+    }
+
+    fn leave(&mut self, cx: &mut Cx<'_>) {
+        cx.sys.end_exchange();
+    }
+}

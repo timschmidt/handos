@@ -26,8 +26,10 @@ use esp_hal::{
     system::Cpu,
 };
 use esp_rtos::thread;
+use hand_fs::DirEntry;
 use hand_net::pick;
 use hand_system::{
+    exchange,
     gallery::Darkroom,
     listing::{NextList, SLOTS, Slot},
     map::{Easel, Map, Pictures},
@@ -52,6 +54,7 @@ const BACK: usize = rune::RAM - size_of::<Back>().next_multiple_of(64);
 const LISTS: usize = BACK - size_of::<[Slot; SLOTS]>().next_multiple_of(64);
 const FRONT_ROOM: usize = LISTS - ROOM;
 const _: () = assert!(size_of::<pick::Memory>() <= FRONT_ROOM && align_of::<Back>() <= 64);
+const _: () = assert!(size_of::<exchange::Memory>() <= FRONT_ROOM && align_of::<exchange::Memory>() <= 64);
 const _: () = assert!(size_of::<Darkroom>() <= FRONT_ROOM && align_of::<Darkroom>() <= 64);
 const ROOM: usize = rune::RAM - LARGE_ROOM;
 const _: () = assert!(ROOM.is_multiple_of(64));
@@ -377,6 +380,18 @@ impl Lent {
         LentToMaps(self)
     }
 
+    /// For records that come from the card or go there.
+    pub fn records(self) -> LentRecords {
+        // SAFETY: large enough and aligned, see above. All of it is made of
+        // numbers but the one that is written. No stack has room for all.
+        unsafe {
+            let m = ROOM as *mut exchange::Memory;
+            core::ptr::write_bytes(m, 0, 1);
+            (&raw mut (*m).put.entry).write(DirEntry::new());
+        }
+        LentRecords(self)
+    }
+
     /// For making pictures.
     pub fn darkroom(self) -> LentDarkroom {
         LentDarkroom(self)
@@ -398,6 +413,30 @@ impl core::ops::DerefMut for LentDarkroom {
     fn deref_mut(&mut self) -> &mut Darkroom {
         // SAFETY: as above.
         unsafe { &mut *(ROOM as *mut Darkroom) }
+    }
+}
+
+/// Wiped when it goes back, as private records were in it.
+pub struct LentRecords(#[expect(dead_code, reason = "gives it back when it is dropped")] Lent);
+
+impl core::ops::Deref for LentRecords {
+    type Target = exchange::Memory;
+    fn deref(&self) -> &exchange::Memory {
+        // SAFETY: made in `Lent::records`, and nobody else has it.
+        unsafe { &*(ROOM as *const exchange::Memory) }
+    }
+}
+
+impl core::ops::DerefMut for LentRecords {
+    fn deref_mut(&mut self) -> &mut exchange::Memory {
+        // SAFETY: as above.
+        unsafe { &mut *(ROOM as *mut exchange::Memory) }
+    }
+}
+
+impl Drop for LentRecords {
+    fn drop(&mut self) {
+        self.wipe();
     }
 }
 

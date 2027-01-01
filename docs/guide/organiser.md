@@ -82,6 +82,29 @@ While you search a note, `⏎` goes to the next place. `⌫` in the empty line e
 
 A private note is locked with the PIN and has a small lock in the list. Without a PIN it would hide nothing, so HandOS says that and offers **Set a PIN**. Choose **Private** again afterwards. See [the lock](lock.md).
 
+## Import and export
+
+Other programs and devices know the same files. Put one onto the card, or copy it there with [`handsync put`](backup.md#files-for-the-card), and open it in **Files**.
+
+| The file | What it brings |
+|---|---|
+| `.ics` | Events and tasks, from nearly every calendar |
+| `.vcf` | Contacts, from nearly every phone |
+| `.csv` | Tasks, one in each line. The first line names the columns, as in a file that HandOS has exported |
+| Any text, such as `.txt` or `.md` | One note: press `sym` `W` for **Open with…** and choose **Notes, as a note** |
+
+![What a file would bring](../../design/screens/62h-import.png)
+
+HandOS reads the whole file first and stores nothing meanwhile. Then it says what is **New**, what is **Newer in the file** and would be changed here, what is **Here already**, and what is **Left out** because it was cancelled or cannot be read. Only **Import** stores it. Nothing of yours is deleted. If you stop in the middle, open the file again: what came stays, and nothing comes twice.
+
+If an entry was changed on both sides and nobody can say which is newer, you get both. The device must stay unlocked until it is done.
+
+**Export…** in the menu of Calendar, Contacts, Tasks and Notes writes all of them into the folder `HandOS/Export` of the card, with the day in the name: a `.ics`, a `.vcf`, for tasks a `.ics` or a `.csv`, and for notes a folder with a text file for each. Whoever has the card can read that. Private notes and other private entries are never in it, and the page says how many there are.
+
+![Export](../../design/screens/62j-export.png)
+
+An export is for other programs. To be safe from a loss, make a [backup](backup.md#backups-on-the-card): that has everything.
+
 ## Categories
 
 Home, work, a club: up to fifteen, the same for all four apps. **Category…** puts a record into one, **Show category…** shows only one of them. The last line of both lists, **Categories…**, leads to the page where you make and rename them.

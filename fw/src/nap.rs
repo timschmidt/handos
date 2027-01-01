@@ -407,7 +407,7 @@ fn can() -> Result<(), &'static str> {
         Err("This firmware is on trial itself, wait")
     } else if Instant::now().as_secs() < 100 {
         Err("Too soon after the start, wait")
-    } else if port::is_busy() || update::is_at_work() || card::is_formatting() {
+    } else if port::is_busy() || update::is_at_work() || card::is_at_work() {
         Err("Something else is at work")
     } else {
         Ok(())

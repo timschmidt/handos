@@ -38,6 +38,7 @@ use hand_system::bare::{Bare, Rest};
 use hand_system::care;
 use hand_system::dictaphone::{Dictaphone, Ended, Order, ROOM, Takes, Tape};
 use hand_system::doze::{self, Next, Reasons, Rules};
+use hand_system::exchange;
 use hand_system::folder::{Folder, Rows};
 use hand_system::gallery::{Darkroom, Gallery, Roll};
 use hand_system::games::{self, Saves};
@@ -257,6 +258,8 @@ pub struct Helpers {
     /// In the slot, but there is no file system on it.
     unreadable: Option<Card>,
     darkroom: &'static mut Darkroom,
+    /// Of the import and export. On the device it is borrowed while they run.
+    records: &'static mut exchange::Memory,
     tape: Tape<'static>,
     /// On the device the recorder works in memory of the player's. Here it only takes its turn.
     loan: Option<Loan<'static, Raw>>,
@@ -992,6 +995,15 @@ impl<R: Outside> Machine for Real<R> {
                     Work::Idle => return Work::More,
                 }
             }
+            if self.exchange_wants() {
+                let done = block_on(self.exchange_step(c, h.records));
+                if !self.exchange_wants() {
+                    h.records.wipe();
+                }
+                if done != Work::Idle {
+                    return done;
+                }
+            }
             if let Some(job) = self.gallery.want() {
                 let ok = block_on(h.darkroom.develop(&mut Held(c), &job, async || false));
                 self.gallery.done(&job, ok.then_some(&*h.darkroom));
@@ -1165,6 +1177,7 @@ fn build<R: Outside>(
         ejected: None,
         unreadable: None,
         darkroom: keep(Darkroom::new)?,
+        records: keep(exchange::Memory::new)?,
         tape: Tape::new(vec![0; ROOM].leak()).ok_or("no room for the recorder")?,
         loan: None,
         microphone: FakeAdc::new(16_000, 1, TALK, 1),

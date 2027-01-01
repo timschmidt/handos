@@ -7,7 +7,11 @@
 //!
 //! An import can be long. To refuse one that does not fit before anything is
 //! written, read the file twice: first into an [`Estimate`], then ask
-//! [`Importer::fits`], then import.
+//! [`Importer::fits`], then import. With [`Importer::dry`] the first time also
+//! counts what would become of the items.
+//!
+//! [`Importer::new`] trusts the names in the file, as is right for files of this
+//! very device. For files from anywhere there is [`Importer::begin`].
 
 use crate::calendar::{Scratch, change_as, delete_event, keep_changed, remove_occurrence};
 use crate::ics::{ReadEvent, ReadTask, Replaces};
@@ -34,6 +38,9 @@ const SAME_NAME: usize = 8;
 fn waiting(uid: &str, n: i32) -> u32 {
     hash(Kind::EVENT, uid.as_bytes(), Some(n)) ^ 0x3c6e_f372
 }
+
+/// Instead of the hash of a name, for records that have none.
+const NAMELESS: u32 = 0x9e37_79b9;
 
 /// Finds records by the names other programs gave them. Rarely two names
 /// share a hash, so a match is checked against the record itself.
@@ -149,8 +156,33 @@ enum Choice {
 pub struct Importer<'b> {
     names: Names<'b>,
     here: ZoneRule,
+    /// See [`Importer::begin`].
+    mark: Option<u64>,
     pub doubt: Doubt,
+    /// Nothing is written: only the counts say what would be. An item that is
+    /// in the file twice counts twice then.
+    pub dry: bool,
     pub counts: Counts,
+}
+
+/// The name that an entry made here has in a file that may go anywhere: without
+/// the mark, a file of another device could stand for the wrong entry here.
+pub fn name_with_mark(id: u32, mark: u64) -> Name {
+    let mut n = Name([0; NAME]);
+    _ = write!(Out::new(&mut n.0), "{id:08x}.{mark:016x}@handos");
+    n
+}
+
+const NAME: usize = 8 + 1 + 16 + 7;
+
+/// See [`name_with_mark`].
+pub struct Name([u8; NAME]);
+
+impl core::ops::Deref for Name {
+    type Target = str;
+    fn deref(&self) -> &str {
+        crate::wire::text(&self.0)
+    }
 }
 
 /// Gives records the date from the file, but never one in the future: later
@@ -218,25 +250,54 @@ impl<'b> Importer<'b> {
         here: ZoneRule,
         doubt: Doubt,
     ) -> Result<Self, Error> {
-        table.fill((0, 0));
-        let mut names = Names(table);
+        let mut new = Self::empty(table, here, doubt, None);
         let mut seq = 0;
-        while let Some((sector, s)) = store.next_sector(seq).await? {
-            seq = s;
-            let mut offset = 0;
-            while let Some((slot, content)) = store.next_record(sector, &mut offset) {
-                let kind = slot.kind();
-                let origin = Event::decode(content).ok().filter(|_| kind == Kind::EVENT).and_then(|e| e.origin);
-                let hash = match (origin, uid_of(kind, content)) {
-                    _ if slot.id < FIRST_ID => continue,
-                    (Some(o), _) => origin_hash(o),
-                    (None, Some(uid)) => hash(kind, uid, None),
-                    (None, None) => continue,
-                };
-                names.add_named(kind, hash, content, slot.id)?;
-            }
+        while new.scan(store, &mut seq).await? {}
+        Ok(new)
+    }
+
+    /// For files that may come from anywhere. `mark` is a number that only this
+    /// device has: names made by [`name_with_mark`] with another one are those
+    /// of a stranger. Records here that no other program has named are known by
+    /// what is in them, and so are items without a name.
+    ///
+    /// Call [`Importer::scan`] until it says `false`, before anything else. The
+    /// table then needs a place for each record.
+    pub fn begin(table: &'b mut [Known], here: ZoneRule, doubt: Doubt, mark: u64) -> Self {
+        Self::empty(table, here, doubt, Some(mark))
+    }
+
+    fn empty(table: &'b mut [Known], here: ZoneRule, doubt: Doubt, mark: Option<u64>) -> Self {
+        table.fill((0, 0));
+        Importer { names: Names(table), here, mark, doubt, dry: false, counts: Counts::default() }
+    }
+
+    /// The same with another table, in which lies what was in the last one. So
+    /// somebody who imports with pauses can give the memory away meanwhile.
+    pub fn with(self, table: &mut [Known]) -> Importer<'_> {
+        let Self { here, mark, doubt, dry, counts, .. } = self;
+        Importer { names: Names(table), here, mark, doubt, dry, counts }
+    }
+
+    /// Reads the sector of the store after `seq`, which begins with 0. False if
+    /// there is none.
+    pub async fn scan<F: NorFlash>(&mut self, store: &mut Store<'_, F>, seq: &mut u32) -> Result<bool, Error> {
+        let Some((sector, s)) = store.next_sector(*seq).await? else { return Ok(false) };
+        *seq = s;
+        let mut offset = 0;
+        while let Some((slot, content)) = store.next_record(sector, &mut offset) {
+            let kind = slot.kind();
+            let origin = Event::decode(content).ok().filter(|_| kind == Kind::EVENT).and_then(|e| e.origin);
+            let hash = match (origin, uid_of(kind, content)) {
+                _ if slot.id < FIRST_ID => continue,
+                (Some(o), _) => origin_hash(o),
+                (None, Some(uid)) => hash(kind, uid, None),
+                (None, None) if self.mark.is_none() => continue,
+                (None, None) => hash_more(kind, NAMELESS, content),
+            };
+            self.names.add_named(kind, hash, content, slot.id)?;
         }
-        Ok(Importer { names, here, doubt, counts: Counts::default() })
+        Ok(true)
     }
 
     /// Whether everything in the estimate has room, in the store and in the
@@ -276,7 +337,15 @@ impl<'b> Importer<'b> {
 
     /// One of ours that comes back.
     fn own<F: NorFlash>(&self, store: &Store<'_, F>, kind: Kind, uid: &str) -> Option<u32> {
-        let id = u32::from_str_radix(uid.strip_suffix("@handos")?, 16).ok()?;
+        let mut name = uid.strip_suffix("@handos")?;
+        if let Some(mark) = self.mark {
+            let (id, of) = name.split_once('.')?;
+            name = id;
+            if of.len() != 16 || u64::from_str_radix(of, 16) != Ok(mark) {
+                return None;
+            }
+        }
+        let id = u32::from_str_radix(name, 16).ok()?;
         (id >= FIRST_ID && store.slot(id).is_ok_and(|s| s.kind() == kind)).then_some(id)
     }
 
@@ -350,6 +419,19 @@ impl<'b> Importer<'b> {
             }
             first = first.or(Some(m));
         }
+        let nameless = hash_more(class.kind, NAMELESS, &write[..len]);
+        if self.mark.is_some() && first.is_none() {
+            for id in (0..SAME_NAME).map_while(|i| self.names.nth(nameless, i)) {
+                let (m, content) = match store.read(id, read).await {
+                    Ok(r) => r,
+                    Err(e @ Error::Flash(_)) => return Err(e),
+                    Err(_) => continue,
+                };
+                if class_of(&m) == class_for(&m) && same(class.kind, content, &write[..len]) {
+                    return Ok(self.done(Outcome::Same(id)));
+                }
+            }
+        }
         let env = &mut Dated(env, modified);
         let class = first.as_ref().map_or(class, class_for);
         let outcome = match first.map(|m| (m.id, self.choose(&m, modified))) {
@@ -358,6 +440,9 @@ impl<'b> Importer<'b> {
             Some((id, Choice::Take)) => {
                 let own = self.own(store, class.kind, uid) == Some(id);
                 let len = encode(if own { "" } else { uid }, write)?;
+                if self.dry {
+                    return Ok(self.done(Outcome::Updated(id)));
+                }
                 store.put(id, class, &write[..len], env).await?;
                 Outcome::Updated(id)
             }
@@ -368,9 +453,17 @@ impl<'b> Importer<'b> {
                     return Ok(self.done(Outcome::Skipped));
                 }
                 let class = Class { private: class.private || waits, ..class };
+                if self.dry {
+                    if class.private && store.is_locked() {
+                        return Err(Error::Locked);
+                    }
+                    return Ok(self.done(Outcome::Added(0)));
+                }
                 let id = store.add(class, &write[..len], env).await?;
                 if !uid.is_empty() {
                     self.names.add_named(class.kind, hash, &write[..len], id)?;
+                } else if self.mark.is_some() {
+                    self.names.add_named(class.kind, nameless, &write[..len], id)?;
                 }
                 Outcome::Added(id)
             }
@@ -400,7 +493,9 @@ impl<'b> Importer<'b> {
             uid = crate::wire::text(&name[..len]);
             if let Some(id) = series {
                 let outcome = self.occurrence(store, item, id, r, class, scratch, env).await?;
-                if let Some(alone) = self.find(store, Kind::EVENT, uid).await? {
+                if !self.dry
+                    && let Some(alone) = self.find(store, Kind::EVENT, uid).await?
+                {
                     store.delete(alone, env).await?;
                 }
                 return Ok(self.done(outcome));
@@ -423,6 +518,9 @@ impl<'b> Importer<'b> {
         let new = Incoming { class, uid, modified: item.modified, public: item.public, waits };
         let encode = |uid: &str, b: &mut [u8]| Event { uid, ..event }.encode(b).map(<[u8]>::len);
         let outcome = self.settle(store, new, read, write, env, encode).await?;
+        if self.dry {
+            return Ok(outcome);
+        }
         match outcome {
             // Told the repeating event when it comes.
             Outcome::Added(id) if waits && !uid.is_empty() => {
@@ -517,11 +615,14 @@ impl<'b> Importer<'b> {
             first = first.or(Some(m));
         }
         let env = &mut Dated(env, item.modified);
+        let closed = class.private && store.is_locked();
         match first.map(|m| (m, self.choose(&m, item.modified))) {
             Some((m, Choice::Ask)) => Ok(Outcome::Ask(m.id)),
             Some((m, Choice::Keep)) => Ok(Outcome::Kept(m.id)),
             // There is nothing in a cancellation that could be kept as well.
             Some((m, Choice::Both)) if item.cancelled => Ok(Outcome::Kept(m.id)),
+            _ if self.dry && closed => Err(Error::Locked),
+            Some((m, Choice::Take)) if self.dry => Ok(Outcome::Updated(m.id)),
             Some((m, Choice::Take)) if item.cancelled => {
                 delete_event(store, m.id, scratch, env).await?;
                 Ok(Outcome::Updated(m.id))
@@ -533,6 +634,7 @@ impl<'b> Importer<'b> {
             }
             // More versions of one day than anybody has.
             Some((_, Choice::Both)) if self.is_crowded(origin_hash(origin)) => Ok(Outcome::Skipped),
+            Some((_, Choice::Both)) if self.dry => Ok(Outcome::Added(0)),
             Some((_, Choice::Both)) => {
                 let id = store.add(class, &scratch.write[..len], env).await?;
                 self.names.add(origin_hash(origin), id)?;
@@ -541,6 +643,9 @@ impl<'b> Importer<'b> {
             None if item.cancelled => {
                 if listed.is_some_and(|x| !x.changed) {
                     return Ok(Outcome::Same(series));
+                }
+                if self.dry {
+                    return Ok(Outcome::Updated(series));
                 }
                 remove_occurrence(store, series, day, scratch, env).await?;
                 Ok(Outcome::Updated(series))
@@ -551,6 +656,7 @@ impl<'b> Importer<'b> {
             {
                 Ok(Outcome::Kept(series))
             }
+            None if self.dry => Ok(Outcome::Added(0)),
             None => {
                 let id = change_as(store, series, day, &item.event, item.private, scratch, env).await?;
                 self.names.add(origin_hash(origin), id)?;
@@ -674,17 +780,24 @@ pub async fn category_for_kind<F: NorFlash>(
     number_for(store, Some(kind), name, env).await
 }
 
-async fn number_for<F: NorFlash>(
+/// The same, but nothing is made: `None` if there is none of that name.
+pub async fn known_category<F: NorFlash>(
+    store: &mut Store<'_, F>,
+    kind: Kind,
+    name: &str,
+) -> Result<Option<u8>, Error> {
+    search_category(store, Some(kind), name.trim(), &mut [false; 256]).await
+}
+
+async fn search_category<F: NorFlash>(
     store: &mut Store<'_, F>,
     kind: Option<Kind>,
     name: &str,
-    env: &mut impl Env,
-) -> Result<u8, Error> {
-    let name = name.trim();
+    nameless: &mut [bool; 256],
+) -> Result<Option<u8>, Error> {
     if name.is_empty() {
-        return Ok(0);
+        return Ok(Some(0));
     }
-    let mut nameless = [false; 256];
     let mut b = [0; BODY];
     for i in 1..=u8::MAX {
         let found = match kind {
@@ -692,11 +805,25 @@ async fn number_for<F: NorFlash>(
             None => store.category_name(i, &mut b).await,
         };
         match found {
-            Ok(n) if n.eq_ignore_ascii_case(name) => return Ok(i),
+            Ok(n) if n.eq_ignore_ascii_case(name) => return Ok(Some(i)),
             Ok(_) => {}
             Err(Error::NotFound) => nameless[usize::from(i)] = true,
             Err(e) => return Err(e),
         }
+    }
+    Ok(None)
+}
+
+async fn number_for<F: NorFlash>(
+    store: &mut Store<'_, F>,
+    kind: Option<Kind>,
+    name: &str,
+    env: &mut impl Env,
+) -> Result<u8, Error> {
+    let name = name.trim();
+    let mut nameless = [false; 256];
+    if let Some(i) = search_category(store, kind, name, &mut nameless).await? {
+        return Ok(i);
     }
     let Some(i) = store.free_category(kind, &nameless, env).await? else { return Ok(0) };
     match kind {
