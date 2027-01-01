@@ -86,12 +86,21 @@ pub(crate) enum Held {
     Typed,
 }
 
+/// A text for the card, and what its file is called.
+struct Report {
+    name: &'static str,
+    text: Str<800>,
+}
+
+const CRASH: &str = "crash";
+const TEST: &str = "hardware";
+
 /// See the [module's](self) description.
 #[derive(Default)]
 pub struct Care {
     has_card: bool,
     /// To be written.
-    report: Option<Crash>,
+    report: Option<Report>,
     /// It is on this card already.
     kept: bool,
     news: Option<Notice>,
@@ -188,8 +197,21 @@ impl Care {
 
     /// Writes the lines that the page of a crash shows to the card.
     pub(crate) fn save_report(&mut self, crash: Option<Crash>) {
+        let Some(crash) = crash.filter(|_| self.has_card) else { return };
+        // Only what the page shows as the report. The sentence above it can
+        // tell what the owner did, so it stays there.
+        let mut text = Str::new();
+        for line in crash.lines.iter().filter(|l| !l.is_empty()) {
+            text.push_str(line);
+            text.push_str("\n");
+        }
+        self.report = Some(Report { name: CRASH, text });
+    }
+
+    /// Writes what the hardware test has found to the card.
+    pub(crate) fn save_text(&mut self, text: Str<800>) {
         if self.has_card {
-            self.report = crash;
+            self.report = Some(Report { name: TEST, text });
         }
     }
 
@@ -200,9 +222,11 @@ impl Care {
 
     /// What waits, if anything does. True if there is news.
     pub(crate) async fn step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, words: &'static Strings) -> bool {
-        let Some(crash) = self.report.take() else { return false };
-        let done = if self.kept { Ok(true) } else { write_report(card, &crash).await };
-        self.kept = matches!(done, Ok(true));
+        let Some(report) = self.report.take() else { return false };
+        // There is one crash, but a test can find something else each time.
+        let of_crash = report.name == CRASH;
+        let done = if of_crash && self.kept { Ok(true) } else { write_report(card, &report).await };
+        self.kept = if of_crash { matches!(done, Ok(true)) } else { self.kept };
         self.news = Some(match done {
             Ok(true) => Notice::Told(words.report_saved),
             Ok(false) => Notice::Refused(words.too_many_reports),
@@ -213,26 +237,19 @@ impl Care {
 }
 
 /// A new file each time. False if there are too many already.
-async fn write_report<D: BlockDevice>(card: &mut Volume<'_, D>, crash: &Crash) -> Result<bool, Error<D::Error>> {
+async fn write_report<D: BlockDevice>(card: &mut Volume<'_, D>, report: &Report) -> Result<bool, Error<D::Error>> {
     match card.create_dir(REPORTS).await {
         Ok(()) | Err(Error::AlreadyExists) => {}
         Err(e) => return Err(e),
     }
     for n in 1..=MOST {
-        let path: Str<32> = text!("{REPORTS}/crash-{n:02}.txt");
+        let path: Str<32> = text!("{REPORTS}/{}-{n:02}.txt", report.name);
         let mut file = match card.open(&path, OpenMode::CreateNew).await {
             Ok(f) => f,
             Err(Error::AlreadyExists) => continue,
             Err(e) => return Err(e),
         };
-        // Only what the page shows as the report. The sentence above it can
-        // tell what the owner did, so it stays there.
-        let mut out: Str<320> = Str::new();
-        for line in crash.lines.iter().filter(|l| !l.is_empty()) {
-            out.push_str(line);
-            out.push_str("\n");
-        }
-        let mut done = write_all(card, &mut file, out.as_bytes()).await;
+        let mut done = write_all(card, &mut file, report.text.as_bytes()).await;
         done = done.and(card.close(file).await);
         if done.is_ok() {
             done = card.flush().await;
@@ -299,6 +316,30 @@ mod tests {
             let n = block_on(card.read_exact_or_eof(&mut f, &mut b)).unwrap();
             assert_eq!(&b[..n], b"HandOS 0.1.0\nRune took the processor down\ntile.rs:214\n");
         }
+    }
+
+    /// A test can find something else each time, and a crash in between is
+    /// another matter.
+    #[test]
+    fn each_test_has_a_file_of_its_own() {
+        let [disk, _] = cards();
+        let mut cache = [CacheSlot::EMPTY; 8];
+        let mut card = block_on(Volume::mount(disk, &mut cache, MountOptions::default())).unwrap();
+        let mut care = Care::default();
+        care.save_text("lost".into());
+        care.set_card(true);
+        assert!(!block_on(care.step(&mut card, &EN)));
+        for text in ["Keys: Passed\n", "Keys: Failed\n"] {
+            care.save_text(text.into());
+            assert!(block_on(care.step(&mut card, &EN)));
+            assert_eq!(care.take_news(), Some(Notice::Told(EN.report_saved)));
+            assert_eq!(ask(&mut care, &mut card), Some(Notice::Told(EN.report_saved)));
+        }
+        assert_eq!(names(&mut card), ["hardware-01.txt", "crash-01.txt", "hardware-02.txt"]);
+        let mut f = block_on(card.open("/HandOS/hardware-02.txt", OpenMode::Read)).unwrap();
+        let mut b = [0; 40];
+        let n = block_on(card.read_exact_or_eof(&mut f, &mut b)).unwrap();
+        assert_eq!(&b[..n], b"Keys: Failed\n");
     }
 
     #[test]

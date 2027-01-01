@@ -5,7 +5,9 @@
 use super::Id;
 use super::parts::{restore_list, save_list};
 use crate::screen::{Cx, Nav, Resume, Screen};
-use crate::services::{Finding, Part, Radio, Request, Sense, Test, Tested, Verdict};
+use crate::services::{
+    DateTime, Feature, Finding, Info, Moment, Part, Radio, Request, Sense, System, Test, Tested, Verdict,
+};
 use crate::strings::Strings;
 use hand_ui::font::{SMALL, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW_COMPACT;
@@ -23,19 +25,45 @@ const TURNED: u32 = 60;
 const OLD_LOOKS: u8 = 4;
 
 /// Whether anything here can test it.
-fn is_there(cx: &Cx<'_>, t: Test) -> bool {
+fn is_there(sys: &dyn System, t: Test) -> bool {
     match t {
-        Test::Keys | Test::Touch | Test::Display | Test::Battery => true,
-        Test::Sound => cx.sys.has(Part::Audio),
-        Test::Lights | Test::Microphone | Test::Card | Test::Motion => cx.sys.finding(t).is_some(),
-        Test::Wifi => cx.sys.radio(Radio::Wifi).on.is_some(),
-        Test::Gps => cx.sys.radio(Radio::Gps).on.is_some() && cx.sys.finding(t).is_some(),
-        Test::Mesh => cx.sys.part(MESH_CHIP).is_some(),
+        Test::Keys | Test::Touch | Test::Display | Test::Battery | Test::Usb => true,
+        Test::Bluetooth => sys.radio(Radio::Bluetooth).on.is_some(),
+        Test::Sound => sys.has(Part::Audio),
+        Test::Lights | Test::Microphone | Test::Card | Test::Motion | Test::Vibration => sys.finding(t).is_some(),
+        Test::Wifi => sys.radio(Radio::Wifi).on.is_some(),
+        Test::Gps => sys.radio(Radio::Gps).on.is_some() && sys.finding(t).is_some(),
+        Test::Mesh => sys.part(MESH_CHIP).is_some(),
     }
 }
 
 /// Its place in `Strings::parts`.
 const MESH_CHIP: usize = 2;
+
+/// What was found, as a text for somebody who helps: the parts and how each of
+/// them did, and nothing that tells one device from another.
+#[must_use]
+pub fn summary(sys: &dyn System, s: &Strings) -> Str<800> {
+    let (was, mut out) = (sys.tested(), Str::new());
+    out.push_str(&text!("HandOS {}\n{}\n", sys.version(), sys.info(Info::Model)) as &Str<96>);
+    if let Some(day) = was.day {
+        let d = DateTime::at(Moment { day, minute: 0 });
+        out.push_str(&text!("{} {}-{:02}-{:02}\n", s.last_tested, d.year, d.month, d.day) as &Str<64>);
+    }
+    out.push_str("\n");
+    for (t, v) in Test::ALL.iter().zip(was.found) {
+        let word = if is_there(sys, *t) { s.verdicts[v as usize] } else { s.not_there };
+        out.push_str(&text!("{}: {word}\n", s.tests[*t as usize]) as &Str<48>);
+    }
+    out.push_str("\n");
+    for (i, name) in s.parts.iter().enumerate() {
+        if let Some(p) = sys.part(i) {
+            let word = if p.found { s.chip_answers } else { s.chip_silent };
+            out.push_str(&text!("{name}: {} {word}\n", p.chip) as &Str<96>);
+        }
+    }
+    out
+}
 
 /// What can be said of a part now.
 fn finding(cx: &Cx<'_>, t: Test) -> Finding {
@@ -66,6 +94,17 @@ fn finding(cx: &Cx<'_>, t: Test) -> Finding {
             let good = (3000..=4400).contains(&b.millivolts) && b.percent <= 100;
             told(Some(good), text!("{} %, {}.{:02} V", b.percent, b.millivolts / 1000, b.millivolts % 1000 / 10))
         }
+        Test::Usb => told(None, if cx.sys.on_usb() { s.cable_in } else { s.cable_out }.into()),
+        Test::Bluetooth if is_off(Radio::Bluetooth) => told(None, s.switched_off.into()),
+        // One that is paired and far away was not heard.
+        Test::Bluetooth => match (0..cx.sys.keyboards())
+            .filter_map(|i| cx.sys.keyboard(i))
+            .filter(|k| k.connected || !k.paired)
+            .count()
+        {
+            0 => told(None, s.no_keyboard_yet.into()),
+            n => told(Some(true), text!("{n} {}", s.keyboards_heard)),
+        },
         Test::Card if !cx.sys.has(Part::Card) => told(None, s.no_card.into()),
         _ => cx.sys.finding(t).unwrap_or_default(),
     }
@@ -87,7 +126,7 @@ impl Screen for HardwareTest {
         };
         ui.c.text(8, CONTENT.y + 5, &line, &SMALL, Ink::Black);
         let area = Rect::new(0, CONTENT.y + 20, CONTENT.w, CONTENT.h - 20);
-        let there = Test::ALL.map(|t| is_there(cx, t));
+        let there = Test::ALL.map(|t| is_there(cx.sys, t));
         let event = ui.autofocus().list(area, ROW_COMPACT, Test::COUNT, &mut self.list, |c, r, i, on| {
             let (Some(name), Some(v)) = (s.tests.get(i), was.found.get(i)) else { return };
             let value = if there.get(i) == Some(&true) { s.verdicts[*v as usize] } else { s.not_there };
@@ -98,7 +137,17 @@ impl Screen for HardwareTest {
         {
             return Nav::Go(Id::HardwareStep, i as u32);
         }
-        if ui.bar().left(s.test_all) {
+        let mut bar = ui.bar();
+        let all = bar.left(s.test_all);
+        if was.found != [Verdict::NotTried; Test::COUNT] && cx.sys.built(Feature::Request(Request::SaveTest)) {
+            let save = Button::new(s.save_to_card);
+            let save = if cx.sys.has(Part::Card) { save } else { save.disabled(s.free_of[1]) };
+            // Whether it worked is said once it is written.
+            if bar.right(save) {
+                cx.sys.request(Request::SaveTest);
+            }
+        }
+        if all {
             // What was found before is not true any more.
             cx.sys.set_tested(Tested::default());
             return Nav::Go(Id::HardwareStep, ALL);
@@ -196,12 +245,15 @@ pub struct HardwareStep {
     all: bool,
     /// The keys or fields that were there, one bit each.
     seen: u64,
-    /// For the display the picture, from 1; for sound 1 after the tone; for
+    /// For the display the picture, from 1; for sound and the motor 1 after it was
+    /// heard or felt; for
     /// the motion sensor how often it was asked.
     stage: u8,
     found: Option<bool>,
     /// Where down was for the motion sensor when its test began.
     down: Option<[i32; 3]>,
+    /// Whether a cable was in when its test began.
+    cable: bool,
     /// The key that ended the test is still to be heard as a typed one.
     last_key: bool,
 }
@@ -213,14 +265,17 @@ impl HardwareStep {
 
     /// Only the owner can tell.
     fn asks(&self) -> bool {
-        matches!((self.part(), self.stage), (Test::Lights, _) | (Test::Sound, 1..) | (Test::Display, 1..))
+        matches!((self.part(), self.stage), (Test::Lights, _) | (Test::Sound | Test::Vibration | Test::Display, 1..))
     }
 
     fn begin(&mut self, cx: &mut Cx<'_>, test: usize) {
-        *self = Self { test, all: self.all, ..Self::default() };
+        *self = Self { test, all: self.all, cable: cx.sys.on_usb(), ..Self::default() };
         // Numbers that stand still on the page Sensors would never change here.
         if self.part() == Test::Motion {
             cx.sys.hold_sensors(false);
+        }
+        if self.part() == Test::Bluetooth && cx.sys.radio(Radio::Bluetooth).on == Some(true) {
+            cx.sys.look_for_keyboards();
         }
         cx.sys.run_test(Some(self.part()));
     }
@@ -239,7 +294,11 @@ impl HardwareStep {
     }
 
     fn answer(&mut self, cx: &Cx<'_>) -> Option<bool> {
-        if self.part() == Test::Motion { self.turned(cx).then_some(true) } else { finding(cx, self.part()).works }
+        match self.part() {
+            Test::Motion => self.turned(cx).then_some(true),
+            Test::Usb => (cx.sys.on_usb() != self.cable).then_some(true),
+            t => finding(cx, t).works,
+        }
     }
 
     fn judge(&mut self, cx: &mut Cx<'_>, good: bool) {
@@ -254,7 +313,7 @@ impl HardwareStep {
 
     /// The next part that can be tested, or back to the list.
     fn next(&mut self, cx: &mut Cx<'_>) -> Nav {
-        let next = (self.test + 1..Test::COUNT).find(|i| self.all && is_there(cx, Test::ALL[*i]));
+        let next = (self.test + 1..Test::COUNT).find(|i| self.all && is_there(cx.sys, Test::ALL[*i]));
         match next {
             Some(i) => {
                 self.begin(cx, i);
@@ -308,10 +367,10 @@ impl HardwareStep {
             return if go { self.next(cx) } else { Nav::Stay };
         }
         let mut found = None;
-        if t == Test::Sound {
+        if matches!(t, Test::Sound | Test::Vibration) {
             let play = if self.stage == 0 { Button::new(s.play).enter() } else { Button::new(s.play) };
             if bar.left(play) {
-                cx.sys.request(Request::TrySound);
+                cx.sys.request(if t == Test::Sound { Request::TrySound } else { Request::TryShake });
                 self.stage = 1;
                 return Nav::Stay;
             }
@@ -326,7 +385,7 @@ impl HardwareStep {
                     found = Some(good);
                 }
             }
-        } else if t != Test::Sound && bar.left(s.test_fails) {
+        } else if !matches!(t, Test::Sound | Test::Vibration) && bar.left(s.test_fails) {
             found = Some(false);
         }
         let skip = bar.right(s.skip);
@@ -368,7 +427,8 @@ impl Screen for HardwareStep {
             Test::Touch => self.fields(ui, cx),
             Test::Display if self.stage > 0 => seen.seen = s.test_seen.into(),
             Test::Sound if self.stage > 0 => seen.seen = s.test_heard.into(),
-            Test::Display | Test::Sound => {}
+            Test::Vibration if self.stage > 0 => seen.seen = s.test_felt.into(),
+            Test::Display | Test::Sound | Test::Vibration => {}
             _ => {
                 seen = finding(cx, t);
                 if self.found.is_none() {
@@ -389,7 +449,11 @@ impl Screen for HardwareStep {
 
     /// What a part says of itself is taken here: drawing changes nothing.
     fn beat(&mut self, cx: &mut Cx<'_>, _: bool) {
-        let own = matches!(self.part(), Test::Keys | Test::Touch | Test::Display | Test::Sound | Test::Lights);
+        // Of these the owner says it, or the page sees it.
+        let own = matches!(
+            self.part(),
+            Test::Keys | Test::Touch | Test::Display | Test::Sound | Test::Lights | Test::Vibration
+        );
         if self.found.is_none()
             && !own
             && let Some(good) = self.answer(cx)

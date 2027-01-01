@@ -3,7 +3,7 @@
 
 mod about;
 mod alarm;
-mod bench;
+pub(crate) mod bench;
 mod books;
 pub(crate) mod boot;
 mod calc_pages;

@@ -18,11 +18,15 @@ pub enum Test {
     Mesh,
     Motion,
     Battery,
+    // What was found is stored by its place: new ones come last.
+    Vibration,
+    Usb,
+    Bluetooth,
 }
 
 impl Test {
     pub const COUNT: usize = Self::ALL.len();
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::Keys,
         Self::Touch,
         Self::Display,
@@ -35,6 +39,9 @@ impl Test {
         Self::Mesh,
         Self::Motion,
         Self::Battery,
+        Self::Vibration,
+        Self::Usb,
+        Self::Bluetooth,
     ];
 }
 
@@ -65,9 +72,9 @@ pub struct Finding {
 }
 
 pub trait Bench {
-    /// Lights, microphone, card, satellite receiver and motion sensor. `None`:
+    /// Lights, microphone, card, satellite receiver, motion sensor and motor. `None`:
     /// nothing here can test it. The other tests need no more than the services
-    /// that there are. Of the last two only whether they are there counts.
+    /// that there are. Of the last three only whether they are there counts.
     fn finding(&self, t: Test) -> Option<Finding>;
     /// Begins a test anew, or ends the one that runs. While it runs: all
     /// lights are fully on; microphone, motion sensor or receiver work; the

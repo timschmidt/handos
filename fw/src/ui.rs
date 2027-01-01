@@ -812,6 +812,7 @@ async fn serve(shell: &mut Shell, sys: &mut System, canvas: &mut Frame, rings: &
     }
     match sys.rest.request.take() {
         Some(Request::TrySound) => sound::try_both(sys),
+        Some(Request::TryShake) => MOTOR.signal(Motor::Test),
         Some(Request::UseCard) => card::LOOK.signal(card::Want::Look(0)),
         Some(r) => println!("hand_todo {r:?}"),
         None => {}

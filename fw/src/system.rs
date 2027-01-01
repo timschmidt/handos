@@ -195,6 +195,7 @@ pub fn start() -> System {
     rest.model = "T-Deck Pro V1.1";
     rest.lights = true;
     rest.can_light = true;
+    rest.can_shake = true;
     rest.can_locate = true;
     motion::remember(&mut rest);
     // Of the radios LoRa only listens. `sound` says when it works.

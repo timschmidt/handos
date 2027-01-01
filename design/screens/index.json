@@ -1438,7 +1438,7 @@
   "id": "93d-hardware-test",
   "group": "Settings pages",
   "note": "Hardware test. What was found about each part, kept over a restart. A part that nobody tried is not said to be good.",
-  "black": 0.168,
+  "black": 0.172,
   "grey": false
  },
  {
@@ -1460,6 +1460,13 @@
   "group": "Settings pages",
   "note": "A part that answers by itself. It has passed when it has shown that it works.",
   "black": 0.058,
+  "grey": false
+ },
+ {
+  "id": "93h-hardware-vibration",
+  "group": "Settings pages",
+  "note": "The motor. Only the owner can tell whether it shakes, so nothing is asked before it was tried.",
+  "black": 0.06,
   "grey": false
  },
  {

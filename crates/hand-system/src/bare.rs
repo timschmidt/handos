@@ -101,6 +101,8 @@ pub struct Bare {
     pub lacks: &'static [Id],
     /// The terminal reaches something without a network.
     pub local_console: bool,
+    /// There is a motor.
+    pub can_shake: bool,
     /// All lights go on while they are tested.
     pub can_light: bool,
     /// Satellites and positions of the receiver reach [`Map`](crate::map::Map).
@@ -168,6 +170,7 @@ impl Bare {
             testing: None,
             lacks: &[],
             local_console: false,
+            can_shake: false,
             can_light: false,
             can_locate: false,
             microphone: None,
@@ -268,7 +271,10 @@ impl Device for Bare {
             Feature::Pref(Pref::Region) => self.can_mesh(),
             Feature::Pref(Pref::KeyLayout) => self.radios[Radio::Bluetooth as usize].is_some(),
             // Those are the matter of `care`.
-            Feature::Request(Request::SaveCrash | Request::EjectCard | Request::UseCard | Request::FormatCard) => true,
+            Feature::Request(Request::TryShake) => self.can_shake,
+            Feature::Request(
+                Request::SaveTest | Request::SaveCrash | Request::EjectCard | Request::UseCard | Request::FormatCard,
+            ) => true,
             // The page says itself if this build has no key.
             Feature::Request(Request::LookForUpdate | Request::InstallUpdate(_)) => true,
             Feature::Planned | Feature::Request(_) | Feature::Usb => false,
@@ -554,6 +560,7 @@ impl Clocks for Bare {
 impl Bench for Bare {
     fn finding(&self, t: Test) -> Option<Finding> {
         match t {
+            Test::Vibration => self.can_shake.then(Finding::default),
             Test::Lights => self.can_light.then(Finding::default),
             Test::Gps => self.can_locate.then(Finding::default),
             Test::Microphone => self.microphone,

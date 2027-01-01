@@ -1026,6 +1026,7 @@ pub fn with_bluetooth(b: &mut Bare) {
 /// What the firmware finds on the audio model.
 pub fn audio_model(b: &mut Bare) {
     (b.lights, b.can_light, b.can_locate, b.audio, b.music) = (true, true, true, true, true);
+    b.can_shake = true;
     for r in [Radio::Gps, Radio::Mesh, Radio::Wifi] {
         b.radios[r as usize] = Some(false);
     }

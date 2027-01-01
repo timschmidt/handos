@@ -87,6 +87,9 @@ pub static ASK: Channel<CriticalSectionRawMutex, Ask, 2> = Channel::new();
 pub enum Motor {
     Off,
     Alarm,
+    /// Three times, for the eyes of the hardware test: also if the owner has
+    /// switched it off, who asks for it just now.
+    Test,
     /// Milliseconds on, off, on and so on, up to the first two zeros.
     Program([u16; 16]),
 }
@@ -127,6 +130,17 @@ async fn shake<I: embedded_hal_async::i2c::I2c, E: OutputPin>(motor: &mut Haptic
                     }
                     if let Either::First(m) = wait(Effect::Alarm.longest_ms() + PAUSE_MS).await {
                         next = Some(m);
+                    }
+                }
+            }
+            Motor::Test => {
+                for _ in 0..3 {
+                    if let Err(e) = motor.play(Effect::Key).await {
+                        println!("hand_error motor {e:?}");
+                    }
+                    if let Either::First(m) = wait(400).await {
+                        next = Some(m);
+                        break;
                     }
                 }
             }

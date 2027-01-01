@@ -858,11 +858,11 @@ strings! {
     hardware_test: &'static str = "Hardware test",
 
     // Hardware test; the order is that of `Test`.
-    tests: [&'static str; 12] = [
+    tests: [&'static str; 15] = [
         "Keys", "Touch", "Display", "Lights", "Sound", "Microphone", "Card", "Wi-Fi", "GPS", "Mesh radio", "Motion",
-        "Battery",
+        "Battery", "Vibration", "USB", "Bluetooth",
     ],
-    test_texts: [&'static str; 12] = [
+    test_texts: [&'static str; 15] = [
         "Press every key once. It turns black. If touch fails too, hold ⌫ to leave.",
         "Wipe over all fields. They turn black.",
         "Four pictures follow. Look for missing dots and lines. A tap or a key shows the next one.",
@@ -875,10 +875,18 @@ strings! {
         "Whether its chip answered at the last start. Nothing is sent.",
         "Turn the device over, and back.",
         "What the gauge of the battery says.",
+        "The motor shakes three times. Hold the device in your hand.",
+        "Plug a cable in, or pull it out. Any charger will do.",
+        "Looks for a keyboard that waits for pairing, and asks it for its name.",
     ],
     // As printed on the keys.
     key_names: [&'static str; 4] = ["alt", "shift", "mic", "sym"],
     test_seen: &'static str = "Were they clean?",
+    test_felt: &'static str = "Did you feel it?",
+    cable_in: &'static str = "A cable is in",
+    cable_out: &'static str = "There is no cable in",
+    no_keyboard_yet: &'static str = "No keyboard yet",
+    keyboards_heard: &'static str = "keyboards heard",
     test_heard: &'static str = "Did you hear it?",
     verdicts: [&'static str; 3] = ["Not tried", "Passed", "Failed"],
     never_tested: &'static str = "Nothing was tested yet",

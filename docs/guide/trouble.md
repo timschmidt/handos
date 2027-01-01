@@ -85,7 +85,7 @@ Never send a USB reset to the device from a tool that offers it. Use **Restart**
 
 ## Is a part broken?
 
-**Settings**, **About**, **Hardware test** goes through the parts one by one. A part has passed when it has shown that it works, or you have seen it. **Not tried** says nothing about the part, and **Not available** means that this version cannot test it. What was found is kept.
+**Settings**, **About**, **Hardware test** goes through the parts one by one. A part has passed when it has shown that it works, or you have seen it. **Not tried** says nothing about the part, and **Not available** means that this version cannot test it. What was found is kept. **Save to card** writes it into the folder `HandOS` as `hardware-01.txt` and so on: the version, the model, the day, each part and its result, and which chips answered. It holds no serial numbers and nothing of yours.
 
 ## Telling us
 

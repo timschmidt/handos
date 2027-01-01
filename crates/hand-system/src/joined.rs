@@ -1409,6 +1409,10 @@ forward!(rest: Settings {
     fn request(&mut self, r: Request) {
         match r {
             Request::SaveCrash => self.care.save_report(self.rest.crash()),
+            Request::SaveTest => {
+                let text = hand_apps::hardware_summary(self, self.words);
+                self.care.save_text(text);
+            }
             Request::EjectCard => self.leave_card(Goal::Eject),
             Request::FormatCard => self.leave_card(Goal::Format),
             Request::LookForUpdate => self.updates.look(),
