@@ -655,6 +655,7 @@ pub trait System:
     + Vault
     + Clocks
     + Files
+    + FarFiles
     + Sensors
     + Bench
     + Tape
@@ -689,6 +690,7 @@ impl<
         + Vault
         + Clocks
         + Files
+        + FarFiles
         + Sensors
         + Bench
         + Tape

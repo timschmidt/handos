@@ -95,6 +95,15 @@ impl<'a> History<'a> {
         self.buf.fill(0);
     }
 
+    pub fn lend(&mut self) -> &mut [u8] {
+        self.clear();
+        self.buf
+    }
+
+    pub fn lent(&self) -> &[u8] {
+        self.buf
+    }
+
     /// Position `by` bytes after `at`; both at most the ring's size.
     fn after(&self, at: usize, by: usize) -> usize {
         let p = at + by;

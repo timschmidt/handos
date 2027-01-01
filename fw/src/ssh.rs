@@ -16,6 +16,7 @@ use esp_hal::system::Cpu;
 use esp_rtos::{embassy::Executor, thread};
 use hand_apps::{services::Link, strings::EN};
 use hand_system::{
+    far,
     remote::Wish,
     sockets,
     ssh::{self, Buffers, Dial},
@@ -26,6 +27,9 @@ use static_cell::StaticCell;
 /// Between the interface and the connection. 13 KB, in PSRAM.
 pub type Line = ssh::Line<Cs>;
 pub static LINE: OnceLock<&'static Line> = OnceLock::new();
+
+/// Files on their way between the card and a host. 6 KB, in PSRAM.
+pub static FILES: OnceLock<&'static far::Line> = OnceLock::new();
 
 /// Between the connection and its socket. 6 KB, in PSRAM.
 type Wire = wire::Wire<Cs>;
@@ -41,6 +45,7 @@ static LONGEST: AtomicU32 = AtomicU32::new(0);
 /// Makes what is needed, on the large stack of the start.
 pub fn prepare() {
     _ = LINE.init(memory::place(Line::new));
+    _ = FILES.init(memory::place(far::Line::new));
     _ = WIRE.init(memory::place(Wire::new));
     BUFFERS.signal(memory::place(|| Buffers::NEW));
 }
@@ -69,9 +74,9 @@ pub fn start() {
 
 async fn run() {
     let buffers = BUFFERS.wait().await;
-    let (Some(line), Some(wire)) = (LINE.try_get(), WIRE.try_get()) else { return };
+    let (Some(line), Some(files), Some(wire)) = (LINE.try_get(), FILES.try_get(), WIRE.try_get()) else { return };
     let (mut dial, mut dice) = (Told { far: wire.far(), since: Instant::MIN }, Dice);
-    let mut work = pin!(ssh::run(line, &mut dial, &Now, &mut dice, buffers, &EN));
+    let mut work = pin!(ssh::run(line, files, &mut dial, &Now, &mut dice, buffers, &EN));
     poll_fn(|cx| {
         let start = Instant::now();
         let done = work.as_mut().poll(cx);

@@ -11,6 +11,7 @@
 //! The library below writes session data to `log` at the level `trace`. That
 //! level is compiled out here, whatever the firmware's logger is set to.
 
+use crate::far;
 use crate::remote::Wish;
 use core::cell::RefCell;
 use embassy_futures::select::{Either, select};
@@ -21,6 +22,7 @@ use hand_apps::services::{Exchange, Link};
 use hand_apps::strings::Strings;
 use hand_ssh::key::PrivateKey;
 use hand_ssh::known::{KnownHost, Verdict};
+use hand_ssh::sftp::{Sftp, SftpError};
 use hand_ssh::{Client, Config, Error, Event, Memory, Open, PublicKey, Random, Terminal, Time};
 use hand_ui::{Str, text};
 use zeroize::{Zeroize, Zeroizing};
@@ -114,6 +116,8 @@ pub struct Target {
     /// The owner wants no question if it protects against no quantum computer.
     pub old_is_fine: bool,
     pub size: (usize, usize),
+    /// For the files of the host, and not for a shell.
+    pub files: bool,
 }
 
 /// The key of a host: its address, its port, and the key.
@@ -411,6 +415,8 @@ enum End {
     Left,
     /// The shell has ended.
     Done,
+    /// The host lets nobody at its files, or not in this way.
+    NoFiles,
     Failed(Error),
 }
 
@@ -425,6 +431,7 @@ impl From<Error> for End {
 /// the same time there is one of these, with its own line and buffers.
 pub async fn run<M: RawMutex, D: Dial, T: Time>(
     line: &Line<M>,
+    files: &far::Line,
     dial: &mut D,
     time: &T,
     random: &mut (dyn Random + Send),
@@ -440,7 +447,7 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
             })
             .await;
         line.tell(Link::Connecting);
-        let end = connect(line, &mut *dial, time, &mut *random, buffers, words, t).await;
+        let end = connect((line, files), &mut *dial, time, &mut *random, buffers, words, t).await;
         dial.close();
         line.with(|s| {
             // Its key is wiped, unless the next one waits with another.
@@ -468,7 +475,7 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
 /// One connection from beginning to end. Why it has ended, unless the person
 /// has left it.
 async fn connect<M: RawMutex, D: Dial, T: Time>(
-    line: &Line<M>,
+    (line, files): (&Line<M>, &far::Line),
     dial: &mut D,
     time: &T,
     random: &mut (dyn Random + Send),
@@ -486,13 +493,14 @@ async fn connect<M: RawMutex, D: Dial, T: Time>(
     let mut client = None;
     begin(&mut client, socket, time, random, memory, cfg);
     let Some(c) = &mut client else { return Some(words.ssh_bad_host.into()) };
-    let end = session(line, c, &t).await;
+    let end = session(line, files, c, &time, &t).await;
     let why = match end {
         End::Left => None,
         End::Done => Some(Str::new()),
+        End::NoFiles => Some(words.far_none.into()),
         // Keys that were typed into a dead line must not seem to have arrived.
         End::Failed(Error::Closed | Error::Socket(_) | Error::Dead)
-            if c.is_unheard() || line.with(|s| s.typed.len > 0) =>
+            if !t.files && (c.is_unheard() || line.with(|s| s.typed.len > 0)) =>
         {
             Some(words.ssh_typing_lost.into())
         }
@@ -546,11 +554,16 @@ fn why(e: Error, last_words: &str, s: &Strings) -> Str<48> {
 /// From the first byte to the last.
 async fn session<R: Read, W: Write, T: Time, M: RawMutex>(
     line: &Line<M>,
+    files: &far::Line,
     c: &mut Client<'_, R, W, T>,
+    time: &T,
     t: &Target,
 ) -> End {
     if let Err(end) = login(line, c, t).await {
         return end;
+    }
+    if t.files {
+        return browse(line, files, c, time, t).await;
     }
     let size = line.with(|s| s.size.take()).unwrap_or(t.size);
     let terminal = Terminal { term: hand_term::TERM, columns: size.0 as u16, rows: size.1 as u16, erase: 0x7f };
@@ -568,6 +581,29 @@ async fn session<R: Read, W: Write, T: Time, M: RawMutex>(
             rest(line, c).await;
             End::Failed(e)
         }
+    }
+}
+
+/// The files of the host, until the connection ends or is left.
+async fn browse<R: Read, W: Write, T: Time, M: RawMutex>(
+    line: &Line<M>,
+    files: &far::Line,
+    c: &mut Client<'_, R, W, T>,
+    time: &T,
+    t: &Target,
+) -> End {
+    let mut sftp = match Sftp::start(c).await {
+        Ok(s) => s,
+        Err(SftpError::Connection(e)) if !matches!(e, Error::Refused(_)) => return End::Failed(e),
+        Err(_) => return End::NoFiles,
+    };
+    far::reset(files).await;
+    line.tell(Link::Open);
+    let who: Str<110> = text!("{}@{}:{}", t.user, t.address, t.port);
+    let work = far::serve(files, &mut sftp, time, &who, || line.news.signal(()));
+    match select(work, line.wait(|s| s.leave.then_some(()))).await {
+        Either::First(e) => End::Failed(e),
+        Either::Second(()) => End::Left,
     }
 }
 

@@ -8,7 +8,7 @@
 //! The functions must run to their end. After one was dropped halfway, or a [`Get`], [`Put`] or
 //! [`List`] without closing it, the next call fails with [`SftpError::Unfinished`].
 
-use crate::{Client, Error, Open, Stream, Time};
+use crate::{Client, Error, Event, Open, Stream, Time};
 use core::fmt;
 use embedded_io_async::{Read, Write};
 use heapless::{Deque, String, Vec};
@@ -175,6 +175,23 @@ impl<'c, 'a, R: Read, W: Write, T: Time> Sftp<'c, 'a, R, W, T> {
     /// The server's explanation of the latest error.
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    /// Whether [`Self::rename`] can replace a file in one step.
+    pub fn can_replace(&self) -> bool {
+        self.posix_rename
+    }
+
+    /// Keeps the connection alive while nothing is asked of the server. Returns when it has ended,
+    /// and may be dropped at any time.
+    pub async fn idle(&mut self) -> Error {
+        loop {
+            match self.client.next().await {
+                Ok(Event::Finished | Event::Eof) => return Error::Closed,
+                Ok(_) => (),
+                Err(e) => return e,
+            }
+        }
     }
 
     // ---- Messages ----

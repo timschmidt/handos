@@ -458,6 +458,18 @@ impl<'a> Terminal<'a> {
         self.s.history.used()
     }
 
+    /// The memory of the scrollback, for something else while the terminal is not in use. Only between
+    /// [`Self::wipe`] and the next byte that is fed; whoever borrows it overwrites it in the end, or
+    /// has it wiped.
+    pub fn lend_history(&mut self) -> &mut [u8] {
+        self.s.history.lend()
+    }
+
+    /// The same, to read what was put there.
+    pub fn lent_history(&self) -> &[u8] {
+        self.s.history.lent()
+    }
+
     /// Forget the scrollback.
     pub fn clear_history(&mut self) {
         self.s.clear_history();

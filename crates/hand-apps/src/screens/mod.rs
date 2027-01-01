@@ -17,6 +17,7 @@ mod contacts;
 mod files;
 mod find;
 mod games;
+mod host_files;
 mod keyboards;
 pub(crate) mod launcher;
 mod lock;
@@ -230,6 +231,7 @@ screens! {
     Hosts: terminal::Hosts,
     /// Argument: 0 for a new host, else one more than its place.
     HostEdit: terminal::HostEdit,
+    HostFiles: host_files::HostFiles,
     /// Sheet: what the host asks before it lets one in.
     HostAsks: terminal::HostAsks,
     /// The programs in Rune.

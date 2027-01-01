@@ -4,7 +4,7 @@
 use super::Id;
 use super::pin::what;
 use crate::screen::{Cx, Gone, Message, Nav, Notice, Question, Reply, Resume, Screen};
-use crate::services::{HostForm, HostState, Link, Lock};
+use crate::services::{Feature, HostForm, HostState, Link, Lock};
 use hand_ui::font::{SMALL, SMALL_BOLD, TERM6};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
@@ -23,17 +23,64 @@ fn may_connect(cx: &Cx<'_>, i: usize) -> bool {
     cx.sys.is_open(Lock::Vault) || cx.sys.host_form(i).is_none_or(|h| h.key.is_none())
 }
 
+/// Where an open connection is shown.
+pub fn page_of_link(cx: &Cx<'_>) -> Id {
+    if cx.sys.is_for_files() { Id::HostFiles } else { Id::Terminal }
+}
+
+/// Keeps an eye on the connection for the page that shows it.
+#[derive(Default)]
+pub struct Watch {
+    /// Its end was told.
+    pub told: bool,
+    /// The vault is being opened for connecting again.
+    pub again: bool,
+}
+
+impl Watch {
+    pub fn begin(cx: &Cx<'_>) -> Self {
+        Self { told: matches!(cx.sys.link(), Link::Closed(_)), again: false }
+    }
+
+    pub fn restore(&mut self, cx: &mut Cx<'_>, again: bool) {
+        if again && cx.sys.is_open(Lock::Vault) {
+            self.told = false;
+            cx.sys.reconnect();
+        }
+    }
+
+    pub fn connect_again(&mut self, cx: &mut Cx<'_>) -> Nav {
+        if !cx.sys.host_in_use().is_none_or(|i| may_connect(cx, i)) {
+            self.again = true;
+            return Nav::Go(Id::Pin, what::VAULT);
+        }
+        self.told = false;
+        cx.sys.reconnect();
+        self.follow(cx)
+    }
+
+    /// What has become of the connection.
+    pub fn follow(&mut self, cx: &mut Cx<'_>) -> Nav {
+        match cx.sys.link() {
+            Link::Closed(why) if !self.told => {
+                self.told = true;
+                cx.toast(if why.is_empty() { cx.s.link_closed } else { &why });
+            }
+            l if asks(&l) => return Nav::Go(Id::HostAsks, 0),
+            _ => {}
+        }
+        Nav::Stay
+    }
+}
+
 #[derive(Default)]
 pub struct Terminal {
     wide: bool,
     /// Pixels dragged that were not enough for a row.
     rest: i32,
-    /// The end of the connection was told.
-    told: bool,
     /// A finger is marking text.
     marking: bool,
-    /// The vault is being opened for connecting again.
-    again: bool,
+    watch: Watch,
 }
 
 impl Terminal {
@@ -66,29 +113,6 @@ impl Terminal {
         if all / DRAG != 0 {
             cx.sys.scroll_console(all / DRAG);
         }
-    }
-
-    fn connect_again(&mut self, cx: &mut Cx<'_>) -> Nav {
-        if !cx.sys.host_in_use().is_none_or(|i| may_connect(cx, i)) {
-            self.again = true;
-            return Nav::Go(Id::Pin, what::VAULT);
-        }
-        self.told = false;
-        cx.sys.reconnect();
-        self.follow(cx)
-    }
-
-    /// What has become of the connection.
-    fn follow(&mut self, cx: &mut Cx<'_>) -> Nav {
-        match cx.sys.link() {
-            Link::Closed(why) if !self.told => {
-                self.told = true;
-                cx.toast(if why.is_empty() { cx.s.link_closed } else { &why });
-            }
-            l if asks(&l) => return Nav::Go(Id::HostAsks, 0),
-            _ => {}
-        }
-        Nav::Stay
     }
 
     /// Hands on what is marked, or all that is to be seen.
@@ -148,19 +172,16 @@ impl Terminal {
 impl Screen for Terminal {
     fn open(&mut self, cx: &mut Cx<'_>, _: u32) {
         self.turn(cx, false);
-        self.told = matches!(cx.sys.link(), Link::Closed(_));
+        self.watch = Watch::begin(cx);
     }
 
     fn save(&self) -> Resume {
-        Resume([self.wide.into(), self.again.into(), 0, 0, 0, 0])
+        Resume([self.wide.into(), self.watch.again.into(), 0, 0, 0, 0])
     }
 
     fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
         self.turn(cx, r.0[0] != 0);
-        if r.0[1] != 0 && cx.sys.is_open(Lock::Vault) {
-            self.told = false;
-            cx.sys.reconnect();
-        }
+        self.watch.restore(cx, r.0[1] != 0);
     }
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
@@ -192,7 +213,7 @@ impl Screen for Terminal {
             // What is left can be read. Whoever goes on typing must not find
             // that somewhere else.
             match p.key {
-                Key::Enter if closed => return self.connect_again(cx),
+                Key::Enter if closed => return self.watch.connect_again(cx),
                 Key::Backspace | Key::Escape if closed => return Nav::Back,
                 _ if link != Link::Open => {}
                 k => {
@@ -214,7 +235,7 @@ impl Screen for Terminal {
             if !closed {
                 _ = bar.left(Button::new(state).disabled(state));
             } else if bar.left(s.connect_again) {
-                return self.connect_again(cx);
+                return self.watch.connect_again(cx);
             }
             if bar.right(s.hosts) {
                 return Nav::Replace(Id::Hosts, 0);
@@ -256,14 +277,14 @@ impl Screen for Terminal {
                 }
             }
             Message::Command(2) => {
-                self.told = true;
+                self.watch.told = true;
                 cx.sys.disconnect();
                 return Nav::Replace(Id::Hosts, 0);
             }
             Message::Command(3) => Self::copy(cx, |cx, s| cx.copy(s)),
             Message::Command(4) => return Nav::Replace(Id::Hosts, 0),
-            Message::Command(5) => return self.connect_again(cx),
-            Message::Notice(Notice::Changed) | Message::Reply(Reply::Done) => return self.follow(cx),
+            Message::Command(5) => return self.watch.connect_again(cx),
+            Message::Notice(Notice::Changed) | Message::Reply(Reply::Done) => return self.watch.follow(cx),
             _ => {}
         }
         Nav::Stay
@@ -282,6 +303,8 @@ pub struct Hosts {
     waiting: bool,
     /// The vault is being opened for it.
     pending: bool,
+    /// What was asked for are the files of the host.
+    files: bool,
 }
 
 impl Hosts {
@@ -290,7 +313,9 @@ impl Hosts {
         match cx.sys.host(i) {
             None => return Nav::Stay,
             // One goes back to where one was.
-            Some(h) if h.state == HostState::Connected => return Nav::Replace(Id::Terminal, 0),
+            Some(h) if h.state == HostState::Connected && cx.sys.is_for_files() == self.files => {
+                return Nav::Replace(page_of_link(cx), 0);
+            }
             Some(_) => {}
         }
         if has_no_address(cx, i) {
@@ -301,9 +326,18 @@ impl Hosts {
             self.pending = true;
             return Nav::Go(Id::Pin, what::VAULT);
         }
-        cx.sys.connect(i);
-        self.waiting = true;
+        self.start(cx);
         self.follow(cx)
+    }
+
+    fn start(&mut self, cx: &mut Cx<'_>) {
+        let i = self.list.sel();
+        if self.files {
+            cx.sys.open_host_files(i)
+        } else {
+            cx.sys.connect(i)
+        }
+        self.waiting = true;
     }
 
     /// What the connection has come to.
@@ -315,7 +349,7 @@ impl Hosts {
             // Back leads home from there: the open terminal is the app now.
             Link::Open => {
                 self.waiting = false;
-                return Nav::Replace(Id::Terminal, 0);
+                return Nav::Replace(page_of_link(cx), 0);
             }
             Link::Closed(why) => {
                 self.waiting = false;
@@ -328,12 +362,16 @@ impl Hosts {
         Nav::Stay
     }
 
-    fn command(&self, cx: &mut Cx<'_>, id: u16) -> Nav {
+    fn command(&mut self, cx: &mut Cx<'_>, id: u16) -> Nav {
         let i = self.list.sel();
         match id {
             0 => return Nav::Go(Id::HostEdit, 0),
             _ if cx.sys.host_form(i).is_none() => {}
             1 => return Nav::Go(Id::HostEdit, i as u32 + 1),
+            3 => {
+                self.files = true;
+                return self.connect(cx);
+            }
             _ => ask_to_delete(cx, i),
         }
         Nav::Stay
@@ -397,13 +435,20 @@ impl Screen for Hosts {
             // The third tab holds the keys to log in with.
             return Nav::Go(Id::Vault, 2);
         }
-        if go { self.connect(cx) } else { Nav::Stay }
+        if go {
+            self.files = false;
+            return self.connect(cx);
+        }
+        Nav::Stay
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         let s = cx.s;
         m.item(s.new_host_word, 'N', 0);
         if cx.sys.host_form(self.list.sel()).is_some() {
+            if cx.sys.built(Feature::App(Id::HostFiles)) {
+                m.item(s.files, 'F', 3);
+            }
             m.item(s.edit, 'E', 1).group().item(s.delete_host, 'T', 2);
         }
     }
@@ -421,15 +466,15 @@ impl Screen for Hosts {
     }
 
     fn save(&self) -> Resume {
-        super::parts::save_list(&self.list, self.pending.into(), 0)
+        super::parts::save_list(&self.list, self.pending.into(), self.files.into())
     }
 
     fn restore(&mut self, cx: &mut Cx<'_>, r: &Resume) {
         self.list = super::parts::restore_list(r);
         // The vault was opened for this.
         if r.0[2] != 0 && cx.sys.is_open(Lock::Vault) {
-            cx.sys.connect(self.list.sel());
-            self.waiting = true;
+            self.files = r.0[3] != 0;
+            self.start(cx);
         }
     }
 }

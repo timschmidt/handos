@@ -133,4 +133,23 @@ Slide a finger down to read what has gone by.
 
 There is one connection at a time. It goes on while the device is locked, and nothing of it is to be seen until you unlock. If the Wi-Fi goes, the connection ends and says so, also if your last typing may not have arrived; `Enter` connects again. What runs on the other computer usually ends with it, unless you started it in `tmux` or `screen` there.
 
+### Files of a host
+
+In the list of hosts, `sym` `F`, **Files**, shows the files of that computer in place of a shell. It asks the same questions on the way in.
+
+![Files of a host](../../design/screens/54-host-files.png)
+
+`Enter` or a tap opens a folder, and `backspace` or a tap on the path goes one up. On a file the same does what the button says: **Download** copies it to the card, into the folder `Downloads`. Nothing there is replaced; a second one gets a number.
+
+To send a file, choose **Copy** for it in **Files** on the device, then go back to the host and choose **Put here**. If the host has one of that name, the device asks first.
+
+| Key | What it does |
+|---|---|
+| `sym` `V` | **Upload a file**, which leads to Files, or **Put here** |
+| `sym` `X` | **Stop** |
+| `sym` `N`, `E`, `T` | **New folder**, **Rename**, **Delete**. The host has no trash: what you delete there is gone. A folder goes only if it is empty. |
+| `sym` `R` | **Read again** |
+
+One file at a time is on its way, and a line below the list says how far it is. You can use other apps meanwhile, and lock the device. If the connection breaks or you stop it, no half file is left under the name; what has come waits, and if you choose the same file again, it goes on from there. That holds for the last one that was not finished, and not if the file has changed meanwhile.
+
 What does not work: computers that have no host key of the kind Ed25519, names that end in `.local`, and addresses of IPv6.

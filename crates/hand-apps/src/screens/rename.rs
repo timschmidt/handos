@@ -2,7 +2,7 @@
 
 use super::Id;
 use crate::screen::{Cx, Nav, Reply, Screen};
-use crate::services::{CATEGORIES, NameFault, Pin, PlaceFault, Record};
+use crate::services::{CATEGORIES, FarKind, FarRow, NameFault, Pin, PlaceFault, Record};
 use hand_ui::{Button, Dialog, Edit, Key, Rect, Str, Ui};
 
 /// For something that is not there yet.
@@ -19,12 +19,17 @@ pub enum What {
     Folder,
     /// A place of the owner, or [`NEW_PLACE`]: the middle of the map.
     Place(usize),
+    /// A file or folder on a host, by its id.
+    HostFile(u32),
+    HostFolder,
 }
 
 /// What the argument begins with for the others than categories.
 const FILE: u32 = 1 << 24;
 const FOLDER: u32 = 2 << 24;
 const PLACE: u32 = 3 << 24;
+const HOST_FILE: u32 = 4 << 24;
+const HOST_FOLDER: u32 = 5 << 24;
 pub const NEW_PLACE: usize = 0xff_ffff;
 
 impl What {
@@ -37,12 +42,16 @@ impl What {
             Self::File(i) => FILE | i as u32,
             Self::Folder => FOLDER,
             Self::Place(i) => PLACE | i as u32,
+            Self::HostFile(id) => HOST_FILE | id,
+            Self::HostFolder => HOST_FOLDER,
         };
         Nav::Go(Id::Rename, arg)
     }
 
     fn from(arg: u32) -> Self {
         match arg {
+            HOST_FOLDER.. => Self::HostFolder,
+            HOST_FILE.. => Self::HostFile(arg - HOST_FILE),
             PLACE.. => Self::Place((arg - PLACE) as usize),
             FOLDER.. => Self::Folder,
             FILE.. => Self::File((arg - FILE) as usize),
@@ -53,9 +62,9 @@ impl What {
     fn head(self, cx: &Cx<'_>) -> &'static str {
         match self {
             Self::Category(_, NEW) => cx.s.new_category,
-            Self::Folder => cx.s.new_folder,
+            Self::Folder | Self::HostFolder => cx.s.new_folder,
             Self::Place(NEW_PLACE) => cx.s.new_place,
-            Self::Category(..) | Self::File(_) | Self::Place(_) => cx.s.rename_head,
+            Self::Category(..) | Self::File(_) | Self::HostFile(_) | Self::Place(_) => cx.s.rename_head,
         }
     }
 
@@ -63,7 +72,8 @@ impl What {
         match self {
             Self::Category(what, i) => cx.sys.category(what, i.into()).unwrap_or_default().as_str().into(),
             Self::File(i) => cx.sys.file(i).map(|f| f.name).unwrap_or_default(),
-            Self::Folder => Str::new(),
+            Self::Folder | Self::HostFolder => Str::new(),
+            Self::HostFile(id) => host_row(cx, id).map_or(Str::new(), |f| f.name),
             Self::Place(i) => cx.sys.my_place(i).map_or(Str::new(), |p| p.name.as_str().into()),
         }
     }
@@ -95,6 +105,17 @@ impl What {
                     PlaceFault::Foreign => cx.s.places_foreign,
                 })
             }
+            Self::HostFile(_) | Self::HostFolder => {
+                let done = match self {
+                    Self::HostFile(id) => cx.sys.rename_host_file(id, name),
+                    _ => cx.sys.make_host_folder(name),
+                };
+                done.map_err(|e| match e {
+                    NameFault::Taken => cx.s.name_taken,
+                    NameFault::Bad => cx.s.far_bad_name,
+                    NameFault::Busy => cx.s.far_busy,
+                })
+            }
             Self::File(_) | Self::Folder => {
                 let done = match self {
                     // The list may have been read again since.
@@ -112,6 +133,11 @@ impl What {
             }
         }
     }
+}
+
+/// The row with this id, if it is still there.
+pub fn host_row(cx: &Cx<'_>, id: u32) -> Option<FarRow> {
+    cx.sys.host_file((id & 0xffff) as usize).filter(|f| f.id == id)
 }
 
 /// Argument: from [`What::ask`].
@@ -134,7 +160,11 @@ impl Screen for Rename {
         self.name = self.what.name(cx);
         self.was = self.name;
         // Before the ending of a file, which mostly stays.
-        let is_file = matches!(self.what, What::File(i) if cx.sys.file(i).is_some_and(|f| !f.folder));
+        let is_file = match self.what {
+            What::File(i) => cx.sys.file(i).is_some_and(|f| !f.folder),
+            What::HostFile(id) => host_row(cx, id).is_some_and(|f| f.kind == FarKind::File),
+            _ => false,
+        };
         let end = self.name.rfind('.').filter(|n| is_file && *n > 0).unwrap_or(self.name.len());
         self.edit = Edit::at(end);
     }

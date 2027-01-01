@@ -638,6 +638,93 @@ pub trait Files {
     fn make_folder(&mut self, name: &str) -> Result<(), NameFault>;
 }
 
+/// What a thing on a host is.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum FarKind {
+    #[default]
+    File,
+    Folder,
+    /// It leads to a file or a folder; the host knows to which.
+    Link,
+    /// A device or a pipe: nothing to copy.
+    Other,
+}
+
+/// A file on a host.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct FarRow {
+    /// As long as a list has room for.
+    pub name: Str<64>,
+    pub kind: FarKind,
+    pub bytes: u64,
+    /// Good until the folder is read again; what is asked for with an old one
+    /// is not done.
+    pub id: u32,
+}
+
+/// A file on its way between the card and a host.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Ferry {
+    pub name: Str<48>,
+    /// To the host.
+    pub up: bool,
+    pub done: u64,
+    /// 0 if nobody knows.
+    pub all: u64,
+}
+
+/// What became of something that was asked of a host.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FarNews {
+    /// To be said as it is.
+    Said(Str<96>),
+    /// The host has a file of that name already:
+    /// [`FarFiles::send_to_host`] with `replace`, after a question.
+    Exists(Str<48>),
+}
+
+/// The files of a host, by SFTP over SSH. One folder at a time is open. How
+/// the connection goes is in [`Console::link`](super::Console::link), as for a
+/// shell.
+pub trait FarFiles {
+    /// Connects to host `i`, for its files and not for a shell.
+    fn open_host_files(&mut self, i: usize);
+    /// Whether the connection, as it is or was, is for files.
+    fn is_for_files(&self) -> bool;
+    /// The folder's path as the host calls it; empty until one is open.
+    fn host_folder(&self) -> Str<96>;
+    /// Another number for each time that it was read, and the row to begin at.
+    fn host_folder_opened(&self) -> (u32, usize);
+    /// Something else is on its way; the rows are still those of before.
+    fn host_is_busy(&self) -> bool;
+    fn host_files(&self) -> usize;
+    /// There are more of them than there is room for.
+    fn more_host_files(&self) -> bool;
+    fn host_file(&self, i: usize) -> Option<FarRow>;
+    /// Opens a folder; copies a file to the card, into [`DOWNLOADS`]. False if
+    /// that is not possible now.
+    fn open_host_file(&mut self, id: u32) -> bool;
+    /// False at the root, or if it is busy.
+    fn leave_host_folder(&mut self) -> bool;
+    fn read_host_folder(&mut self);
+    fn make_host_folder(&mut self, name: &str) -> Result<(), NameFault>;
+    fn rename_host_file(&mut self, id: u32, name: &str) -> Result<(), NameFault>;
+    /// For good: no host has a trash. A folder only if it is empty. False if it
+    /// is not possible now.
+    fn delete_host_file(&mut self, id: u32) -> bool;
+    /// Copies what was picked up in [`Files`] into the open folder. False if
+    /// that is not possible now.
+    fn send_to_host(&mut self, replace: bool) -> bool;
+    fn ferry(&self) -> Option<Ferry>;
+    /// What is there of it stays, hidden: the same again goes on from there.
+    fn stop_ferry(&mut self);
+    /// Once after something was done, or was not.
+    fn host_news(&mut self) -> Option<FarNews>;
+}
+
+/// Where files of a host go to on the card.
+pub const DOWNLOADS: &str = "/Downloads";
+
 /// What the sensors page shows.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Sense {

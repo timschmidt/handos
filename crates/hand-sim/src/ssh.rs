@@ -4,6 +4,7 @@ use crate::machine::{Outside, Real, random};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embedded_io_adapters::tokio_1::FromTokio;
 use hand_ssh::{Random, RandomError, Time};
+use hand_system::far;
 use hand_system::remote::Wish;
 use hand_system::ssh::{Buffers, Dial, Line, run};
 use hand_system::wire::{Wire, carry};
@@ -60,6 +61,7 @@ impl Dial for PcDial {
 /// else to do.
 pub struct Carrier {
     pub line: &'static Line<NoopRawMutex>,
+    files: &'static far::Line,
     /// There is a network, as far as the device knows.
     pub online: bool,
     runtime: Runtime,
@@ -73,14 +75,15 @@ impl Carrier {
         let runtime = Builder::new_current_thread().enable_all().build()?;
         // One for the whole run of the program.
         let line: &'static Line<NoopRawMutex> = Box::leak(Box::default());
+        let files: &'static far::Line = Box::leak(Box::default());
         let task = Box::pin(async move {
             let (time, mut buffers) = (PcTime(Instant::now()), Box::new(Buffers::NEW));
             let (wire, mut sockets) = (Box::new(Wire::<NoopRawMutex>::new()), PcDial::default());
             let (mut dial, mut random) = (wire.far(), PcRandom);
-            let ssh = run(line, &mut dial, &time, &mut random, &mut buffers, &hand_apps::strings::EN);
+            let ssh = run(line, files, &mut dial, &time, &mut random, &mut buffers, &hand_apps::strings::EN);
             embassy_futures::join::join(ssh, carry(&wire, &mut sockets)).await;
         });
-        Ok(Self { line, online: true, runtime, task })
+        Ok(Self { line, files, online: true, runtime, task })
     }
 
     /// The terminal wants something else.
@@ -102,6 +105,7 @@ impl Carrier {
     /// Lets the connection work for a millisecond, and brings everything both
     /// ways. True if there is something new to see.
     pub fn carry(&mut self, sys: &mut Real<impl Outside>) -> bool {
+        sys.console.set_files(self.files);
         let mut news = sys.exchange(self.line, self.online, true);
         let task = &mut self.task;
         self.runtime.block_on(async { _ = tokio::time::timeout(Duration::from_millis(1), task).await });

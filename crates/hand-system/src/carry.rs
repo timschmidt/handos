@@ -13,6 +13,7 @@
 
 use crate::Work;
 use crate::dictaphone::MARKS_FILE;
+use crate::far::Source;
 use crate::folder::{Path, below, find};
 use crate::waste::{beside, is_sound, kind, may_have_marks, place_for};
 use hand_apps::services::{Carried, Errand, Trouble};
@@ -186,6 +187,11 @@ impl Carrier {
         let (p, copy) = self.held.as_ref()?;
         let done = (self.stage != Stage::Rest).then_some(self.told);
         Some(Carried { name: p.name.as_str().into(), copy: *copy, done })
+    }
+
+    pub(crate) fn to_send(&self) -> Option<Source> {
+        let (p, copy) = self.held.as_ref()?;
+        (*copy && !self.is_copying()).then_some((p.folder, p.index, p.name))
     }
 
     pub(crate) fn is_copying(&self) -> bool {

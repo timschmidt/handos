@@ -331,6 +331,9 @@ pub fn start() -> System {
         words,
     );
     all.updates = Updates::new(update::has_key());
+    if let Some(files) = ssh::FILES.try_get() {
+        all.console.set_files(files);
+    }
     if parts::has(parts::NET) {
         let place = small(small::NETWORKS).filter(|_| on_flash).unwrap_or_else(|| Place::memory(kept::SIZE));
         if all.open_networks(place).is_err() {

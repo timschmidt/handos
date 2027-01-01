@@ -129,12 +129,14 @@ pub(crate) enum User {
     Recordings,
     Walks,
     Copy,
+    /// Files on their way from and to a host.
+    Ferry,
     /// Counts what is in the trash.
     Count,
 }
 
-const USERS: [User; 7] =
-    [User::Folder, User::Reader, User::Gallery, User::Recordings, User::Walks, User::Copy, User::Count];
+const USERS: [User; 8] =
+    [User::Folder, User::Reader, User::Gallery, User::Recordings, User::Walks, User::Copy, User::Ferry, User::Count];
 
 /// Whose turn it is. A long job of one of them, such as a book of 10 MB, holds
 /// up nobody else: a track is written every ten seconds.
@@ -250,6 +252,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.gallery.set_card(there);
         self.dictaphone.set_card(there);
         self.map.set_card(there);
+        self.console.far.set_card();
     }
 
     /// One short piece of work on the card. Call it as [`Joined::work`], with
@@ -314,6 +317,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             Some(Held::Track)
         } else if self.folder.is_copying() {
             Some(Held::Copy)
+        } else if self.console.far.ferry().is_some() {
+            Some(Held::Ferry)
         } else {
             self.care.takes_a_file.then_some(Held::Computer)
         }
@@ -347,7 +352,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// One short piece of what is left before the card may go: what the owner
     /// has deleted, moved or written goes onto it.
     async fn end_step<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
-        for user in [User::Folder, User::Reader, User::Walks] {
+        for user in [User::Folder, User::Reader, User::Walks, User::Ferry] {
             if self.card_turn(user, card).await == Work::Idle {
                 continue;
             }
@@ -409,6 +414,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
                 })
             }
             User::Copy => self.folder.copy_step(card).await,
+            User::Ferry => self.console.far.step(card).await,
             User::Count => self.folder.count_step(card).await,
         };
         let reads = match user {
@@ -715,7 +721,9 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         }
         let why = if vpn.blocks() { words.vpn_down } else { words.ssh_offline };
         let offline = (!online).then_some(why);
-        console.exchange(line, offline, |key| keeper.key_seed(organiser, key), seen, *ms)
+        let news = console.exchange(line, offline, |key| keeper.key_seed(organiser, key), seen, *ms);
+        let card = self.folder.has_card() && !self.care.is_closed();
+        self.console.exchange_files(card, self.words) | news
     }
 
     /// Milliseconds since the start.
@@ -1011,6 +1019,69 @@ forward!(organiser: Finder {
         self.map.find(what, hit);
     }
 });
+
+impl<F: NorFlash, R: Rest> FarFiles for Joined<'_, F, R> {
+    fn open_host_files(&mut self, i: usize) {
+        self.console.open_files(i);
+    }
+    fn is_for_files(&self) -> bool {
+        self.console.is_for_files()
+    }
+    fn host_folder(&self) -> Str<96> {
+        self.console.far.folder()
+    }
+    fn host_folder_opened(&self) -> (u32, usize) {
+        self.console.far.opened()
+    }
+    fn host_is_busy(&self) -> bool {
+        self.console.far.is_busy()
+    }
+    fn host_files(&self) -> usize {
+        self.console.far.len()
+    }
+    fn more_host_files(&self) -> bool {
+        self.console.far.has_more()
+    }
+    fn host_file(&self, i: usize) -> Option<FarRow> {
+        self.console.far.row(self.console.room(), i)
+    }
+    fn open_host_file(&mut self, id: u32) -> bool {
+        let (far, room) = self.console.files();
+        far.enter(room, id)
+    }
+    fn leave_host_folder(&mut self) -> bool {
+        self.console.far.leave()
+    }
+    fn read_host_folder(&mut self) {
+        self.console.far.read();
+    }
+    fn make_host_folder(&mut self, name: &str) -> Result<(), NameFault> {
+        let (far, room) = self.console.files();
+        far.make_folder(room, name)
+    }
+    fn rename_host_file(&mut self, id: u32, name: &str) -> Result<(), NameFault> {
+        let (far, room) = self.console.files();
+        far.rename(room, id, name)
+    }
+    fn delete_host_file(&mut self, id: u32) -> bool {
+        let (far, room) = self.console.files();
+        far.delete(room, id)
+    }
+    fn send_to_host(&mut self, replace: bool) -> bool {
+        // After a question it is the same one again.
+        let source = if replace { None } else { self.folder.to_send() };
+        self.console.far.send(source, replace)
+    }
+    fn ferry(&self) -> Option<Ferry> {
+        self.console.far.ferry()
+    }
+    fn stop_ferry(&mut self) {
+        self.console.far.stop();
+    }
+    fn host_news(&mut self) -> Option<FarNews> {
+        self.console.far.take_news()
+    }
+}
 
 forward!(console: Console {
     &host_form(i: usize) -> Option<HostForm>;

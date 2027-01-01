@@ -702,13 +702,14 @@ strings! {
     eject_head: &'static str = "Eject the card?",
     eject_ask: &'static str = "The music stops, and an open book is closed. Your places are kept.",
     // Why not: see `hand_system::care`.
-    eject_held: [&'static str; 6] = [
+    eject_held: [&'static str; 7] = [
         "A recording is running. Stop it first.",
         "A track is being recorded. End it first.",
         "A file is being copied. Wait until it is there.",
         "A computer is sending a file. Wait until it is there.",
         "An update is being installed. Wait until it is there.",
         "A computer has pressed the keys. Only you can do this, by hand: try again in a minute.",
+        "A file is on its way from or to a host. Wait, or stop it.",
     ],
     eject_busy: &'static str = "The card is busy. Try again in a moment.",
     eject_failed: &'static str = "Not everything could be written. The card is still in use.",
@@ -1261,6 +1262,34 @@ strings! {
     answer: &'static str = "Answer",
     answer_shown: &'static str = "The host lets the answer be shown",
     answer_hidden: &'static str = "The host wants this kept secret",
+
+    // Files of a host
+    far_none: &'static str = "The host gives out no files",
+    download: &'static str = "Download",
+    far_getting: &'static str = "Downloading",
+    far_sending: &'static str = "Uploading",
+    far_got: &'static str = "In Downloads:",
+    far_sent: &'static str = "On the host:",
+    // In the order of `hand_system::far::Why`.
+    far_troubles: [&'static str; 7] = [
+        "It is not on the host any more.",
+        "The host does not allow that.",
+        "The host could not do that.",
+        "The host does not know how to do that.",
+        "The file has changed meanwhile. Begin again.",
+        "Only files can be copied.",
+        "Stopped. Choose it again to go on.",
+    ],
+    far_not_empty: &'static str = "The host deletes a folder only if it is empty.",
+    far_busy: &'static str = "Something else is on its way. Wait, or stop it.",
+    far_bad_name: &'static str = "A name here has no / and no \\",
+    upload: &'static str = "Upload a file",
+    upload_how: &'static str = "Choose Copy for a file here. Then go back and put it there.",
+    delete_far_head: &'static str = "Delete on the host?",
+    delete_far_ask: [&'static str; 2] = ["“", "” goes for good. It cannot be brought back."],
+    replace_far_head: &'static str = "Replace the file?",
+    replace_far_ask: [&'static str; 2] = ["The host has “", "” already. The old one goes for good."],
+    read_again: &'static str = "Read again",
 
     // Tools
     files: &'static str = "Files",

@@ -285,6 +285,7 @@ impl Device for Bare {
                 self.radios[Radio::Wifi as usize].is_some()
             }
             // Without Wi-Fi there is no way to a host, unless it is in here.
+            Feature::App(Id::HostFiles) => self.radios[Radio::Wifi as usize].is_some(),
             Feature::App(Id::Hosts) => self.local_console || self.radios[Radio::Wifi as usize].is_some(),
             Feature::App(_) => true,
             Feature::Flag(_) => true,

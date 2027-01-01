@@ -916,6 +916,43 @@ def old_exchange(c):
     ui.row(c, y + 2, "Do not warn for this host", x0=x + 4, w=w - 8, check=False, rule=False)
 
 
+FAR = [("logs", "folder", ""), ("maps", "folder", ""), ("site", "folder", ""), ("backup.tar", "file", "48 MB"), ("latest.log", "forward", ""), ("north-coast.hmap", "file", "21 MB"), ("notes.txt", "file", "2 kB")]
+
+
+def far(c, sel, left="Download"):
+    ui.title(c, "pi@attic")
+    c.text(8, TOP + 8, "/home/pi", "smallb")
+    c.text(232, TOP + 8, f"{len(FAR)} items", "small", align="r")
+    c.rect(0, TOP + 23, W, 1)
+    for i, (a, ic, s) in enumerate(FAR):
+        ui.row(c, TOP + 24 + i * 30, a, icon=ic, value=s or None, chev=ic == "folder", h=30, sel=i == sel)
+    ui.bar(c, left, "icon:menu")
+
+
+@screen("54-host-files", "The files of a host, over the same SSH. As in Files, one folder at a time; the arrow marks a link.", TOOL)
+def host_files(c):
+    far(c, 3)
+
+
+@screen("54b-host-download", "A file on its way to the card. It is not in Downloads before all of it is there. Stop keeps what has come: the same file again goes on from there.", TOOL)
+def host_download(c):
+    far(c, 3, "Stop")
+    carried(c, "Downloading", "backup.tar", "43 %")
+    c.rect(0, BOT - 23, 240 * 208 // 483, 3)
+
+
+@screen("54c-host-upload", "What was picked up with Copy in Files can be put down on the host.", TOOL)
+def host_upload(c):
+    far(c, 0, "Put here")
+    carried(c, "To copy:", "ferrow.hmap")
+
+
+@screen("54d-host-replace", "The host has a file of that name. Nothing is replaced without this question.", TOOL)
+def host_replace(c):
+    far(c, 0, "Open")
+    ui.dialog(c, "Replace the file?", "The host has “notes.txt” already. The old one goes for good.", [("Cancel", {"default": True}), ("Replace", {})])
+
+
 # -- Reticulum -----------------------------------------------------------------
 def post(c, state, on, server, address, said, by_itself, focus):
     ui.title(c, "Reticulum", back=True)

@@ -6,11 +6,13 @@
 //! passes what arrives to [`Remote::feed`] and sends what is in
 //! [`Remote::outgoing`]. For SSH, [`Remote::exchange`] does all that.
 
+use crate::far::{self, Far};
 use crate::hosts::{Hosts, Saved};
 use crate::ssh::{Answer, Line, Target};
 use core::fmt;
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use hand_apps::services::{Console, Exchange, Host, HostForm, HostState, Link};
+use hand_apps::strings::Strings;
 use hand_term::{
     Cell, CursorLook, F4X8, F6X12, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal, Unit, cells_for,
 };
@@ -113,6 +115,9 @@ pub struct Remote<'m> {
     resized: bool,
     /// Since when a picture is held back, ms.
     held: Option<u64>,
+    /// The connection is for files, and the terminal lends its memory.
+    for_files: bool,
+    pub(crate) far: Far<'m>,
 }
 
 impl<'m> Remote<'m> {
@@ -133,7 +138,15 @@ impl<'m> Remote<'m> {
             answer: Str::new(),
             resized: false,
             held: None,
+            for_files: false,
+            far: Far::default(),
         }
+    }
+
+    /// From now on the files of hosts can be seen, by way of `line`, which
+    /// [`ssh::run`](crate::ssh::run) has too.
+    pub fn set_files(&mut self, line: &'m far::Line) {
+        self.far.set_line(line);
     }
 
     /// Two at most that need no SSH. They stand behind the others.
@@ -177,14 +190,18 @@ impl<'m> Remote<'m> {
                 let known = self.hosts.known(&address, port);
                 let seed = key.and_then(seed);
                 let size = self.console_size();
-                let t = Target { address, port, user, command, known, old_is_fine, size };
+                let files = self.for_files;
+                let t = Target { address, port, user, command, known, old_is_fine, size, files };
                 line.open(t, seed.as_deref());
             }
             Some(Wish::Answer) => self.answer(|a| line.answer(a)),
             Some(w) => line.wish(w),
             None => {}
         }
-        if self.waiting > 0 {
+        if self.for_files {
+            // No shell is there that could take it.
+            self.sent(usize::MAX);
+        } else if self.waiting > 0 {
             let n = line.typed(self.outgoing());
             self.sent(n);
         }
@@ -213,9 +230,52 @@ impl<'m> Remote<'m> {
     pub fn forget(&mut self) {
         self.sent(usize::MAX);
         self.answer.wipe();
-        self.term.wipe();
+        self.clear();
         self.link = Link::Closed(Str::new());
         (self.wish, self.resized) = (None, false);
+    }
+
+    /// Nothing of the host stays.
+    fn clear(&mut self) {
+        self.term.wipe();
+        self.far.clear();
+    }
+
+    /// The same as [`exchange`](Self::exchange) for the files of the host, and
+    /// right after it. `card`: there is one.
+    pub(crate) fn exchange_files(&mut self, card: bool, words: &Strings) -> bool {
+        let open = self.for_files && self.link == Link::Open;
+        // Otherwise it is the terminal's.
+        let room = if self.for_files { self.term.lend_history() } else { &mut [] };
+        self.far.exchange(open, room, card, words)
+    }
+
+    /// The memory where the names of the files lie, for what [`Far`] is asked.
+    pub(crate) fn room(&self) -> &[u8] {
+        if self.for_files { self.term.lent_history() } else { &[] }
+    }
+
+    pub(crate) fn files(&mut self) -> (&mut Far<'m>, &[u8]) {
+        (&mut self.far, if self.for_files { self.term.lent_history() } else { &[] })
+    }
+
+    fn go(&mut self, i: usize, for_files: bool) {
+        if self.host(i).is_some() {
+            // Nothing of the last host stays, not even what was typed there.
+            self.clear();
+            (self.host, self.for_files) = (i, for_files);
+            self.start();
+        }
+    }
+
+    pub(crate) fn open_files(&mut self, i: usize) {
+        if self.hosts.get(i).is_some() {
+            self.go(i, true);
+        }
+    }
+
+    pub(crate) fn is_for_files(&self) -> bool {
+        self.for_files
     }
 
     pub fn take_wish(&mut self) -> Option<Wish> {
@@ -417,11 +477,13 @@ impl Console for Remote<'_> {
     }
     fn reconnect(&mut self) {
         if self.host(self.host).is_some() {
-            // Out of an editor that is gone, and to a line of its own; what
-            // was read before stays.
-            self.term.feed(b"\x1b[?1049l\x1b[!p\r\n");
-            self.term.clear_replies();
-            self.term.view_end();
+            if !self.for_files {
+                // Out of an editor that is gone, and to a line of its own; what
+                // was read before stays.
+                self.term.feed(b"\x1b[?1049l\x1b[!p\r\n");
+                self.term.clear_replies();
+                self.term.view_end();
+            }
             self.start();
         }
     }
@@ -462,12 +524,7 @@ impl Console for Remote<'_> {
         }
     }
     fn connect(&mut self, i: usize) {
-        if self.host(i).is_some() {
-            // Nothing of the last host stays, not even what was typed there.
-            self.term.wipe();
-            self.host = i;
-            self.start();
-        }
+        self.go(i, false);
     }
     fn link(&self) -> Link {
         self.link
@@ -507,7 +564,7 @@ impl Console for Remote<'_> {
     fn disconnect(&mut self) {
         if self.link == Link::Open {
             // Nobody comes back to it: the next connection begins empty.
-            self.term.wipe();
+            self.clear();
         }
         // It may not have been read yet, and now nobody will.
         self.answer.wipe();

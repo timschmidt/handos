@@ -1,12 +1,17 @@
 //! SSH servers for the tests, and the simulator in front of them.
 #![allow(dead_code, reason = "each test file uses some of it")]
 
+use hand_apps::Id;
 use hand_apps::services::*;
 use hand_sim::machine::{Real, Sim};
 use hand_sim::script;
 use hand_ui::Key;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// A folder of its own for each test, deleted at its end.
@@ -84,6 +89,53 @@ pub fn openssh_with(dir: &Path, port: u16, host_key: &str, user: &str, more: &st
     let mut c = Command::new("/usr/sbin/sshd");
     c.arg("-D").arg("-f").arg(dir.join("config")).arg("-E").arg(dir.join("log"));
     serve(c, port)
+}
+
+pub fn python(dir: &Path, port: u16, mode: &str) -> Server {
+    let mut c = Command::new("python3");
+    c.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/server.py"))
+        .arg(port.to_string())
+        .arg(dir.join("host"))
+        .arg(mode);
+    serve(c, port)
+}
+
+/// A line to `port` that goes dead when it is cut: it takes everything and
+/// carries nothing. Dropping that breaks it.
+pub fn cuttable(port: u16) -> (u16, Arc<AtomicBool>) {
+    let (listener, cut) = (TcpListener::bind("127.0.0.1:0").unwrap(), Arc::new(AtomicBool::new(false)));
+    let (own, dead) = (listener.local_addr().unwrap().port(), cut.clone());
+    std::thread::spawn(move || pass(&listener, port, &dead));
+    (own, cut)
+}
+
+/// Hands on one connection to `port`, until it is cut.
+pub fn pass(listener: &TcpListener, port: u16, dead: &Arc<AtomicBool>) {
+    let near = listener.accept().unwrap().0;
+    let far = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    for (mut from, mut to) in [(near.try_clone().unwrap(), far.try_clone().unwrap()), (far, near)] {
+        let dead = dead.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0; 4096];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                if dead.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(300));
+                    break;
+                }
+                if to.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+            }
+            _ = to.shutdown(std::net::Shutdown::Both);
+            _ = from.shutdown(std::net::Shutdown::Both);
+        });
+    }
+}
+
+/// Goes on although the exchange of keys is an old one, as that of `python` is.
+pub fn accept_old(s: &mut Sim<Real>) {
+    until(s, "warning", |s| s.stage.sys.link() == Link::OldExchange && s.stage.shell.sheet() == Some(Id::HostAsks));
+    play(s, "wait 200; key right; key enter");
 }
 
 pub fn play(s: &mut Sim<Real>, script: &str) {

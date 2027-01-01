@@ -3,6 +3,7 @@
 //! device before the real services exist.
 
 mod comms;
+mod far;
 pub(crate) mod games;
 mod media;
 mod nav;
@@ -82,6 +83,7 @@ pub struct Fake {
     /// Hosts that were changed or added.
     pub hosts: [Option<HostForm>; 8],
     trashed_host: Option<usize>,
+    pub far: far::Far,
     notes: [Option<Note>; NOTES],
     pub pim: pim::Pim,
     pub comms: comms::Comms,
@@ -267,6 +269,7 @@ impl Fake {
             marked: None,
             hosts: HOSTS.map(|h| h.map(form)),
             trashed_host: None,
+            far: far::Far::new(),
             notes,
             pim: pim::Pim::new(),
             comms: comms::Comms::new(),
@@ -721,6 +724,7 @@ impl Console for Fake {
     fn connect(&mut self, i: usize) {
         let Some(h) = self.host(i) else { return };
         self.host = h.name;
+        self.far.is_shell();
         self.link = match h.state {
             HostState::New => {
                 Link::NewKey { kind: "ED25519".into(), print: "q7Yw2mXc0PZ5tB9dLkVhR1sGf8uNa3JeTi6WoQx4EbK".into() }

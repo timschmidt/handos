@@ -4,6 +4,11 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **Files of a host, by SFTP.** In the list of hosts, `sym` `F`. Browse, download to the card, upload what was copied in Files, new folder, rename, delete after a question. Guide: [Files of a host](guide/tools.md#files-of-a-host).
+  - A file that comes is made in `/.handos/host` and moved to `Downloads` when it is whole; one that goes is `.NAME.handos-part` on the host until then. A note on the card says which one it is, with size and time, and the last 512 bytes are compared before it goes on. Only the last unfinished one is kept.
+  - In pieces of 4 KB, by the interface's own steps on the card, as with maps. No file is in memory. The list of a folder lies where the terminal has its scrollback, as there is no shell meanwhile: some 2,000 names of 20 letters, and it says if there are more.
+  - Against OpenSSH 10.0 in the simulator, with keys and with fingers: a line that breaks in the middle and goes on, a file that is another one by now, a name that no card can have, the lock, a server without files. The battery taken out at each moment of a download, and at each single write on exFAT and FAT16: never half a file under the name.
+  - 9 KB more PSRAM by the sizes of the types. Not tried on the unit, so its speed is not known.
 - **A VPN is set up in Settings alone, with the words of OpenWrt.** Guide: [VPN](guide/vpn.md).
   - Settings, VPN. **From card…** lists the `.conf` files that lie in no folder or one deep, so nobody needs the Files app, also to put another tunnel in place of the one that is there.
   - **By hand…** has two tabs, Interface and Peer, with the fields of OpenWrt's page under the same names. New are the private key, for whoever got one from the server's owner, and the MTU. If a field is wrong, its tab opens.

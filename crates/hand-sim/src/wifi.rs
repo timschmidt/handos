@@ -27,7 +27,7 @@ use hand_system::sockets::{self, PATIENCE, serve};
 use hand_system::tunnel::{self, Pipe, Port, Room, Ways};
 use hand_system::vpn::line::Line;
 use hand_system::wire::Wire;
-use hand_system::{nets, ssh};
+use hand_system::{far, nets, ssh};
 use hand_wg::tunnel::{BEFORE, ROOM, Stamps};
 use hand_wg::{Conf, Endpoint, Heard, Ip, Net, Tunnel, addresses, public_key};
 use std::cell::{Cell, RefCell};
@@ -351,6 +351,7 @@ pub struct Wifi {
     pub ways: Ways<'static, Raw>,
     nets: &'static nets::Line<Raw>,
     ssh: &'static ssh::Line<Raw>,
+    files: &'static far::Line,
     world: Rc<World>,
     link: Rc<Cell<bool>>,
     runtime: Runtime,
@@ -417,11 +418,12 @@ impl Wifi {
         let ways = Ways { near, far, line, open };
         let nets: &nets::Line<Raw> = stay(nets::Line::new());
         let ssh: &ssh::Line<Raw> = stay(ssh::Line::default());
+        let files: &far::Line = stay(far::Line::new());
         let device = async move {
             let (wire, mut buffers) = (Box::new(Wire::<Raw>::new()), Box::new(ssh::Buffers::NEW));
             let (mut room, mut sockets) = (Box::new(Room::new()), Box::<sockets::Buffers>::default());
             let (mut dial, mut dice) = (wire.far(), Dice);
-            let terminal = ssh::run(ssh, &mut dial, &Now, &mut dice, &mut buffers, &hand_apps::strings::EN);
+            let terminal = ssh::run(ssh, files, &mut dial, &Now, &mut dice, &mut buffers, &hand_apps::strings::EN);
             join5(
                 join(wifi.run(), tunnelled.run()),
                 online.follow(near, async |_| {}),
@@ -454,7 +456,7 @@ impl Wifi {
         let task = Box::pin(async move {
             join(join(device, outside), radio_task(nets, online, &at.0, &at.1)).await;
         });
-        Ok(Self { ways, nets, ssh, world, link, runtime, task })
+        Ok(Self { ways, nets, ssh, files, world, link, runtime, task })
     }
 
     /// The tunnel's server is reached, or not.
@@ -496,6 +498,7 @@ impl Wifi {
     /// the tasks may work. True if there is something new to see.
     pub fn carry(&mut self, sys: &mut Real<impl Outside>) -> bool {
         let mut news = false;
+        sys.console.set_files(self.files);
         for i in 0..2 {
             // Somebody always looks at the list.
             news |= sys.exchange_nets(self.nets, true);

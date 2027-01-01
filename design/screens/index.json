@@ -763,6 +763,34 @@
   "grey": false
  },
  {
+  "id": "54-host-files",
+  "group": "Tools",
+  "note": "The files of a host, over the same SSH. As in Files, one folder at a time; the arrow marks a link.",
+  "black": 0.16,
+  "grey": false
+ },
+ {
+  "id": "54b-host-download",
+  "group": "Tools",
+  "note": "A file on its way to the card. It is not in Downloads before all of it is there. Stop keeps what has come: the same file again goes on from there.",
+  "black": 0.169,
+  "grey": false
+ },
+ {
+  "id": "54c-host-upload",
+  "group": "Tools",
+  "note": "What was picked up with Copy in Files can be put down on the host.",
+  "black": 0.171,
+  "grey": false
+ },
+ {
+  "id": "54d-host-replace",
+  "group": "Tools",
+  "note": "The host has a file of that name. Nothing is replaced without this question.",
+  "black": 0.205,
+  "grey": false
+ },
+ {
   "id": "60-calculator",
   "group": "Tools",
   "note": "Calculator. The physical keys do the typing, so the screen keeps the tape and the functions.",
