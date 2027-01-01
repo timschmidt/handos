@@ -10,7 +10,8 @@ use crate::organiser::Organiser;
 use embassy_sync::blocking_mutex::raw::RawMutex;
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::{
-    self, DateTime, Flag, LatLon, Lock, Maps as _, Moment, Permission, Pin, Pref, Radio, Report, Sense, Services, World,
+    self, AppAsk, DateTime, Flag, LatLon, Lock, Maps as _, Moment, Permission, Pin, Pref, Radio, Report, Sense,
+    Services, World,
 };
 use hand_apps::strings::Strings;
 use hand_apps::{Id, app_by_name};
@@ -21,7 +22,6 @@ use hand_rune_abi::msg::{Compiled, Problem, Trouble};
 use hand_rune_abi::page::Place;
 use hand_ui::{Str, text};
 
-const NOT_YET: &str = "This HandOS cannot do this yet";
 /// `gps::here` may take a minute under the open sky.
 const SEARCH_MS: u64 = 120_000;
 
@@ -255,6 +255,7 @@ fn can(call: Call, wakes: bool) -> bool {
     match call {
         // Without a screen nobody is there to answer, and nothing jumps up.
         UiAsk | UiInput | MapShow | NavApp => !wakes,
+        FilesOpen | FilesSave | FilesFolder | FilesRead | MicRecord | MessagesWrite => !wakes,
         // Of all that takes long, only these are there.
         c => matches!(c, GpsHere | HttpGet | HttpPost | Permit) || !c.waits(),
     }
@@ -281,6 +282,7 @@ impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
     }
     fn ended(&mut self, origin: Origin) {
         self.side.later = [None; super::LATER];
+        self.side.asks.end();
         if origin == Origin::Foreign && !self.wakes {
             self.side.empty_clip();
         }
@@ -380,7 +382,12 @@ impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
     }
     fn keep(&mut self, state: &[u8]) {
         if self.shelf.get(self.id).is_some() && !self.side.cleared {
-            self.side.set_state(self.id, state, self.ms);
+            if self.side.asks.lent {
+                // There is something else in the buffer.
+                self.shelf.put_state(self.around.organiser, self.id, state);
+            } else {
+                self.side.set_state(self.id, state, self.ms);
+            }
         }
     }
 
@@ -445,6 +452,9 @@ impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
         }
     }
     fn play(&mut self, name: &str) -> Result<(), Sentence> {
+        if let Some(done) = self.play_recording(name, self.may_sound()) {
+            return done.map_err(Into::into);
+        }
         let part = self.shelf.file(self.reads, name).ok_or("There is no such sound")?;
         if self.may_sound() {
             self.side.order(Order::Play { program: part.owner, name: part.name });
@@ -483,10 +493,16 @@ impl<F: NorFlash, R: Rest> Services for Hand<'_, '_, F, R> {
 
     fn begin(&mut self, number: u32, what: Later<'_>) {
         let wish = match what {
-            Later::Position => Wish::Place { since: self.ms },
-            Later::Fetch { url, body } => self.side.web.add(url, body),
-            _ => Wish::Refused(NOT_YET),
+            Later::Position => Some(Wish::Place { since: self.ms }),
+            Later::Fetch { url, body } => Some(self.side.web.add(url, body)),
+            Later::ReadFile { name } => self.read_chosen(number, name),
+            Later::OpenFile => self.ask(number, AppAsk::File, ""),
+            Later::OpenFolder => self.ask(number, AppAsk::Folder, ""),
+            Later::SaveFile { name, text } => self.ask(number, AppAsk::Save(name.into()), text),
+            Later::Record { seconds } => self.ask(number, AppAsk::Sound(seconds), ""),
+            Later::WriteMessage { to, text } => self.ask(number, AppAsk::Message(to.into()), text),
         };
+        let Some(wish) = wish else { return };
         // One that waits for more than this at once waits until it is closed.
         if let Some(free) = self.side.later.iter_mut().find(|l| l.is_none_or(|l| l.0 == number)) {
             *free = Some((number, wish));

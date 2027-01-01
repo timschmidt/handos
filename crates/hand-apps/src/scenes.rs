@@ -8,11 +8,11 @@
 use crate::fake::{Fake, exchange::FILE as IMPORT};
 use crate::screen::Notice;
 use crate::services::{
-    Age, Agenda, AreaPlan, Back, BackupState, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection,
-    Console as _, Cycle, Delivery, Drawer, Errand, ExchangeState, FarFiles, FarNews, Field, Finding, Fresh, Health,
-    Incoming, Intake, KeyboardStep, KeyboardTrouble, Lent, Look, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post,
-    Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape,
-    Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
+    Age, Agenda, AppAsk, AreaPlan, Back, BackupState, Bench, CalcState, CardFault, CardUse, Change, Changes,
+    Collection, Console as _, Cycle, Delivery, Drawer, Errand, ExchangeState, FarFiles, FarNews, Field, Finding, Fresh,
+    Health, Incoming, Intake, KeyboardStep, KeyboardTrouble, Lent, Look, Maps, Modem, Moment, Offer, Outgoing, Pairing,
+    Post, Pref, Receiving, Record, Records, Repeat, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System,
+    Tape, Test, Tested, Times, Trip, Trouble, Until, UpdateState, Verdict, VpnFile, VpnWay, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -51,7 +51,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 295] = [
+pub static SCENES: [(&str, Scene); 299] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -1198,7 +1198,25 @@ pub static SCENES: [(&str, Scene); 295] = [
         s.sys.rune.arriving = crate::services::Arriving::Refused(crate::strings::EN.bad_app[3]);
         s.open(Id::Received, 0);
     }),
+    ("r27-app-file", |s| asks(s, AppAsk::File)),
+    ("r27b-app-saves", |s| asks(s, AppAsk::Save("habits.csv".into()))),
+    ("r28-app-records", |s| {
+        s.sys.media.record();
+        asks(s, AppAsk::Sound(600));
+    }),
+    ("r29-app-message", |s| {
+        s.sys.rune.words = "I have walked 6 days in a row.".into();
+        asks(s, AppAsk::Message("Sam Bright".into()));
+    }),
 ];
+
+/// Habits wants something of its owner.
+fn asks(s: &mut Stage, what: AppAsk) {
+    s.open(Id::RuneApp, 1);
+    s.keys(&[Key::Down, Key::Down]);
+    s.sys.rune.ask = Some(what);
+    s.settle();
+}
 
 impl Stage {
     #[must_use]

@@ -136,6 +136,12 @@ impl<'a> Record<'a> {
 pub enum Later<'a> {
     /// The owner chooses a file.
     OpenFile,
+    /// The owner chooses a folder.
+    OpenFolder,
+    /// A file of the folder that the owner chose last in this run.
+    ReadFile {
+        name: &'a str,
+    },
     SaveFile {
         name: &'a str,
         text: &'a str,
@@ -168,9 +174,14 @@ pub enum Answer<'a> {
         name: &'a str,
         text: &'a str,
     },
+    /// The names of its files, one to a line.
+    Folder {
+        name: &'a str,
+        files: &'a str,
+    },
     Place(Place),
-    /// The name of the recording.
-    Recorded(&'a str),
+    /// What is in a file, or the name of a recording.
+    Text(&'a str),
     Fetched {
         status: u16,
         text: &'a str,
@@ -515,6 +526,12 @@ impl<'b> Session<'b> {
         let Some(q) = self.take_question() else { return };
         if let Asked::Permit { permission, what } = &q.what {
             s.allow(*permission, what, yes);
+            // Another handler may have asked for the same meanwhile.
+            for i in 0..self.questions.len() {
+                if let Some(same) = self.questions[i].take_if(|o| o.what == q.what) {
+                    self.reply(same.number, |w| _ = w.item(Item::Ok).item(Item::Bool(yes)));
+                }
+            }
         }
         self.reply(q.number, |w| _ = w.item(Item::Ok).item(Item::Bool(yes)));
     }
@@ -550,7 +567,14 @@ impl<'b> Session<'b> {
                     w.item(Ok).item(Some).item(Record(2)).pair("name", Text(name)).pair("text", Text(text))
                 }
                 Answer::Place(p) => write_place(w.item(Ok), p),
-                Answer::Recorded(name) => w.item(Ok).item(Text(name)),
+                Answer::Folder { name, files } => {
+                    w.item(Ok).item(Some).item(Record(2)).pair("name", Text(name));
+                    let all = || files.split('\n').filter(|f| !f.is_empty());
+                    w.text("files").item(Item::List(all().count().min(usize::from(u16::MAX)) as u16));
+                    all().for_each(|f| _ = w.item(Text(f)));
+                    w
+                }
+                Answer::Text(t) => w.item(Ok).item(Text(t)),
                 Answer::Fetched { status, text } => {
                     w.item(Ok).item(Record(2)).pair("status", Int(status.into())).pair("text", Text(text))
                 }
@@ -998,6 +1022,8 @@ impl<'b> Session<'b> {
             }
             Call::Permit => return self.permit(number, r, s),
             Call::FilesOpen => s.begin(number, Later::OpenFile),
+            Call::FilesFolder => s.begin(number, Later::OpenFolder),
+            Call::FilesRead => s.begin(number, Later::ReadFile { name: r.string()? }),
             Call::FilesSave => s.begin(number, Later::SaveFile { name: r.string()?, text: r.string()? }),
             Call::GpsHere => s.begin(number, Later::Position),
             Call::MicRecord => s.begin(number, Later::Record { seconds: r.int()?.clamp(1, 600) as u32 }),
@@ -1287,6 +1313,40 @@ mod tests {
         let asked = yes.looked_up.borrow();
         assert!(asked.len() == 3 && asked.iter().all(|a| *a == (Permission::Http, "example.org".into())), "{asked:?}");
         assert_eq!(yes.begun, [good, good]);
+    }
+
+    /// A Rune of 3.3 does not know that choosing a file and writing a message
+    /// need a permission: it asks for none, and nothing begins. What neither
+    /// side knows is refused too.
+    #[test]
+    fn an_older_rune_is_refused_what_needs_the_owner() {
+        let words: Vec<AtomicU32> = (0..crate::link::words(4096)).map(|_| AtomicU32::new(0)).collect();
+        let mut b = [std::vec![0; BUFFER], std::vec![0; BUFFER], std::vec![0; BUFFER]];
+        let [inbox, page, rune_buf] = &mut b;
+        let mut s = Session::new(Link::create(&words).unwrap(), inbox, page);
+        let rune = Link::join(&words).unwrap();
+        let mut yes = Yes::default();
+        // What that Rune has found in the program.
+        let uses = Permissions::default().with(Permission::Http);
+        s.start(&usual(Purpose::Open), uses, Origin::Own, &mut yes).unwrap();
+        assert_eq!(rune.receive(rune_buf).unwrap().unwrap().0, to_rune::RUN);
+        for (function, args, why) in
+            [(40, 0, REFUSED), (41, 2, REFUSED), (90, 2, REFUSED), (44, 0, "This HandOS does not have that function")]
+        {
+            let mut out = [0; 100];
+            let mut w = Writer::new(&mut out);
+            CallHead { run: 1, number: 7, function, args }.write(&mut w);
+            for _ in 0..args {
+                w.item(Item::Text("a"));
+            }
+            rune.send(from_rune::CALL, &[w.done().unwrap()]).unwrap();
+            s.poll(&mut yes, 0);
+            let (_, n) = rune.receive(rune_buf).unwrap().unwrap();
+            let r = &mut Reader::new(&rune_buf[..n]);
+            assert_eq!((r.u32(), r.u32(), r.item()), (Some(1), Some(7), Some(Item::Err)), "{function}");
+            assert_eq!(r.string(), Some(why), "{function}");
+        }
+        assert!(yes.looked_up.borrow().is_empty() && yes.begun.is_empty());
     }
 
     /// An answer waits while Rune has not read enough, and then goes as a whole;

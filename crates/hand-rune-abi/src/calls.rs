@@ -26,10 +26,14 @@ pub enum Permission {
     Clip,
     /// Run by itself at a set time.
     Wake,
+    /// Files of the card that the owner chooses, each time.
+    Files,
+    /// Write a message for the owner to send.
+    Messages,
 }
 
 impl Permission {
-    pub const ALL: [Self; 14] = {
+    pub const ALL: [Self; 16] = {
         use Permission::*;
         [
             CalendarRead,
@@ -46,6 +50,8 @@ impl Permission {
             Mic,
             Clip,
             Wake,
+            Files,
+            Messages,
         ]
     };
 
@@ -68,6 +74,8 @@ impl Permission {
             Mic => "mic",
             Clip => "clip",
             Wake => "wake",
+            Files => "files",
+            Messages => "messages",
         }
     }
 
@@ -203,8 +211,12 @@ calls! {
     34 StoreRead;
     35 StoreWrite;
 
-    40 FilesOpen waits true;
-    41 FilesSave waits true;
+    // The owner chooses, on a sheet of HandOS's own.
+    40 FilesOpen asks Files waits true;
+    41 FilesSave asks Files waits true;
+    42 FilesFolder asks Files waits true;
+    // From the folder that was chosen last.
+    43 FilesRead asks Files waits true;
 
     50 ClockDate;
     51 ClockAlarm;
@@ -228,7 +240,7 @@ calls! {
     80 HttpGet asks Http waits true;
     81 HttpPost asks Http waits true;
 
-    90 MessagesWrite waits true;
+    90 MessagesWrite asks Messages waits true;
 
     100 UiAsk waits true;
     101 UiInput waits true;

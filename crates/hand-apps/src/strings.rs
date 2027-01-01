@@ -2014,10 +2014,11 @@ strings! {
     create: &'static str = "Create",
     samples: &'static str = "Samples",
     // In the order of `hand_samples::SAMPLES`.
-    sample_about: [&'static str; 5] = [
+    sample_about: [&'static str; 6] = [
         "Divides a bill",
         "Ticks for every day, and for how long",
         "From a server that you choose",
+        "CSV files of the card, row by row",
         "How far, how long and how fast",
         "A game: find the fields without one",
     ],
@@ -2049,9 +2050,9 @@ strings! {
     find_replace: &'static str = "Find, replace…",
     go_to_function: &'static str = "Go to function…",
     go_to: &'static str = "Go to",
-    look_up_word: &'static str = "Look up word",
     replaced: &'static str = "replaced",
     go_to_number: &'static str = "A number leads to that line",
+    look_up_word: &'static str = "Look up word",
     tidy: &'static str = "Tidy",
     sideways: &'static str = "Sideways",
     make_it_mine: &'static str = "Make it mine",
@@ -2122,7 +2123,7 @@ strings! {
     remove: &'static str = "Remove…",
     send_to: &'static str = "Send…",
     // By `Permission`: what the app may do, and how far that goes.
-    may: [(&'static str, &'static str); 14] = [
+    may: [(&'static str, &'static str); 16] = [
         ("Read your calendar", "Not private events"),
         ("Change your calendar", "Add, change and delete events"),
         ("Read your contacts", "Not private ones"),
@@ -2137,13 +2138,26 @@ strings! {
         ("Listen", "Microphone, while it is open"),
         ("Read the clipboard", "What you copied last"),
         ("Run by itself", "At a time that it sets"),
+        ("Ask for files", "It gets only what you choose"),
+        ("Write messages", "Only you can send them"),
     ],
     // What it could pass on, if it may use the network as well.
-    may_tell: [&'static str; 14] = [
+    may_tell: [&'static str; 16] = [
         "your calendar", "", "your contacts", "", "your tasks", "", "your notes", "", "private records",
         "where you are", "", "what it hears", "what you copied",
-        "",
+        "", "the files you choose", "",
     ],
+    // What it asks on a sheet, behind the app's name: for a file, for a folder,
+    // to save, while it records, with a message.
+    app_asks: [&'static str; 5] = ["wants a file", "wants a folder", "saves a file", "records", "writes a message"],
+    use_word: &'static str = "Use",
+    use_folder: &'static str = "Use this folder",
+    save_here: &'static str = "Save here",
+    no_text_file: &'static str = "This is not a text",
+    large_text: &'static str = "It is larger than 32 KB",
+    records_why: &'static str = "It ends when you leave the app. Afterwards it is in Recorder too.",
+    to_whom: &'static str = "To",
+    own_draft: &'static str = "You have begun a message there. Send or delete it first.",
     used: &'static str = "used",
     not_asked_yet: &'static str = "not asked yet",
     each_host_asks: &'static str = "You are asked for each host",
@@ -2153,6 +2167,8 @@ strings! {
     same_name: &'static str = "You have an app of this name",
     more_things: &'static str = "more",
     together: &'static str = "Together: it could tell",
+    // The same if it may write messages.
+    goes_by_you: &'static str = "It cannot use the network. A message that it writes goes only if you send it.",
     stays_here: &'static str = "It cannot use the network: what it learns stays here.",
     talks_only_to: &'static str = "It can talk to nobody but",
     talks_to: &'static str = "It can talk to",

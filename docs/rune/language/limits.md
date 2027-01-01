@@ -41,4 +41,11 @@ println!("{}", days.len());
 ## The web
 - 8 KB to send with [http::post](http::post)
 - 3 requests at the same time
+
+## Files, sound and messages
+- 32 KB in a [file](files::open) of the card, and only text
+- 200 names from a [folder](files::folder)
+- 10 minutes in a [recording](mic::record)
+- 4 KB in a [message](messages::write); the way that it goes may allow less, and then the owner shortens it
+- one of these at a time
 See: app, store, ui

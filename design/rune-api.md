@@ -182,7 +182,8 @@ An argument called `title`, `text`, `label`, `name`, `key`, `question`, `verb` o
 |---|---|
 | `store::get(name)`, `store::set(name, value)`, `store::remove(name)`, `store::names()` | Plain data beside the state, for what is large. `get` gives an `Option` |
 | `store::read(name)`, `store::write(name, text)` | Text files in the app's own folder |
-| `files::open()`, `files::save(name, text)` | *waits.* Any other file, chosen by the owner. `open` gives `#{ name, text }` |
+| `files::open()`, `files::save(name, text)` | *waits, asks.* Any other file, chosen by the owner. `open` gives `#{ name, text }` |
+| `files::folder()`, `files::read(name)` | *waits, asks.* A folder, chosen by the owner, as `#{ name, files }`; then the files in it, until the app ends |
 
 ### clock
 
@@ -232,7 +233,7 @@ Private records are left out unless the owner allows them and the device is unlo
 |---|---|
 | `http::get(url)`, `http::post(url, body)` | *waits, asks for the host.* `#{ status, text }`; https only |
 | `http::json(url)` | *waits, asks.* The answer as lists and objects |
-| `messages::write(to, text)` | *waits.* Opens the message ready to send. The owner presses Send. True if it was sent |
+| `messages::write(to, text)` | *waits, asks.* Opens the message ready to send. The owner presses Send. True if it was sent |
 
 There are no functions for the vault, keys, raw radio, the charger or the firmware.
 
@@ -247,6 +248,8 @@ Nobody writes a list of permissions. HandOS reads from the compiled program whic
 | gps | "know where you are" |
 | http | "send and receive data with *api.example.org*" |
 | mic | "record sound" |
+| files | "ask for files of the card" |
+| messages | "write messages for you to send" |
 | clip | "read what you copied" |
 | wake | "run by itself at set times" |
 

@@ -323,7 +323,7 @@ def dialog(c, head, body, buttons, icon=None, y=None, extra=0, w=216, by_app=Fal
         c.text(tx, y + 33 + 16 * i, ln)
     bx = x + w - 12
     for lab, o in reversed(buttons):
-        bw = max(56, F["ui"].width(lab) + 20)
+        bw = max(56, F["ui"].width(lab) + 20 + (20 if o.get("icon") else 0))
         button(c, bx - bw, y + h - 36, bw, lab, **o)
         bx -= bw + 10
     return x, y + 33 + 16 * len(lines), w

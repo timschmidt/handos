@@ -343,7 +343,7 @@ pub async fn run() {
             });
             let now = (shell.screen(), shell.sheet());
             OPEN.lock(|o| o.set(now));
-            sys.look_at(now.0);
+            sys.look_at(shell.front());
             light_up(shell, sys, false);
             laps.end(Part::Draw);
             // One picture ahead of the panel is enough.

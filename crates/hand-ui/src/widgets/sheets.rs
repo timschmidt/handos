@@ -111,7 +111,7 @@ impl Ui<'_> {
 
     /// The buttons below `room`, and the one that is used.
     fn dialog_buttons(&mut self, room: Rect, buttons: &[Button<'_>]) -> Option<usize> {
-        let width = |b: &Button<'_>, large| (b.large(large).label_width() + 20).max(56);
+        let width = |b: &Button<'_>, large| (b.large(large).content() + 20).max(56);
         let all = buttons.iter().map(|b| width(b, true) + 10).sum::<i32>();
         let large = self.c.is_large() && all <= room.w - 14;
         let (mut x, mut used) = (room.right() - 12, None);
