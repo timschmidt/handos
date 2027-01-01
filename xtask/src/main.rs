@@ -5,6 +5,7 @@ mod install_page;
 mod licences;
 mod maps;
 mod reference;
+mod samples;
 mod sign;
 mod site;
 mod soak;
@@ -40,6 +41,7 @@ cargo xtask reference [--check]       make the reference for the device from doc
 cargo xtask reference examples [PAGE] run its examples with the real Rune (needs Rust 1.100)
 cargo xtask reference rune            take the documentation of the standard functions
                                       out of Rune again (needs Rust 1.100)
+cargo xtask samples [--check]         pack the apps in apps/ for the firmware
 cargo xtask install-page [--release FILE.hup]
                                       build the program of the page Install into target/site,
                                       with a release that is signed by the key in HANDOS_KEY
@@ -78,6 +80,7 @@ fn main() -> anyhow::Result<()> {
         Some((&"maps", rest)) => maps::run(rest),
         Some((&"licences", rest)) => licences::run(rest),
         Some((&"reference", rest)) => reference::run(rest),
+        Some((&"samples", rest)) => samples::run(rest),
         Some((&"sign", rest)) => sign::run(rest),
         Some((&"web", rest)) => web::run_command(rest),
         Some((&"zones", rest)) => zones::run(rest),

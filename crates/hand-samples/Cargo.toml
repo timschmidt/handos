@@ -1,0 +1,15 @@
+[package]
+name = "hand-samples"
+description = "The sample apps in Rune that the firmware brings, packed"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# Its unpacker.
+hand-books = { path = "../hand-books" }
+
+[lints]
+workspace = true

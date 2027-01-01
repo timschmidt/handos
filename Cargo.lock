@@ -1546,6 +1546,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-samples"
+version = "0.1.0"
+dependencies = [
+ "hand-books",
+]
+
+[[package]]
 name = "hand-settings"
 version = "0.1.0"
 dependencies = [
