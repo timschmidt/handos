@@ -4,8 +4,8 @@
 use super::Id;
 use super::pin::what;
 use crate::screen::{Cx, Gone, Message, Nav, Notice, Question, Reply, Resume, Screen};
-use crate::services::{Feature, HostForm, HostState, Link, Lock, SESSIONS, SessionRow};
-use hand_ui::font::{SMALL, SMALL_BOLD, TERM6};
+use crate::services::{COLUMNS, Feature, HostForm, HostState, Link, Lock, SESSIONS, SessionRow};
+use hand_ui::font::{SMALL, SMALL_BOLD, TERM6, UI};
 use hand_ui::tokens::layout::ROW;
 use hand_ui::{
     Button, CONTENT, Dialog, Dir, Edit, Gesture, Ink, Input, Key, ListEvent, ListState, Menu, Mode, Rect, Row, SCREEN,
@@ -67,7 +67,6 @@ fn open_host(cx: &mut Cx<'_>, i: usize, files: bool) -> bool {
 pub enum Way {
     Again = 1,
     Shell,
-    Files,
 }
 
 /// What both pages of a session do about it and the others.
@@ -82,7 +81,7 @@ pub struct Watch {
 mod command {
     pub const SWITCH: u16 = 100;
     pub const SHELL: u16 = 101;
-    pub const FILES: u16 = 102;
+    pub const SNIPPETS: u16 = 102;
     pub const AGAIN: u16 = 103;
     pub const HOSTS: u16 = 104;
     pub const CLOSE: u16 = 105;
@@ -99,7 +98,7 @@ impl Watch {
 
     pub fn restore(cx: &mut Cx<'_>, saved: u32) -> Self {
         let mut me = Self::begin(cx);
-        let way = [Way::Again, Way::Shell, Way::Files].into_iter().find(|w| *w as u32 == saved);
+        let way = [Way::Again, Way::Shell].into_iter().find(|w| *w as u32 == saved);
         if let Some(way) = way.filter(|_| cx.sys.is_open(Lock::Vault)) {
             me.start(cx, way);
         }
@@ -113,7 +112,7 @@ impl Watch {
                 cx.sys.reconnect();
                 true
             }
-            (_, Some(i)) => open_host(cx, i, way == Way::Files),
+            (Way::Shell, Some(i)) => open_host(cx, i, false),
         };
         self.told &= !done;
     }
@@ -158,13 +157,12 @@ impl Watch {
             }
             None => {}
         }
-        let is_ssh = cx.sys.host_in_use().is_some_and(|i| cx.sys.host_form(i).is_some());
-        if is_ssh && !cx.sys.is_for_files() && cx.sys.built(Feature::App(Id::HostFiles)) {
-            m.item(s.files, 'F', command::FILES);
-        }
-        // Files have a full menu of their own.
-        if is_ssh && !(cx.sys.is_for_files() && other.is_some()) {
-            m.item(s.new_session, 'L', command::SHELL);
+        if cx.sys.is_for_files() {
+            if other.is_none() {
+                m.item(s.new_session, 'L', command::SHELL);
+            }
+        } else {
+            m.item(s.snippets, 'P', command::SNIPPETS);
         }
         m.item(s.hosts, 'H', command::HOSTS);
         if cx.sys.link() == Link::Open {
@@ -186,7 +184,7 @@ impl Watch {
                 self.follow(cx, here)
             }
             command::SHELL => self.go(cx, Way::Shell),
-            command::FILES => self.go(cx, Way::Files),
+            command::SNIPPETS => Nav::Go(Id::Snippets, 0),
             command::AGAIN => self.go(cx, Way::Again),
             command::HOSTS => Nav::Replace(Id::Hosts, 0),
             command::CLOSE => {
@@ -380,7 +378,8 @@ impl Screen for Terminal {
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
         let s = cx.s;
         let open = matches!(cx.sys.link(), Link::Open);
-        m.item(if self.wide { s.upright } else { s.on_its_side }, 'W', 0).item(s.copy, 'C', 3).item(s.paste, 'V', 1);
+        m.item(if self.wide { s.upright } else { s.on_its_side }, 'W', 0).item(s.columns, 'K', 2);
+        m.item(s.copy, 'C', 3).item(s.paste, 'V', 1);
         if !open {
             m.off(s.link_closed);
         }
@@ -396,6 +395,17 @@ impl Screen for Terminal {
                 {
                     cx.toast(cx.s.too_long);
                 }
+            }
+            Message::Command(2) => {
+                let (now, mut m) = (cx.sys.console_size().0, Menu::new());
+                for (i, (word, n)) in cx.s.columns_of.iter().zip(COLUMNS).enumerate() {
+                    m.choice(word, i as u16, n == now);
+                }
+                cx.choose(m);
+            }
+            Message::Chosen(i) => {
+                self.turn(cx, false);
+                cx.sys.set_columns(i.into());
             }
             Message::Command(3) => Self::copy(cx, |cx, s| cx.copy(s)),
             Message::Command(id) => return self.watch.command(cx, id),
@@ -425,13 +435,14 @@ pub struct Hosts {
 }
 
 impl Hosts {
-    fn connect(&mut self, cx: &mut Cx<'_>) -> Nav {
+    fn connect(&mut self, cx: &mut Cx<'_>, anew: bool) -> Nav {
         let i = self.list.sel();
         if cx.sys.host(i).is_none() {
             return Nav::Stay;
         }
         // One goes back to where one was.
-        if let Some(k) = sessions_of(cx, i).find(|k| cx.sys.session(*k).is_some_and(|s| s.files == self.files)) {
+        if !anew && let Some(k) = sessions_of(cx, i).find(|k| cx.sys.session(*k).is_some_and(|s| s.files == self.files))
+        {
             cx.sys.use_session(k);
             self.waiting = true;
             return self.follow(cx);
@@ -489,7 +500,11 @@ impl Hosts {
             1 => return Nav::Go(Id::HostEdit, i as u32 + 1),
             3 => {
                 self.files = true;
-                return self.connect(cx);
+                return self.connect(cx, false);
+            }
+            5 => {
+                self.files = false;
+                return self.connect(cx, true);
             }
             _ => ask_to_delete(cx, i),
         }
@@ -563,7 +578,7 @@ impl Screen for Hosts {
         }
         if go {
             self.files = false;
-            return self.connect(cx);
+            return self.connect(cx, false);
         }
         Nav::Stay
     }
@@ -574,6 +589,9 @@ impl Screen for Hosts {
         if cx.sys.host_form(self.list.sel()).is_some() {
             if cx.sys.built(Feature::App(Id::HostFiles)) {
                 m.item(s.files, 'F', 3);
+            }
+            if sessions_of(cx, self.list.sel()).next().is_some() {
+                m.item(s.new_session, 'L', 5);
             }
             m.item(s.edit, 'E', 1).group().item(s.delete_host, 'T', 2);
         }
@@ -606,6 +624,13 @@ impl Screen for Hosts {
             self.start(cx);
         }
     }
+}
+
+/// What is chosen on the page of a host. Below these: how to log in.
+mod choice {
+    pub const DIRECT: u16 = 99;
+    pub const HOST: u16 = 100;
+    pub const MORE: u16 = 1000;
 }
 
 /// How to reach a host. Argument: 0 for a new one, else one more than its
@@ -646,6 +671,33 @@ impl HostEdit {
     fn keys(cx: &Cx<'_>) -> impl Iterator<Item = crate::services::Secret> {
         (0..7).map_while(|i| cx.sys.secret(2, i))
     }
+
+    /// The name of the host that leads to this one.
+    fn jump(&self, cx: &Cx<'_>) -> Str<32> {
+        let Some(via) = self.form.via else { return cx.s.no_via.into() };
+        let i = (0..).map_while(|i| Some((i, cx.sys.host_id(i)?))).find(|h| h.1 == via);
+        match i.and_then(|(i, _)| cx.sys.host(i)) {
+            Some(h) => text!("{} {}", cx.s.via, h.name),
+            None => cx.s.via_gone.into(),
+        }
+    }
+
+    /// Asks which host leads to this one. Not one that needs another itself. A
+    /// menu has eight rows: `from` is the first of the hosts in it.
+    fn ask_jump(&self, cx: &mut Cx<'_>, from: u16) {
+        let mut m = Menu::new();
+        m.choice(cx.s.no_via, choice::DIRECT, self.form.via.is_none());
+        let fits = |i: &usize| Some(*i) != self.at && cx.sys.host_form(*i).is_some_and(|f| f.via.is_none());
+        let all = (0..).take_while(|i| cx.sys.host_form(*i).is_some()).filter(fits);
+        let mut rest = all.skip(from.into()).filter_map(|i| Some((cx.sys.host_id(i)?, cx.sys.host(i)?.name)));
+        for (id, name) in rest.by_ref().take(6) {
+            m.choice(&name, choice::HOST + u16::from(id), self.form.via == Some(id));
+        }
+        if rest.next().is_some() {
+            m.choice(cx.s.more_hosts, choice::MORE + from + 6, false);
+        }
+        cx.choose(m);
+    }
 }
 
 impl Screen for HostEdit {
@@ -685,10 +737,12 @@ impl Screen for HostEdit {
         for (i, label) in s.host_fields.iter().enumerate() {
             ui.c.text(8, row(i as i32).y + 9, label, &SMALL_BOLD, Ink::Black);
         }
+        let jump = self.jump(cx);
         let ([name, address, port, user, command], f) = (&mut self.edits, &mut self.form);
         let mut changed = ui.autofocus().field(row(0), name, &mut f.name, "");
         changed |= ui.field(row(1), address, &mut f.address, s.address_hint);
         changed |= ui.number_field(Rect { w: 60, ..row(2) }, port, &mut self.port, "22");
+        let jump = ui.popup(145, row(2).y + 9, UI.fit(&jump, 224 - 145).0);
         changed |= ui.field(row(3), user, &mut f.user, "");
         let login: Str<48> = match f.key {
             None => s.password.into(),
@@ -709,6 +763,9 @@ impl Screen for HostEdit {
         }
         if changed {
             self.store(cx);
+        }
+        if jump {
+            self.ask_jump(cx, 0);
         }
         if choose {
             if !cx.sys.is_open(Lock::Vault) {
@@ -744,6 +801,11 @@ impl Screen for HostEdit {
             (Message::Confirmed(_), Some(i)) => {
                 delete_host(cx, i);
                 return Nav::Back;
+            }
+            (Message::Chosen(from @ choice::MORE..), _) => self.ask_jump(cx, from - choice::MORE),
+            (Message::Chosen(i @ choice::DIRECT..), _) => {
+                self.form.via = i.checked_sub(choice::HOST).map(|id| id as u8);
+                self.store(cx);
             }
             (Message::Chosen(i), _) => {
                 self.form.key = (i as usize).checked_sub(1).and_then(|i| Self::keys(cx).nth(i)).map(|k| k.id);

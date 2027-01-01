@@ -151,8 +151,8 @@ fn files_beside_a_shell() {
     play(&mut s, "type echo $((6*7)); key enter");
     until(&mut s, "answer", |s| rows(s).iter().any(|r| r == "42"));
 
+    choose(&mut s, "here");
     cmd(&mut s, 'F');
-    assert_eq!(s.stage.shell.screen(), Id::HostFiles);
     until(&mut s, "the folder", |s| is_open(s) && s.stage.sys.host_files() == 1);
     s.wait(300);
     play(&mut s, "key enter");
@@ -166,15 +166,15 @@ fn files_beside_a_shell() {
     until(&mut s, "the whole of it", |s| s.stage.sys.ferry().is_none());
     assert!(s.helpers.contents("/Downloads/big.bin").unwrap() == data);
     // Both are taken now.
+    choose(&mut s, "here");
     cmd(&mut s, 'L');
     assert!(s.stage.says("Two connections are open."));
+    play(&mut s, "key enter; wait 200");
     cmd(&mut s, 'S');
     assert_eq!((s.stage.shell.screen(), s.stage.sys.host_files()), (Id::HostFiles, 1));
     // In its place one more shell of the same host.
     cmd(&mut s, 'D');
     choose(&mut s, "here");
-    play(&mut s, "key enter; wait 200");
-    assert_eq!(s.stage.shell.screen(), Id::Terminal);
     cmd(&mut s, 'L');
     until(&mut s, "second shell", is_open);
     assert!(!rows(&s).iter().any(|r| r == "42"));

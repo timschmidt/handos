@@ -215,7 +215,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     /// One short piece of waiting work. Call it while nothing else happens,
     /// and again at once unless it is [`Work::Idle`].
     pub fn work(&mut self) -> Work {
-        if self.console.hosts.is_changed() {
+        if self.console.hosts.is_changed() || self.console.snippets.is_changed() {
             self.kept.hosts_since.get_or_insert(self.ms);
         }
         if self.map.downloads.is_changed() {
@@ -518,6 +518,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         }
         self.talk.set_name(&self.rest.mesh_name());
         self.console.hosts = self.kept.hosts.load();
+        self.console.snippets = self.kept.hosts.load_snippets();
+        self.console.set_columns(self.rest.pref(Pref::TermColumns) as usize);
         self.reader.set_large(large(&self.rest));
         self.reader.set_whole_card(self.rest.pref(Pref::BooksAnywhere) != 0);
         self.reader.set_by_title(self.rest.pref(Pref::BooksByTitle) != 0);
@@ -612,6 +614,8 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         failed |= self.map.downloads.is_changed() && k.settings.save_maps(&mut self.map.downloads).is_err();
         k.hosts_since = None;
         failed |= self.console.hosts.is_changed() && k.hosts.save(&mut self.console.hosts).is_err();
+        let lines = &mut self.console.snippets;
+        failed |= lines.is_changed() && k.hosts.save_snippets(lines).is_err();
         k.failed |= failed;
         false
     }
@@ -1085,6 +1089,7 @@ impl<F: NorFlash, R: Rest> FarFiles for Joined<'_, F, R> {
 
 forward!(console: Console {
     &host_form(i: usize) -> Option<HostForm>;
+    &host_id(i: usize) -> Option<u8>;
     &host_exchange(i: usize) -> Option<Exchange>;
     set_host(i: usize, h: &HostForm) -> bool;
     trash_host(i: usize);
@@ -1107,14 +1112,24 @@ forward!(console: Console {
     &name() -> Str<32>;
     set_wide(wide: bool);
     &console_size() -> (usize, usize);
+    &snippet(i: usize) -> Option<Snippet>;
+    set_snippet(i: usize, line: &str) -> bool;
+    trash_snippet(i: usize);
+    restore_snippet();
     &draw_console(c: &mut Canvas<'_>, y: i32);
     type_key(k: Key);
     paste_console(text: &str) -> bool;
     scroll_console(rows: i32);
     = fn host(&self, i: usize) -> Option<Host> {
         let mut h = self.console.host(i)?;
+        let form = self.console.host_form(i);
+        if let Some(via) = form.and_then(|f| f.via) {
+            let jump = self.console.hosts.find(via).and_then(|i| self.console.host(i));
+            _ = write!(h.detail, "{}{}", self.words.by_jump, jump.map_or("?".into(), |j| j.name));
+            return Some(h);
+        }
         // How one gets in; a key by its name only while the vault is open.
-        match self.console.host_form(i).map(|f| f.key) {
+        match form.map(|f| f.key) {
             Some(Some(key)) => match self.secret_by_id(key) {
                 Some(k) => _ = write!(h.detail, "{} “{}”", self.words.by_key, k.title),
                 None => _ = write!(h.detail, "{}", self.words.by_key),
@@ -1123,6 +1138,11 @@ forward!(console: Console {
             None => {}
         }
         Some(h)
+    }
+    fn set_columns(&mut self, i: usize) {
+        self.rest.set_pref(Pref::TermColumns, i as i32);
+        self.setting_changed();
+        self.console.set_columns(i);
     }
 });
 forward!(talk: Messages {

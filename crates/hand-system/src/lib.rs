@@ -82,6 +82,7 @@ pub mod rune;
 pub mod saver;
 pub mod sealing;
 mod sheet;
+mod snippets;
 #[cfg(feature = "stack")]
 pub mod sockets;
 pub mod ssh;

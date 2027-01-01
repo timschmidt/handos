@@ -11,21 +11,25 @@
 //! [`Remote`] stands for wherever nothing else is said.
 
 use crate::far::{self, Far};
-use crate::hosts::{Hosts, Saved};
-use crate::ssh::{Answer, Line, Target};
+use crate::hosts::{Hosts, Place, Saved};
+use crate::snippets::Snippets;
+use crate::ssh::{Answer, Hop, Line, Target};
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 use embassy_sync::blocking_mutex::raw::RawMutex;
-use hand_apps::services::{Console, Exchange, Host, HostForm, HostState, Link, SESSIONS, SessionRow};
+use hand_apps::services::{COLUMNS, Console, Exchange, Host, HostForm, HostState, Link, SESSIONS, SessionRow, Snippet};
 use hand_apps::strings::Strings;
 use hand_term::{
-    Cell, CursorLook, F4X8, F6X12, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal, Unit, cells_for,
+    Cell, CursorLook, F4X8, F5X8, F6X12, F8X16, Key as TermKey, Look, Marked, Memory, Mods, Rows, Surface, Terminal,
+    Unit, cells_for,
 };
 use hand_ui::{Canvas, Key, Rect, Str, Told, text};
 use zeroize::{Zeroize, Zeroizing};
 
 /// Upright, 6 by 12 pixels each.
 pub const UPRIGHT: (usize, usize) = (40, 21);
+/// The rows for each of [`COLUMNS`]: in 8 by 16 pixels, and in 5 by 8, too.
+const ROWS: [usize; 3] = [UPRIGHT.1, 15, 31];
 /// On its side, 4 by 8 pixels each.
 pub const WIDE: (usize, usize) = (80, 28);
 /// What is no SSH host: a cable, a program.
@@ -119,7 +123,11 @@ pub struct Session<'m> {
     /// The one that the link is or was with. None until the first.
     host: Option<usize>,
     link: Link,
+    /// What `link` says is about the jump host.
+    at_jump: bool,
     wide: bool,
+    /// One of [`COLUMNS`], for when it is upright.
+    columns: usize,
     out: [u8; OUT],
     waiting: usize,
     wish: Option<Wish>,
@@ -139,6 +147,7 @@ pub struct Remote<'m> {
     /// The one that the screens show.
     now: usize,
     pub hosts: Hosts,
+    pub(crate) snippets: Snippets,
     plain: [Option<Host>; PLAIN],
     /// Of the one connection that is for files.
     pub(crate) far: Far<'m>,
@@ -161,7 +170,14 @@ impl<'m> Remote<'m> {
     #[must_use]
     pub fn new(paper: &'m mut Paper) -> Self {
         let all = paper.0.each_mut().map(Session::new);
-        Self { all, now: 0, hosts: Hosts::default(), plain: [None; PLAIN], far: Far::default() }
+        Self {
+            all,
+            now: 0,
+            hosts: Hosts::default(),
+            snippets: Snippets::default(),
+            plain: [None; PLAIN],
+            far: Far::default(),
+        }
     }
 
     /// One of the [`SESSIONS`].
@@ -192,7 +208,7 @@ impl<'m> Remote<'m> {
         k: usize,
         line: &Line<M>,
         offline: Option<&str>,
-        seed: impl FnOnce(u32) -> Option<Zeroizing<[u8; 32]>>,
+        seed: impl Fn(u32) -> Option<Zeroizing<[u8; 32]>>,
         seen: bool,
         ms: u64,
     ) -> bool {
@@ -280,6 +296,13 @@ impl<'m> Remote<'m> {
         self.for_files
     }
 
+    /// The host that the session in use has to do with now: the jump host as
+    /// long as one logs in there.
+    fn asking(&self) -> Option<usize> {
+        let host = self.host?;
+        if self.at_jump && self.is_live() { self.hosts.find(self.hosts.get(host)?.form.via?) } else { Some(host) }
+    }
+
     /// Ends session `k`.
     fn end(&mut self, k: usize) {
         let s = &mut self.all[k];
@@ -304,7 +327,9 @@ impl<'m> Session<'m> {
             term,
             host: None,
             link: Link::Closed(Str::new()),
+            at_jump: false,
             wide: false,
+            columns: 0,
             out: [0; OUT],
             waiting: 0,
             wish: None,
@@ -339,7 +364,7 @@ impl<'m> Session<'m> {
         hosts: &mut Hosts,
         line: &Line<M>,
         offline: Option<&str>,
-        seed: impl FnOnce(u32) -> Option<Zeroizing<[u8; 32]>>,
+        seed: impl Fn(u32) -> Option<Zeroizing<[u8; 32]>>,
         seen: bool,
         ms: u64,
     ) -> bool {
@@ -360,13 +385,21 @@ impl<'m> Session<'m> {
                     self.set_link(Link::Closed(Str::new()));
                     return true;
                 };
-                let HostForm { address, port, user, key, command, old_is_fine, .. } = h.form;
-                let known = hosts.known(&address, port);
-                let seed = key.and_then(seed);
-                let size = self.size();
-                let files = self.for_files;
-                let t = Target { address, port, user, command, known, old_is_fine, size, files };
-                line.open(t, seed.as_deref());
+                let to = h.form;
+                // One jump host, and not one behind another. If it is gone the
+                // connection says so.
+                let jump = to.via.map(|id| {
+                    let h = hosts.find(id).and_then(|i| hosts.get(i));
+                    h.map(|h| h.form).filter(|f| f.via.is_none()).unwrap_or_default()
+                });
+                let hop = |f: &HostForm| {
+                    let at = Place::of(f);
+                    Hop { at, user: f.user, known: hosts.known(&at), old_is_fine: f.old_is_fine }
+                };
+                let seeds = [jump.and_then(|j| j.key), to.key].map(|key| key.and_then(&seed));
+                let (size, files, command) = (self.size(), self.for_files, to.command);
+                let t = Target { to: hop(&to), jump: jump.as_ref().map(hop), command, size, files };
+                line.open(t, seeds.each_ref().map(Option::as_deref));
             }
             Some(Wish::Answer) => self.answer(|a| line.answer(a)),
             Some(w) => line.wish(w),
@@ -386,13 +419,14 @@ impl<'m> Session<'m> {
             self.take_in(b, &mut work)
         });
         let mut news = self.has_picture(fresh, ms);
-        if let Some((address, port, key)) = line.learned() {
-            hosts.learn(&address, port, key);
+        if let Some((at, key)) = line.learned() {
+            hosts.learn(&at, key);
         }
-        if let Some((address, port, exchange)) = line.agreed_by() {
-            hosts.used(&address, port, exchange);
+        if let Some((at, exchange)) = line.agreed_by() {
+            hosts.used(&at, exchange);
         }
         if let Some(l) = line.link() {
+            self.at_jump = line.is_at_jump();
             self.set_link(l);
             news = true;
         }
@@ -518,18 +552,24 @@ impl<'m> Session<'m> {
     /// Columns and rows.
     #[must_use]
     pub fn size(&self) -> (usize, usize) {
-        if self.wide { WIDE } else { UPRIGHT }
+        if self.wide { WIDE } else { (COLUMNS[self.columns], ROWS[self.columns]) }
+    }
+
+    fn resize(&mut self) {
+        let (columns, rows) = self.size();
+        // All sizes fit the memory. Where files are, it is lent.
+        self.resized = !self.for_files && self.term.resize(columns, rows).is_ok();
     }
 
     fn look(&self, y: i32) -> Look {
-        Look::new(if self.wide { &F4X8 } else { &F6X12 }, 0, y)
+        Look::new(if self.wide { &F4X8 } else { [&F6X12, &F8X16, &F5X8][self.columns] }, 0, y)
     }
 
     /// Goes to `self.host`.
     fn start(&mut self) {
         self.sent(usize::MAX);
         self.answer.wipe();
-        self.link = Link::Connecting;
+        (self.link, self.at_jump) = (Link::Connecting, false);
         (self.wish, self.resized) = (self.host.map(Wish::Open), false);
     }
 
@@ -549,7 +589,7 @@ impl Console for Remote<'_> {
         let mut h = match self.hosts.get(i) {
             Some(Saved { form: f, .. }) => {
                 let port: Str<8> = if f.port == 22 { Str::new() } else { text!(":{}", f.port) };
-                let known = self.hosts.known(&f.address, f.port).is_some();
+                let known = self.hosts.known(&Place::of(&f)).is_some();
                 let name = if f.name.is_empty() { f.address.as_str().into() } else { f.name };
                 let state = if known { HostState::Known } else { HostState::New };
                 Host { name, detail: text!("{}@{}{port}", f.user, f.address), state }
@@ -563,6 +603,9 @@ impl Console for Remote<'_> {
     }
     fn host_form(&self, i: usize) -> Option<HostForm> {
         self.hosts.get(i).map(|h| h.form)
+    }
+    fn host_id(&self, i: usize) -> Option<u8> {
+        self.hosts.id(i)
     }
     fn host_exchange(&self, i: usize) -> Option<Exchange> {
         self.hosts.get(i)?.exchange
@@ -699,7 +742,7 @@ impl Console for Remote<'_> {
         if self.link != Link::OldExchange {
             return;
         }
-        if always && let Some((i, h)) = self.host.and_then(|i| Some((i, self.hosts.get(i)?))) {
+        if always && let Some((i, h)) = self.asking().and_then(|i| Some((i, self.hosts.get(i)?))) {
             let form = HostForm { old_is_fine: true, ..h.form };
             // The host is there, so there is room.
             self.hosts.set(i, &form);
@@ -720,7 +763,7 @@ impl Console for Remote<'_> {
         let title = self.term.title();
         // Before the shell is open, a title could only be a trick.
         if title.is_empty() || self.link != Link::Open {
-            return self.host.and_then(|i| Console::host(self, i)).map_or(Str::new(), |h| h.name.as_str().into());
+            return self.asking().and_then(|i| Console::host(self, i)).map_or(Str::new(), |h| h.name.as_str().into());
         }
         title.into()
     }
@@ -728,10 +771,26 @@ impl Console for Remote<'_> {
         // The device is turned, and with it all of them.
         for s in self.all.iter_mut().filter(|s| s.wide != wide) {
             s.wide = wide;
-            let (columns, rows) = s.size();
-            // Both sizes fit the memory. Where files are, it is lent.
-            s.resized = !s.for_files && s.term.resize(columns, rows).is_ok();
+            s.resize();
         }
+    }
+    fn set_columns(&mut self, i: usize) {
+        for s in self.all.iter_mut().filter(|s| s.columns != i && i < COLUMNS.len()) {
+            s.columns = i;
+            s.resize();
+        }
+    }
+    fn snippet(&self, i: usize) -> Option<Snippet> {
+        self.snippets.get(i)
+    }
+    fn set_snippet(&mut self, i: usize, line: &str) -> bool {
+        self.snippets.set(i, line)
+    }
+    fn trash_snippet(&mut self, i: usize) {
+        self.snippets.trash(i);
+    }
+    fn restore_snippet(&mut self) {
+        self.snippets.restore();
     }
     fn console_size(&self) -> (usize, usize) {
         self.size()

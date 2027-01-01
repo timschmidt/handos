@@ -12,16 +12,19 @@
 //! level is compiled out here, whatever the firmware's logger is set to.
 
 use crate::far;
+use crate::hosts::Place;
 use crate::remote::Wish;
 use core::cell::RefCell;
+use core::pin::pin;
 use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::{Mutex, raw::RawMutex};
 use embassy_sync::signal::Signal;
-use embedded_io_async::{Read, Write};
+use embedded_io_async::{Error as _, ErrorKind, ErrorType, Read, Write};
 use hand_apps::services::{Exchange, Link};
 use hand_apps::strings::Strings;
 use hand_ssh::key::PrivateKey;
 use hand_ssh::known::{KnownHost, Verdict};
+use hand_ssh::link::{Link as Tunnel, LinkRead, LinkWrite};
 use hand_ssh::sftp::{Sftp, SftpError};
 use hand_ssh::{Client, Config, Error, Event, Memory, Open, PublicKey, Random, Terminal, Time};
 use hand_ui::{Str, text};
@@ -104,24 +107,35 @@ impl<const N: usize> Ring<N> {
     }
 }
 
-/// Where to go, and what is needed there.
+/// A host, and what is needed to get into it.
 #[derive(Clone, Default)]
-pub struct Target {
-    pub address: Str<64>,
-    pub port: u16,
+pub struct Hop {
+    pub at: Place,
     pub user: Str<32>,
-    pub command: Str<64>,
     /// The host's key, if it is known.
     pub known: Option<[u8; 32]>,
     /// The owner wants no question if it protects against no quantum computer.
     pub old_is_fine: bool,
+}
+
+/// Where to go, and what to do there.
+#[derive(Clone, Default)]
+pub struct Target {
+    pub to: Hop,
+    /// The host that leads there. Without an address it is one that the owner
+    /// has deleted, and then there is no connection.
+    pub jump: Option<Hop>,
+    pub command: Str<64>,
     pub size: (usize, usize),
     /// For the files of the host, and not for a shell.
     pub files: bool,
 }
 
-/// The key of a host: its address, its port, and the key.
-pub type Learned = (Str<64>, u16, [u8; 32]);
+/// Where a host is, and its key.
+pub type Learned = (Place, [u8; 32]);
+
+/// The seeds of two keys: to log in to the jump host, and to the host.
+pub type Seeds<'a> = [Option<&'a [u8; 32]>; 2];
 
 struct State {
     typed: Ring<1024>,
@@ -134,8 +148,10 @@ struct State {
     /// The key to log in with. It lies here and nowhere else until the moment
     /// that it is used, and is overwritten here: what is moved from one future
     /// into the next leaves a copy behind, which nobody wipes.
-    key: [u8; 32],
-    key_waits: bool,
+    ///
+    /// The first one is for the jump host.
+    keys: [[u8; 32]; 2],
+    keys_wait: [bool; 2],
     /// It has a key of the vault, or waits for its turn with one.
     has_key: bool,
     /// What was asked about the host was confirmed.
@@ -145,16 +161,18 @@ struct State {
     answer: Answer,
     answered: bool,
     link: Option<Link>,
+    /// What `link` says is about the jump host.
+    at_jump: bool,
     /// With the address that it belongs to: the screens may have gone on to
     /// another host.
     learned: Option<Learned>,
-    exchange: Option<(Str<64>, u16, Exchange)>,
+    exchange: Option<(Place, Exchange)>,
 }
 
 impl State {
     fn forget_key(&mut self) {
-        self.key.zeroize();
-        self.key_waits = false;
+        self.keys.zeroize();
+        self.keys_wait = [false; 2];
     }
 
     /// Nobody will read it any more. Often it is a password.
@@ -188,14 +206,15 @@ impl<M: RawMutex> Line<M> {
             target: None,
             leave: false,
             busy: false,
-            key: [0; 32],
-            key_waits: false,
+            keys: [[0; 32]; 2],
+            keys_wait: [false; 2],
             has_key: false,
             agreed: false,
             size: None,
             answer: Str::new(),
             answered: false,
             link: None,
+            at_jump: false,
             learned: None,
             exchange: None,
         };
@@ -230,18 +249,21 @@ impl<M: RawMutex> Line<M> {
         self.poke.signal(());
     }
 
-    /// Leaves whatever there is and goes to `t`, to log in with the key of this
-    /// `seed`, if there is one.
-    pub fn open(&self, t: Target, seed: Option<&[u8; 32]>) {
+    /// Leaves whatever there is and goes to `t`, to log in with these keys, as
+    /// far as there are any.
+    pub fn open(&self, t: Target, seeds: Seeds<'_>) {
         self.with(|s| {
             s.typed.clear();
             s.shown.clear();
             s.answer.wipe();
-            s.key.zeroize();
-            if let Some(seed) = seed {
-                s.key.copy_from_slice(seed);
+            s.forget_key();
+            for (k, seed) in seeds.into_iter().enumerate() {
+                if let Some(seed) = seed {
+                    s.keys[k].copy_from_slice(seed);
+                    (s.keys_wait[k], s.has_key) = (true, true);
+                }
             }
-            (s.key_waits, s.has_key) = (seed.is_some(), seed.is_some());
+            s.has_key = s.keys_wait != [false; 2];
             (s.target, s.leave, s.agreed, s.answered) = (Some(t), true, false, false);
             (s.size, s.link, s.learned, s.exchange) = (None, None, None, None);
         });
@@ -321,27 +343,32 @@ impl<M: RawMutex> Line<M> {
         self.with(|s| s.link.take())
     }
 
+    /// Whether the last of these was about the jump host.
+    pub fn is_at_jump(&self) -> bool {
+        self.with(|s| s.at_jump)
+    }
+
     /// A host has proven that this is its key: keep it.
     pub fn learned(&self) -> Option<Learned> {
         self.with(|s| s.learned.take())
     }
 
-    /// The way in which a host, at its address and port, has agreed on keys.
-    pub fn agreed_by(&self) -> Option<(Str<64>, u16, Exchange)> {
+    /// The way in which a host has agreed on keys.
+    pub fn agreed_by(&self) -> Option<(Place, Exchange)> {
         self.with(|s| s.exchange.take())
     }
 
     // -- the side of the connection -------------------------------------------
 
-    /// This key belongs to the host that the connection was opened to.
-    fn learn(&self, t: &Target, key: [u8; 32]) {
-        self.with(|s| s.learned = Some((t.address, t.port, key)));
+    /// This key belongs to the host that is logged in to.
+    fn learn(&self, h: &Hop, key: [u8; 32]) {
+        self.with(|s| s.learned = Some((h.at, key)));
         self.news.signal(());
     }
 
-    /// `t` has proven who it is, and agreed on keys in this way.
-    fn used(&self, t: &Target, exchange: Exchange) {
-        self.with(|s| s.exchange = Some((t.address, t.port, exchange)));
+    /// `h` has proven who it is, and agreed on keys in this way.
+    fn used(&self, h: &Hop, exchange: Exchange) {
+        self.with(|s| s.exchange = Some((h.at, exchange)));
         self.news.signal(());
     }
 
@@ -434,7 +461,7 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
     files: &far::Line,
     dial: &mut D,
     time: &T,
-    random: &mut (dyn Random + Send),
+    mut random: Dice<'_>,
     buffers: &mut Buffers,
     words: &Strings,
 ) -> ! {
@@ -442,12 +469,13 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
         let t = line
             .wait(|s| {
                 let t = s.target.take()?;
-                (s.leave, s.busy) = (false, true);
+                (s.leave, s.busy, s.at_jump) = (false, true, false);
                 Some(t)
             })
             .await;
         line.tell(Link::Connecting);
-        let end = connect((line, files), &mut *dial, time, &mut *random, buffers, words, t).await;
+        let [one, two] = &mut random;
+        let end = connect((line, files), &mut *dial, time, [&mut **one, &mut **two], buffers, words, t).await;
         dial.close();
         line.with(|s| {
             // Its key is wiped, unless the next one waits with another.
@@ -472,29 +500,161 @@ pub async fn run<M: RawMutex, D: Dial, T: Time>(
     }
 }
 
+/// Two sources of random numbers, for two connections of which one goes
+/// through the other.
+pub type Dice<'a> = [&'a mut (dyn Random + Send); 2];
+
+/// One of them each.
+pub fn both<R: Random + Send>(all: &mut [R; 2]) -> Dice<'_> {
+    all.each_mut().map(|r| r as _)
+}
+
+/// Bytes between the connection to a jump host and the one inside it. Each
+/// has buffers of its own beside these.
+const TUNNEL: usize = 512;
+
+/// A socket, or the way through a jump host. One type for both, as otherwise
+/// the whole of SSH would be there twice.
+enum In<'l, R> {
+    Direct(R),
+    Inside(LinkRead<'l, TUNNEL>),
+}
+
+enum Out<'l, W> {
+    Direct(W),
+    Inside(LinkWrite<'l, TUNNEL>),
+}
+
+impl<R> ErrorType for In<'_, R> {
+    type Error = ErrorKind;
+}
+
+impl<W> ErrorType for Out<'_, W> {
+    type Error = ErrorKind;
+}
+
+impl<R: Read> Read for In<'_, R> {
+    async fn read(&mut self, buf: &mut [u8]) -> Result<usize, ErrorKind> {
+        match self {
+            Self::Direct(r) => r.read(buf).await.map_err(|e| e.kind()),
+            Self::Inside(r) => r.read(buf).await,
+        }
+    }
+}
+
+impl<W: Write> Write for Out<'_, W> {
+    async fn write(&mut self, buf: &[u8]) -> Result<usize, ErrorKind> {
+        match self {
+            Self::Direct(w) => w.write(buf).await.map_err(|e| e.kind()),
+            Self::Inside(w) => w.write(buf).await,
+        }
+    }
+
+    async fn flush(&mut self) -> Result<(), ErrorKind> {
+        match self {
+            Self::Direct(w) => w.flush().await.map_err(|e| e.kind()),
+            Self::Inside(w) => w.flush().await,
+        }
+    }
+}
+
 /// One connection from beginning to end. Why it has ended, unless the person
 /// has left it.
 async fn connect<M: RawMutex, D: Dial, T: Time>(
     (line, files): (&Line<M>, &far::Line),
     dial: &mut D,
     time: &T,
-    random: &mut (dyn Random + Send),
+    [random, more_random]: Dice<'_>,
     buffers: &mut Buffers,
     words: &Strings,
     t: Target,
 ) -> Option<Str<48>> {
-    let socket = match select(dial.dial(&t.address, t.port), line.wait(|s| s.leave.then_some(()))).await {
+    let first = t.jump.as_ref().unwrap_or(&t.to);
+    if t.jump.as_ref().is_some_and(|j| j.at.address.is_empty()) {
+        return Some(words.no_jump.into());
+    }
+    let (address, port) = (&first.at.address, first.at.port);
+    let (r, w) = match select(dial.dial(address, port), line.wait(|s| s.leave.then_some(()))).await {
         Either::First(Some(s)) => s,
         Either::First(None) => return Some(words.ssh_no_way.into()),
         Either::Second(()) => return None,
     };
-    let memory = Memory { input: &mut buffers.input, output: &mut buffers.output, window: &mut buffers.window };
-    let cfg = Config::new(&t.address, t.port, &t.user);
+    let Buffers { input, output, window } = buffers;
+    // What goes to the far host is packed twice, and needs room in both.
+    let (i, o, w2) = if t.jump.is_some() { (4000, 2048, 4096) } else { (input.len(), output.len(), window.len()) };
+    let ((input, input2), (output, output2), (window, window2)) =
+        (input.split_at_mut(i), output.split_at_mut(o), window.split_at_mut(w2));
     let mut client = None;
-    begin(&mut client, socket, time, random, memory, cfg);
+    let cfg = Config::new(address, port, &first.user);
+    begin(&mut client, (In::Direct(r), Out::Direct(w)), time, random, Memory { input, output, window }, cfg);
     let Some(c) = &mut client else { return Some(words.ssh_bad_host.into()) };
-    let end = session(line, files, c, &time, &t).await;
-    let why = match end {
+    let why = if t.jump.is_none() {
+        let end = session(line, files, c, &time, &t).await;
+        told(end, line, c, &t, words)
+    } else {
+        line.with(|s| s.at_jump = true);
+        let (host, port) = (&t.to.at.address, t.to.at.port);
+        let open = async {
+            login(line, c, first, 0).await?;
+            Ok(c.open(Open::Tunnel { host, port }).await?)
+        };
+        match open.await {
+            Err(End::Failed(Error::Refused(_))) => Some(words.jump_refuses.into()),
+            Err(end) => told(end, line, c, &t, words),
+            Ok(()) => {
+                line.with(|s| s.at_jump = false);
+                line.tell(Link::Connecting);
+                let memory = Memory { input: input2, output: output2, window: window2 };
+                through(line, files, c, time, more_random, memory, words, &t).await
+            }
+        }
+    };
+    c.close().await;
+    why
+}
+
+/// The same for the host behind the jump host, which sees nothing of it but
+/// that there is something.
+#[allow(clippy::too_many_arguments)] // a future of its own, in place of a longer one
+async fn through<M: RawMutex, R: Read, W: Write, T: Time>(
+    line: &Line<M>,
+    files: &far::Line,
+    jump: &mut Client<'_, In<'_, R>, Out<'_, W>, &T>,
+    time: &T,
+    random: &mut (dyn Random + Send),
+    memory: Memory<'_>,
+    words: &Strings,
+    t: &Target,
+) -> Option<Str<48>> {
+    let tunnel = Tunnel::new();
+    let inside = async {
+        let mut client = None;
+        let (r, w) = tunnel.ends();
+        let cfg = Config::new(&t.to.at.address, t.to.at.port, &t.to.user);
+        begin(&mut client, (In::<R>::Inside(r), Out::<W>::Inside(w)), time, random, memory, cfg);
+        let Some(c) = &mut client else { return Some(words.ssh_bad_host.into()) };
+        let end = session(line, files, c, &time, t).await;
+        let why = told(end, line, c, t, words);
+        c.close().await;
+        why
+    };
+    let mut inside = pin!(inside);
+    match select(inside.as_mut(), tunnel.relay(jump)).await {
+        Either::First(why) => why,
+        // It hears that its line has ended, and says so in its own way.
+        Either::Second(_) => inside.await,
+    }
+}
+
+/// Why it has ended, for the person. None if they have left it.
+fn told<R: Read, W: Write, T: Time, M: RawMutex>(
+    end: End,
+    line: &Line<M>,
+    c: &Client<'_, R, W, T>,
+    t: &Target,
+    words: &Strings,
+) -> Option<Str<48>> {
+    match end {
         End::Left => None,
         End::Done => Some(Str::new()),
         End::NoFiles => Some(words.far_none.into()),
@@ -505,9 +665,7 @@ async fn connect<M: RawMutex, D: Dial, T: Time>(
             Some(words.ssh_typing_lost.into())
         }
         End::Failed(e) => Some(why(e, c.last_words(), words)),
-    };
-    c.close().await;
-    why
+    }
 }
 
 /// Not in the future: what is made there and then moved lies on the stack below
@@ -559,7 +717,7 @@ async fn session<R: Read, W: Write, T: Time, M: RawMutex>(
     time: &T,
     t: &Target,
 ) -> End {
-    if let Err(end) = login(line, c, t).await {
+    if let Err(end) = login(line, c, &t.to, 1).await {
         return end;
     }
     if t.files {
@@ -599,7 +757,12 @@ async fn browse<R: Read, W: Write, T: Time, M: RawMutex>(
     };
     far::reset(files).await;
     line.tell(Link::Open);
-    let who: Str<110> = text!("{}@{}:{}", t.user, t.address, t.port);
+    let Hop { at, user, .. } = &t.to;
+    let mut who: Str<110> = text!("{user}@{}:{}", at.address, at.port);
+    if let Some(via) = at.via {
+        // The same address may be another host there.
+        who.push_str(&text!("/{via}") as &Str<4>);
+    }
     let work = far::serve(files, &mut sftp, time, &who, || line.news.signal(()));
     match select(work, line.wait(|s| s.leave.then_some(()))).await {
         Either::First(e) => End::Failed(e),
@@ -607,10 +770,12 @@ async fn browse<R: Read, W: Write, T: Time, M: RawMutex>(
     }
 }
 
+/// `nr`: 0 for the jump host and 1 for the host, as the keys are.
 async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
     line: &Line<M>,
     c: &mut Client<'_, R, W, T>,
-    t: &Target,
+    h: &Hop,
+    nr: usize,
 ) -> Result<(), End> {
     let (mut asked, mut signed, mut warned) = (false, false, false);
     loop {
@@ -620,17 +785,17 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
         };
         if core::mem::take(&mut signed) {
             // The server has answered to the key, and nothing of it is left.
-            line.with(|s| s.has_key &= s.target.is_some());
+            line.with(|s| s.has_key &= s.target.is_some() || s.keys_wait != [false; 2]);
         }
         // Before anything is sent that nobody else should ever read. A new key
         // of the host is kept by then.
         let secret = matches!(event, Event::Key | Event::Password | Event::Questions | Event::LoggedIn);
         if secret && !core::mem::replace(&mut warned, true) {
-            check_exchange(line, c.exchange(), t).await?;
+            check_exchange(line, c.exchange(), h).await?;
         }
         match event {
             Event::HostKey => {
-                let known = t.known.and_then(|k| KnownHost::new(&t.address, t.port, PublicKey(k)));
+                let known = h.known.and_then(|k| KnownHost::new(&h.at.address, h.at.port, PublicKey(k)));
                 let verdict = c.check_host_key(known)?;
                 let shown = c.host_key().ok_or(Error::HostKey)?.fingerprint();
                 let print = text!("{shown}") as Str<64>;
@@ -651,11 +816,11 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
             }
             Event::RememberHost => {
                 if let Some(k) = c.host_key() {
-                    line.learn(t, k.0);
+                    line.learn(h, k.0);
                 }
             }
             Event::Key => {
-                signed = use_key(line, c)?;
+                signed = use_key(line, c, nr)?;
                 if !signed {
                     c.skip()?;
                 }
@@ -693,15 +858,15 @@ async fn login<R: Read, W: Write, T: Time, M: RawMutex>(
 
 /// Asks about a host whose keys are agreed on without protection against
 /// quantum computers, unless the owner has said that this one is fine.
-async fn check_exchange<M: RawMutex>(line: &Line<M>, x: Option<hand_ssh::Exchange>, t: &Target) -> Result<(), End> {
+async fn check_exchange<M: RawMutex>(line: &Line<M>, x: Option<hand_ssh::Exchange>, h: &Hop) -> Result<(), End> {
     let x = match x {
         Some(hand_ssh::Exchange::MlKem) => Exchange::MlKem,
         Some(hand_ssh::Exchange::Sntrup) => Exchange::Sntrup,
         _ => Exchange::X25519,
     };
-    line.used(t, x);
+    line.used(h, x);
     // Without the feature it would be the device that is behind.
-    if !cfg!(feature = "pq") || x.is_quantum_safe() || t.old_is_fine {
+    if !cfg!(feature = "pq") || x.is_quantum_safe() || h.old_is_fine {
         return Ok(());
     }
     confirm(line, Link::OldExchange).await
@@ -718,12 +883,17 @@ async fn confirm<M: RawMutex>(line: &Line<M>, l: Link) -> Result<(), End> {
 /// Hands over the key, if there is one. Not in a future, so that no copy gets
 /// into its memory; the stack is wiped when the vault is locked.
 #[inline(never)]
-fn use_key<R: Read, W: Write, T: Time, M: RawMutex>(line: &Line<M>, c: &mut Client<'_, R, W, T>) -> Result<bool, End> {
+fn use_key<R: Read, W: Write, T: Time, M: RawMutex>(
+    line: &Line<M>,
+    c: &mut Client<'_, R, W, T>,
+    nr: usize,
+) -> Result<bool, End> {
     let key = line.with(|s| {
         // With `leave` it is the one of the next host already.
-        let key = (s.key_waits && !s.leave).then(|| PrivateKey::from_seed(&s.key, ""));
+        let key = (s.keys_wait[nr] && !s.leave).then(|| PrivateKey::from_seed(&s.keys[nr], ""));
         if key.is_some() {
-            s.forget_key();
+            s.keys[nr].zeroize();
+            s.keys_wait[nr] = false;
         }
         key
     });
@@ -873,17 +1043,19 @@ mod tests {
             r.exchange(0, &line, None, |_| None, true, 0);
             line.with(|s| s.target.take()).unwrap()
         };
+        let known = |a: &str| Place { address: a.into(), port: 22, via: None };
         let first = open(&mut remote, "a.example.org");
         remote.disconnect();
         let _second = open(&mut remote, "b.example.org");
-        line.learn(&first, [7; 32]);
+        line.learn(&first.to, [7; 32]);
         remote.exchange(0, &line, None, |_| None, true, 0);
-        assert_eq!(remote.hosts.known("a.example.org", 22), Some([7; 32]));
-        assert_eq!(remote.hosts.known("b.example.org", 22), None);
+        assert_eq!(remote.hosts.known(&known("a.example.org")), Some([7; 32]));
+        assert_eq!(remote.hosts.known(&known("b.example.org")), None);
     }
 
     fn target() -> Target {
-        Target { address: "a.example.org".into(), port: 22, ..Target::default() }
+        let at = Place { address: "a.example.org".into(), port: 22, via: None };
+        Target { to: Hop { at, ..Hop::default() }, ..Target::default() }
     }
 
     /// The first host still talks when the owner has gone on.
@@ -900,7 +1072,7 @@ mod tests {
         };
         line.show(b"one");
         assert_eq!(seen(), b"one");
-        for go in [|l: &Line<_>| l.open(target(), None), |l: &Line<_>| l.wish(Wish::Close)] {
+        for go in [|l: &Line<_>| l.open(target(), [None; 2]), |l: &Line<_>| l.wish(Wish::Close)] {
             line.with(|s| s.leave = false);
             line.show(b"two");
             go(&line);
@@ -912,13 +1084,16 @@ mod tests {
     #[test]
     fn no_key_waits_behind_a_lock() {
         let line = Line::<embassy_sync::blocking_mutex::raw::NoopRawMutex>::new();
-        line.open(target(), None);
+        line.open(target(), [None; 2]);
         line.lock("why");
         assert!(line.is_busy() && line.link().is_none(), "it has nothing of the vault");
-        line.open(target(), Some(&[7; 32]));
-        line.lock("why");
-        assert!(!line.is_busy() && line.with(|s| s.target.is_none() && s.leave && !s.key_waits && s.key == [0; 32]));
-        assert_eq!(line.link(), Some(Link::Closed("why".into())));
+        for seeds in [[None, Some(&[7; 32])], [Some(&[7; 32]), None], [Some(&[7; 32]), Some(&[8; 32])]] {
+            line.open(target(), seeds);
+            line.lock("why");
+            let clean = |s: &mut State| s.target.is_none() && s.leave && s.keys_wait == [false; 2];
+            assert!(!line.is_busy() && line.with(|s| clean(s) && s.keys == [[0; 32]; 2]));
+            assert_eq!(line.link(), Some(Link::Closed("why".into())));
+        }
         line.lock("why");
         assert_eq!(line.link(), None, "once is enough");
     }
@@ -1025,7 +1200,7 @@ mod tests {
     fn no_password_waits_for_nobody() {
         for go in [|l: &Line<_>| l.wish(Wish::Close), |l: &Line<_>| l.lock("why")] {
             let line = Line::<embassy_sync::blocking_mutex::raw::NoopRawMutex>::new();
-            line.open(target(), Some(&[7; 32]));
+            line.open(target(), [None, Some(&[7; 32])]);
             line.answer("correct horse");
             assert!(line.with(|s| s.answered && s.answer == "correct horse"));
             go(&line);

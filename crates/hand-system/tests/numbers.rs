@@ -53,7 +53,7 @@ fn memory_is_as_stated() {
         ("their store", size_of::<Bag>(), 156),
         ("vault", size_of::<Safe>(), 211),
         ("SSH", size_of::<Buffers>(), 21),
-        ("Line", size_of::<Line<NoopRawMutex>>(), 10),
+        ("Line", size_of::<Line<NoopRawMutex>>(), 11),
         ("Reticulum", size_of::<post::Buffers>(), 63),
         ("its line", size_of::<post::Line<NoopRawMutex>>(), 16),
         #[cfg(feature = "cellular")]

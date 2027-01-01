@@ -490,6 +490,10 @@ pub struct HostForm {
     pub command: Str<64>,
     /// [`Link::OldExchange`] is not asked about here.
     pub old_is_fine: bool,
+    /// The jump host, by its [`Console::host_id`]: the connection goes to that
+    /// one, and through it to this. If it is not in the list any more, there
+    /// is no connection.
+    pub via: Option<u8>,
 }
 
 /// How SSH agrees on the keys of a connection.
@@ -562,6 +566,15 @@ pub enum Link {
 /// PSRAM: a terminal with its scrollback, and what the connection works in.
 pub const SESSIONS: usize = 2;
 
+/// The columns of an upright terminal: of what is usual, in large letters, and
+/// in small ones.
+pub const COLUMNS: [usize; 3] = [40, 30, 48];
+
+/// A line that is kept to be sent to hosts.
+pub type Snippet = Str<120>;
+/// So many of them.
+pub const SNIPPETS: usize = 12;
+
 /// One of the [`SESSIONS`], open or not any more.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SessionRow {
@@ -579,6 +592,8 @@ pub trait Console {
     fn host(&self, i: usize) -> Option<Host>;
     /// For editing; none for a host that is not reached by SSH.
     fn host_form(&self, i: usize) -> Option<HostForm>;
+    /// What [`HostForm::via`] calls it; unlike `i` it never changes.
+    fn host_id(&self, i: usize) -> Option<u8>;
     /// How the last connection to it agreed on its keys, if there was one.
     fn host_exchange(&self, i: usize) -> Option<Exchange>;
     /// Changes host `i`, or adds one behind the last. False if there is no
@@ -612,6 +627,8 @@ pub trait Console {
     fn name(&self) -> Str<32>;
     /// Many columns, for a device on its side.
     fn set_wide(&mut self, wide: bool);
+    /// For an upright one. `i`: one of [`COLUMNS`].
+    fn set_columns(&mut self, i: usize);
     /// Columns and rows.
     fn console_size(&self) -> (usize, usize);
     /// Draws the whole picture from row `y` of the canvas down.
@@ -627,6 +644,13 @@ pub trait Console {
     fn unmark_console(&mut self);
     /// The marked text; without a mark, all that is to be seen.
     fn copy_console(&self, out: &mut dyn fmt::Write);
+    /// In the order in which they were made.
+    fn snippet(&self, i: usize) -> Option<Snippet>;
+    /// Changes one, or adds one behind the last. False without room.
+    fn set_snippet(&mut self, i: usize, line: &str) -> bool;
+    fn trash_snippet(&mut self, i: usize);
+    /// Brings back the one that was deleted last.
+    fn restore_snippet(&mut self);
 }
 
 /// An alarm is easily missed: the motor is switched off, and the board has no

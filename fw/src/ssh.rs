@@ -86,8 +86,8 @@ async fn run() {
     let [first, second] = BUFFERS.wait().await;
     let (Some(lines), Some(files), Some(wires)) = (LINES.try_get(), FILES.try_get(), WIRES.try_get()) else { return };
     let one = async |k: usize, buffers: &mut Buffers| {
-        let (mut dial, mut dice) = (Told { far: wires[k].far(), since: Instant::MIN }, Dice);
-        ssh::run(lines[k], files, &mut dial, &Now, &mut dice, buffers, &EN).await;
+        let (mut dial, mut dice) = (Told { far: wires[k].far(), since: Instant::MIN }, [Dice; 2]);
+        ssh::run(lines[k], files, &mut dial, &Now, ssh::both(&mut dice), buffers, &EN).await;
     };
     let mut work = pin!(join(one(0, first), one(1, second)));
     poll_fn(|cx| {
@@ -163,6 +163,7 @@ impl hand_ssh::Time for Now {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Dice;
 
 impl hand_ssh::Random for Dice {

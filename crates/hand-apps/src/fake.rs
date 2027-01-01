@@ -79,6 +79,9 @@ pub struct Fake {
     /// The other session.
     beside: Option<(SessionRow, Link)>,
     wide: bool,
+    /// Without gaps.
+    snippets: [Option<Snippet>; SNIPPETS],
+    trashed_snippet: Option<(usize, Snippet)>,
     /// Rows that the terminal was scrolled back.
     pub scrolled: i32,
     /// Where the terminal's mark begins and ends.
@@ -270,6 +273,11 @@ impl Fake {
             session: 0,
             beside: None,
             wide: false,
+            snippets: core::array::from_fn(|i| {
+                let all = ["tmux new -A -s main", "df -h", "tail -f logs/mesh.log", "sudo systemctl restart wx"];
+                all.get(i).map(|l| (*l).into())
+            }),
+            trashed_snippet: None,
             scrolled: 0,
             marked: None,
             hosts: HOSTS.map(|h| h.map(form)),
@@ -664,7 +672,9 @@ const HOSTS: [Option<Known>; 8] = [
 fn form((name, user, address, port, _): Known) -> HostForm {
     let key = (name == "attic").then_some(vault::FIRST_KEY);
     let command = Str::new();
-    HostForm { name: name.into(), address: address.into(), port, user: user.into(), key, command, old_is_fine: false }
+    let via = (name == "ridge-gw").then_some(0);
+    let (name, address, user) = (name.into(), address.into(), user.into());
+    HostForm { name, address, port, user, key, command, old_is_fine: false, via }
 }
 
 impl Fake {
@@ -691,6 +701,9 @@ impl Console for Fake {
     }
     fn host_form(&self, i: usize) -> Option<HostForm> {
         self.hosts.get(self.host_place(i)).copied().flatten()
+    }
+    fn host_id(&self, i: usize) -> Option<u8> {
+        self.host_form(i).map(|_| self.host_place(i) as u8)
     }
     fn host_exchange(&self, i: usize) -> Option<Exchange> {
         match self.host_form(i)?.name.as_str() {
@@ -801,8 +814,27 @@ impl Console for Fake {
     fn set_wide(&mut self, wide: bool) {
         self.wide = wide;
     }
+    fn set_columns(&mut self, i: usize) {
+        self.set_pref(Pref::TermColumns, i as i32);
+    }
     fn console_size(&self) -> (usize, usize) {
-        if self.wide { (64, 27) } else { (40, 21) }
+        if self.wide { (64, 27) } else { [(40, 21), (30, 15), (48, 31)][self.pref(Pref::TermColumns) as usize] }
+    }
+    fn snippet(&self, i: usize) -> Option<Snippet> {
+        *self.snippets.get(i)?
+    }
+    fn set_snippet(&mut self, i: usize, line: &str) -> bool {
+        self.snippets.get_mut(i).map(|to| *to = Some(line.into())).is_some()
+    }
+    fn trash_snippet(&mut self, i: usize) {
+        self.trashed_snippet = self.snippets[i].take().map(|s| (i, s));
+        self.snippets[i..].rotate_left(1);
+    }
+    fn restore_snippet(&mut self) {
+        if let Some((i, s)) = self.trashed_snippet.take() {
+            self.snippets[i..].rotate_right(1);
+            self.snippets[i] = Some(s);
+        }
     }
     fn draw_console(&self, c: &mut Canvas<'_>, y: i32) {
         if self.wide {

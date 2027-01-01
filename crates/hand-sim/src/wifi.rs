@@ -315,6 +315,7 @@ impl World {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Dice;
 
 impl Random for Dice {
@@ -424,9 +425,9 @@ impl Wifi {
             let mut room = Box::new(Room::new());
             let one = |line| async move {
                 let (wire, mut buffers) = (Box::new(Wire::<Raw>::new()), Box::new(ssh::Buffers::NEW));
-                let (mut sockets, mut dial, mut dice) = (Box::<sockets::Buffers>::default(), wire.far(), Dice);
+                let (mut sockets, mut dial, mut dice) = (Box::<sockets::Buffers>::default(), wire.far(), [Dice; 2]);
                 let words = &hand_apps::strings::EN;
-                let terminal = ssh::run(line, files, &mut dial, &Now, &mut dice, &mut buffers, words);
+                let terminal = ssh::run(line, files, &mut dial, &Now, ssh::both(&mut dice), &mut buffers, words);
                 join(serve(&wire, ways, &mut sockets, PATIENCE), terminal).await;
             };
             join4(

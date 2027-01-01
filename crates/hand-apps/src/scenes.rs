@@ -9,10 +9,9 @@ use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
     Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Console as _, Delivery,
-    Drawer, Errand, FarFiles, FarNews, Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps,
-    Modem, Moment, Offer, Outgoing, Pairing, Post, Pref, Receiving, Record, Records, Saving, Search, SentTime,
-    Settings, Shows, Space, SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, UpdateState, Verdict, VpnFile,
-    VpnWay, Wants,
+    Drawer, Errand, FarFiles, FarNews, Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment,
+    Offer, Outgoing, Pairing, Post, Pref, Receiving, Record, Records, Saving, Search, SentTime, Settings, Shows, Space,
+    SyncNews, System, Tape, Test, Tested, Times, Trip, Trouble, UpdateState, Verdict, VpnFile, VpnWay, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -47,7 +46,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 251] = [
+pub static SCENES: [(&str, Scene); 252] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -502,6 +501,10 @@ pub static SCENES: [(&str, Scene); 251] = [
         s.sys.use_session(0);
         s.terminal();
         s.keys(&[Key::Menu]);
+    }),
+    ("50c-snippets", |s| {
+        s.terminal();
+        s.keys(&[Key::Command('P')]);
     }),
     ("51-terminal-wide", |s| {
         s.terminal();

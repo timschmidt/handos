@@ -111,6 +111,8 @@ For work on another computer by SSH. It needs a Wi-Fi network: join one in Setti
 - with a password, which is asked for each time and never kept;
 - with a key from the vault. Make one there, and put its public half on the other computer, into `~/.ssh/authorized_keys`.
 
+Some computers are reached only through another one. Add that one first. Then, on the page of the other, choose it in place of **Via: none**, beside the port. The device logs in to both, and asks for each by its name. The jump host sees neither your password nor what you type. One jump host is possible, not several in a row.
+
 The first time the device shows the key of the host. Compare it: on the other computer, `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints it. If the host shows another key one day, the device stops. That happens after a new installation, and also if somebody is in between.
 
 Somebody can record a connection today and read it years later, when there are large quantum computers. Newer SSH servers prevent that, OpenSSH from version 9.0 on, and the terminal uses it by itself. With an older one it stops before a password or key is used:
@@ -126,15 +128,17 @@ In the terminal the menu has:
 | `sym` `W` | **On its side**: 80 columns instead of 40 |
 | `sym` `C` | **Copy** what is marked, or what is to be seen. Hold a word to mark it. |
 | `sym` `V` | **Paste** |
-| `sym` `F` | **Files** of this host, beside the terminal |
-| `sym` `L` | **One more shell** on this host |
+| `sym` `K` | **Columns…**: 40, or 30 in large letters, or 48 in small ones |
+| `sym` `P` | **Snippets**: lines that you type often |
 | `sym` `S` | **To** the other connection. Its name stands behind it. |
 | `sym` `H` | **Hosts** |
 | `sym` `D` | **Disconnect**. The text goes with it. |
 
 Slide a finger down to read what has gone by.
 
-Two connections can be open at a time, to two hosts or to the same one, and one of them can be for files. In the list of hosts `Enter` leads back to one that is open. For a third, disconnect one first. Each keeps some 1,000 lines of what has gone by.
+A snippet is typed into the terminal when you choose it, and nothing runs before you press `Enter`. Up to 12 are kept. They are not encrypted, so no password belongs there.
+
+Two connections can be open at a time, to two hosts or to the same one, and one of them can be for files. In the list of hosts `Enter` leads back to one that is open, and `sym` `L`, **One more shell**, opens a second one there. For a third, disconnect one first. Each keeps some 1,000 lines of what has gone by.
 
 They go on while the device is locked, and nothing of them is to be seen until you unlock. If the Wi-Fi goes, a connection ends and says so, also if your last typing may not have arrived; `Enter` connects again. What runs on the other computer usually ends with it, unless you started it in `tmux` or `screen` there.
 

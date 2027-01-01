@@ -7,7 +7,7 @@ use hand_apps::services::SESSIONS;
 use hand_ssh::{Random, RandomError, Time};
 use hand_system::far;
 use hand_system::remote::Wish;
-use hand_system::ssh::{Buffers, Dial, Line, run};
+use hand_system::ssh::{Buffers, Dial, Line, both, run};
 use hand_system::wire::{Wire, carry};
 use std::pin::Pin;
 use std::time::{Duration, Instant};
@@ -29,6 +29,7 @@ impl Time for PcTime {
     }
 }
 
+#[derive(Clone, Copy)]
 struct PcRandom;
 
 impl Random for PcRandom {
@@ -80,8 +81,8 @@ impl Carrier {
         let one = move |line| async move {
             let (time, mut buffers) = (PcTime(Instant::now()), Box::new(Buffers::NEW));
             let (wire, mut sockets) = (Box::new(Wire::<NoopRawMutex>::new()), PcDial::default());
-            let (mut dial, mut random) = (wire.far(), PcRandom);
-            let ssh = run(line, files, &mut dial, &time, &mut random, &mut buffers, &hand_apps::strings::EN);
+            let (mut dial, mut dice) = (wire.far(), [PcRandom; 2]);
+            let ssh = run(line, files, &mut dial, &time, both(&mut dice), &mut buffers, &hand_apps::strings::EN);
             embassy_futures::join::join(ssh, carry(&wire, &mut sockets)).await;
         };
         let task = Box::pin(async move { _ = embassy_futures::join::join_array(lines.map(one)).await });

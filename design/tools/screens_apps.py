@@ -848,8 +848,17 @@ def terminal(c):
 @screen("50b-terminal-menu", "The menu of the terminal. Two connections can be open, here a shell and the files of another host: S goes to the other one.", TOOL)
 def terminal_menu(c):
     terminal(c)
-    ui.menu(c, [[("On its side", "W"), ("Copy", "C"), ("Paste", "V")],
-                [("To files of build", "S"), ("Files", "F"), ("One more shell", "L"), ("Hosts", "H"), ("Disconnect", "D")]], sel=0)
+    ui.menu(c, [[("On its side", "W"), ("Columns…", "K"), ("Copy", "C"), ("Paste", "V")],
+                [("To files of build", "S"), ("Snippets", "P"), ("Hosts", "H"), ("Disconnect", "D")]], sel=0)
+
+
+@screen("50c-snippets", "Lines that are typed often. One goes into the terminal as if it was typed; Enter is up to the person.", TOOL)
+def snippets(c):
+    ui.title(c, "Snippets", back=True)
+    for i, s in enumerate(("tmux new -A -s main", "df -h", "tail -f logs/mesh.log", "sudo systemctl restart wx")):
+        ui.row(c, TOP + i * ROW, s, sel=i == 0)
+    c.text(8, BOT - ROW // 2 + 5, "It is typed, and Enter is up to you.", "small")
+    ui.bar(c, "Insert", "New", "icon:menu")
 
 
 @screen("51-terminal-wide", "Terminal on its side: 80 columns by 24 rows in a 4 x 8 face, for what will not wrap. Drawn here with 5 x 8 at 64 columns until that face exists.", TOOL)
@@ -891,7 +900,7 @@ def hosts(c, sel=0):
     ui.bar(c, "Connect", "New", right=("Keys",))
 
 
-@screen("52b-host", "How to reach a host. The last row names how the last connection agreed on its keys, and whether that protects against quantum computers.", TOOL)
+@screen("52b-host", "How to reach a host. Beside the port, the host that leads to it if it is not reached directly. The last row names how the last connection agreed on its keys, and whether that protects against quantum computers.", TOOL)
 def host(c):
     ui.title(c, "Edit host", back=True)
     texts = ("build", "build.example.org", "2222", "me", None, "")
@@ -902,6 +911,8 @@ def host(c):
             ui.popup(c, 78, y + 9, "Password")
         else:
             ui.field(c, 74, y, 60 if label == "Port" else 158, text, i == 0, 26, ph="The usual shell")
+        if label == "Port":
+            ui.popup(c, 145, y + 9, "Via: none")
     c.para(8, TOP + 198, "The password is asked for each time, also if the host does not take the key.", 224, "small", lead=13)
     ui.row(c, BOT - ROW, "Warn if not quantum-safe", "Last: not safe · curve25519-sha256", toggle=True, rule=False)
     ui.bar(c, "Done", "icon:trash")

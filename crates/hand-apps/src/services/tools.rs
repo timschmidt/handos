@@ -53,6 +53,8 @@ pub enum Pref {
     RaiseToWake,
     /// What is printed on external keyboards, as `Strings::key_layouts`.
     KeyLayout,
+    /// How many columns the upright terminal has, as [`super::COLUMNS`].
+    TermColumns,
 }
 
 /// The one with a converter for sound. The other has a modem at the same pins,
@@ -64,7 +66,7 @@ impl Pref {
     pub const COUNT: usize = Self::ALL.len();
     /// In their order. A new one goes to the end: the numbers are kept in
     /// flash.
-    pub const ALL: [Self; 33] = {
+    pub const ALL: [Self; 34] = {
         use Pref::*;
         [
             LightTime,
@@ -100,6 +102,7 @@ impl Pref {
             BooksByTitle,
             RaiseToWake,
             KeyLayout,
+            TermColumns,
         ]
     };
 

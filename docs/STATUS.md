@@ -4,7 +4,13 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
-- **Two connections in the terminal,** to two hosts or to the same one, one of them perhaps for files. `sym` `S` goes to the other, `L` opens one more shell, `F` the files of the host. In the list of hosts `Enter` leads back to one that is open. Guide: [Terminal](guide/tools.md).
+- **Jump hosts, snippets, and three widths.** Guide: [Terminal](guide/tools.md).
+  - On the page of a host, beside the port: the one that leads to it. Two logins in a row, each with its own key and questions under its own name; the host's key is checked by the device, so the jump host sees only encrypted data. The same address behind another jump host counts as another machine. If the jump host was deleted there is no connection, never one beside it. The buffers of a connection are shared out between the two, so it costs no PSRAM but the second client's state.
+  - Against OpenSSH 10.0 in the simulator: a shell, a file of 700 KB, a password for the host behind, a jump host that allows no forwarding.
+  - `sym` `P`: up to 12 lines, which are typed and not run. In flash beside the hosts; a power cut between any two writes loses none.
+  - `sym` `K`: 30, 40 or 48 columns, kept over a restart. To make room in the menu, **Files** and **One more shell** are in the list of hosts only.
+  - Not tried on the unit: all of it.
+- **Two connections in the terminal,** to two hosts or to the same one, one of them perhaps for files. `sym` `S` goes to the other. In the list of hosts `Enter` leads back to one that is open, and `sym` `L` opens one more shell there. Guide: [Terminal](guide/tools.md).
   - The plan said three with 5,000 lines each. Each costs some 100 KB of PSRAM by the sizes of the types: 60 for the terminal with its scrollback, 10 for the line, 21 for the buffers and 12 for the socket. No more stack: both take turns on the 56 KB of the one thread. To make room, the scrollback went from 128 KB to 36 each (some 1,100 lines of ordinary text; 24 KB with `cellular`), and the window of a connection from 16 to 8 KB, which may make a download slower. So two need about as much as the one before did, 217 KB in place of 216.
   - In the simulator against OpenSSH 10.0 and a small server: two shells with half a line typed in each, a third refused, a file that comes while the shell works, a host that is deleted takes only its own session along.
   - A menu with more than eight rows lost the last ones without a word. That is now an error in every test.

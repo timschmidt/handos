@@ -5,6 +5,30 @@ use hand_ui::Str;
 
 pub const HOSTS: usize = 16;
 
+/// Stands for a jump host that was deleted, and whose place another has by now.
+/// Whoever wanted to go by it must not go without it.
+const GONE: u8 = 0xfe;
+
+/// Where a host is. The same address behind another jump host is another
+/// machine.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Place {
+    pub address: Str<64>,
+    pub port: u16,
+    /// The place in the store of the host that leads there.
+    pub via: Option<u8>,
+}
+
+impl Place {
+    pub(crate) fn of(f: &HostForm) -> Self {
+        Self { address: f.address, port: f.port, via: f.via }
+    }
+
+    fn is(&self, f: &HostForm) -> bool {
+        (self.port, self.via) == (f.port, f.via) && self.address.eq_ignore_ascii_case(&f.address)
+    }
+}
+
 /// A host as it is kept.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Saved {
@@ -33,7 +57,7 @@ fn text<const N: usize>(from: &mut &[u8]) -> Option<Str<N>> {
 
 impl Saved {
     /// The longest form of [`Saved::write`].
-    pub const MAX: usize = 1 + 2 + 2 + 4 + 33 + 4 + 24 + 64 + 32 + 64 + 2;
+    pub const MAX: usize = 1 + 2 + 2 + 4 + 33 + 4 + 24 + 64 + 32 + 64 + 3;
 
     /// Returns how many bytes there are.
     pub fn write(&self, out: &mut [u8; Self::MAX]) -> usize {
@@ -54,14 +78,15 @@ impl Saved {
             put(&[s.len() as u8]);
             put(s.as_bytes());
         }
-        // Versions before this ended here, and read no further.
+        // Each version reads as much of the rest as it knows, and none misses
+        // what an older one did not write.
         let exchange = match self.exchange {
             None => 0,
             Some(Exchange::MlKem) => 1,
             Some(Exchange::Sntrup) => 2,
             Some(Exchange::X25519) => 3,
         };
-        put(&[f.old_is_fine.into(), exchange]);
+        put(&[f.old_is_fine.into(), exchange, f.via.map_or(0, |v| v + 1)]);
         n
     }
 
@@ -87,7 +112,8 @@ impl Saved {
             Some(3) => Some(Exchange::X25519),
             _ => None,
         };
-        let form = HostForm { name, address, port, user, key, command, old_is_fine };
+        let via = b.get(2).and_then(|v| v.checked_sub(1)).map(|v| if usize::from(v) < HOSTS { v } else { GONE });
+        let form = HostForm { name, address, port, user, key, command, old_is_fine, via };
         Some(Self { slot, order, form, known, exchange })
     }
 }
@@ -133,7 +159,7 @@ impl Hosts {
         let n = self.len();
         if i < n {
             let Some(h) = &mut self.list[i] else { return false };
-            let moved = (h.form.address, h.form.port) != (form.address, form.port);
+            let moved = Place::of(&h.form) != Place::of(form);
             h.form = *form;
             // It is another host now, whose key nobody has seen, and nothing
             // was decided about it.
@@ -147,6 +173,10 @@ impl Hosts {
         let Some(slot) = (0..HOSTS as u8).find(|s| !used(s)).or(self.trashed.map(|t| t.slot)) else { return false };
         // With all places taken, the deleted one is gone for good.
         self.trashed.take_if(|t| t.slot == slot);
+        for h in self.list.iter_mut().flatten().filter(|h| h.form.via == Some(slot)) {
+            h.form.via = Some(GONE);
+            self.changed |= 1 << h.slot;
+        }
         let order = self.list.iter().flatten().map(|h| h.order).max().map_or(0, |o| o.saturating_add(1));
         self.insert(Saved { slot, order, form: *form, known: None, exchange: None });
         self.changed |= 1 << slot;
@@ -167,21 +197,28 @@ impl Hosts {
         }
     }
 
-    /// The key of whoever answers there, under any of the names.
+    /// What others call host `i`, as their [`HostForm::via`]. It never changes.
     #[must_use]
-    pub fn known(&self, address: &str, port: u16) -> Option<[u8; 32]> {
-        self.at(address, port).find_map(|h| h.known)
+    pub fn id(&self, i: usize) -> Option<u8> {
+        self.get(i).map(|h| h.slot)
     }
 
-    fn at<'a>(&'a self, address: &'a str, port: u16) -> impl Iterator<Item = &'a Saved> {
-        let same = move |h: &&Saved| h.form.port == port && h.form.address.eq_ignore_ascii_case(address);
-        self.list.iter().flatten().filter(same)
+    /// Where the host with this id is in the list.
+    #[must_use]
+    pub fn find(&self, id: u8) -> Option<usize> {
+        self.list.iter().flatten().position(|h| h.slot == id)
+    }
+
+    /// The key of whoever answers there, under any of the names.
+    #[must_use]
+    pub fn known(&self, at: &Place) -> Option<[u8; 32]> {
+        self.list.iter().flatten().filter(|h| at.is(&h.form)).find_map(|h| h.known)
     }
 
     /// The host there has proven that it owns this key.
-    pub fn learn(&mut self, address: &str, port: u16, key: [u8; 32]) {
+    pub fn learn(&mut self, at: &Place, key: [u8; 32]) {
         for h in self.list.iter_mut().flatten() {
-            if h.form.port == port && h.form.address.eq_ignore_ascii_case(address) && h.known != Some(key) {
+            if at.is(&h.form) && h.known != Some(key) {
                 h.known = Some(key);
                 self.changed |= 1 << h.slot;
             }
@@ -189,10 +226,9 @@ impl Hosts {
     }
 
     /// The host there has agreed on keys in this way.
-    pub fn used(&mut self, address: &str, port: u16, exchange: Exchange) {
+    pub fn used(&mut self, at: &Place, exchange: Exchange) {
         for h in self.list.iter_mut().flatten() {
-            let same = h.form.port == port && h.form.address.eq_ignore_ascii_case(address);
-            if same && h.exchange != Some(exchange) {
+            if at.is(&h.form) && h.exchange != Some(exchange) {
                 h.exchange = Some(exchange);
                 self.changed |= 1 << h.slot;
             }
@@ -229,7 +265,43 @@ mod tests {
             key: Some(7),
             command: "tmux".into(),
             old_is_fine: false,
+            via: None,
         }
+    }
+
+    fn at(address: &str, port: u16) -> Place {
+        Place { address: address.into(), port, via: None }
+    }
+
+    /// Deleted and brought back it is the same; but nobody else takes its
+    /// place for those that went by it.
+    #[test]
+    fn a_jump_host_is_never_another_one() {
+        let mut h = Hosts::default();
+        h.set(0, &form("jump"));
+        let via = h.id(0);
+        h.set(1, &HostForm { address: "b".into(), via, ..form("behind") });
+        // Behind it lies another network, where the address is another host.
+        h.learn(&at("b", 22), [1; 32]);
+        assert_eq!(h.get(1).unwrap().known, None);
+        h.learn(&Place { via, ..at("b", 22) }, [2; 32]);
+        assert_eq!(h.get(1).unwrap().known, Some([2; 32]));
+        h.trash(0);
+        assert_eq!(h.find(via.unwrap()), None);
+        h.restore();
+        assert_eq!(h.find(via.unwrap()), Some(0));
+        h.trash(0);
+        // With all places but this one taken, the next has to take it.
+        for i in 1..HOSTS {
+            assert!(h.set(i, &form("other")));
+        }
+        assert_eq!(h.id(HOSTS - 1), via);
+        let now = h.get(0).unwrap().form.via.unwrap();
+        assert!(Some(now) != via && h.find(now).is_none());
+        // That is also so after a restart.
+        let mut b = [0; Saved::MAX];
+        let n = h.get(0).unwrap().write(&mut b);
+        assert_eq!(Saved::read(1, &b[..n]).unwrap().form.via, Some(now));
     }
 
     #[test]
@@ -254,9 +326,9 @@ mod tests {
         let mut h = Hosts::default();
         h.set(0, &form("a"));
         h.set(1, &form("b"));
-        h.learn("A.example.org", 22, [3; 32]);
-        assert_eq!(h.known("a.example.org", 22), Some([3; 32]));
-        assert_eq!(h.known("a.example.org", 2222), None);
+        h.learn(&at("A.example.org", 22), [3; 32]);
+        assert_eq!(h.known(&at("a.example.org", 22)), Some([3; 32]));
+        assert_eq!(h.known(&at("a.example.org", 2222)), None);
         for i in 0..2 {
             h.set(i, &HostForm { port: 2222, ..form("a") });
             assert_eq!(h.get(i).unwrap().known, None);
@@ -268,16 +340,16 @@ mod tests {
     fn a_host_that_moves_is_asked_about_again() {
         let mut h = Hosts::default();
         h.set(0, &form("a"));
-        h.used("A.example.org", 22, Exchange::X25519);
+        h.used(&at("A.example.org", 22), Exchange::X25519);
         h.set(0, &HostForm { name: "b".into(), old_is_fine: true, ..form("a") });
         let now = |h: &Hosts| h.get(0).map(|h| (h.exchange, h.form.old_is_fine)).unwrap();
         assert_eq!(now(&h), (Some(Exchange::X25519), true));
         h.set(0, &HostForm { address: "b.example.org".into(), old_is_fine: true, ..form("a") });
         assert_eq!(now(&h), (None, false));
         // The flash is spared if it is the same as the last time.
-        h.used("b.example.org", 22, Exchange::MlKem);
+        h.used(&at("b.example.org", 22), Exchange::MlKem);
         h.saved(0);
-        h.used("b.example.org", 22, Exchange::MlKem);
+        h.used(&at("b.example.org", 22), Exchange::MlKem);
         assert!(!h.is_changed());
     }
 
@@ -296,7 +368,7 @@ mod tests {
         // And that version finds all it knows in what this one writes.
         let mut b = [0; Saved::MAX];
         let n = h.write(&mut b);
-        assert_eq!((&b[..n - 2], &b[n - 2..n]), (&old[..], &[0, 0][..]));
+        assert_eq!((&b[..n - 3], &b[n - 3..n]), (&old[..], &[0, 0, 0][..]));
     }
 
     #[test]
@@ -310,6 +382,7 @@ mod tests {
             key: Some(u32::MAX),
             command: long(64).as_str().into(),
             old_is_fine: true,
+            via: Some(15),
         };
         let full = |exchange| Saved { slot: 3, order: 9, form: f, known: Some([5; 32]), exchange: Some(exchange) };
         let empty = Saved { slot: 3, ..Saved::default() };
