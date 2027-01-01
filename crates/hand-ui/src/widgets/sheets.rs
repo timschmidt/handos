@@ -3,7 +3,7 @@
 //! They get their own [`UiState`](crate::UiState) and pass; the screen below
 //! is drawn first and receives no events.
 
-use super::controls::{Button, StripKey};
+use super::controls::{Button, Size, StripKey};
 use crate::font::{Font, HEAD, LARGE, SMALL, TERM6, TERM8, UI, UI_BOLD};
 use crate::geom::{Point, Rect};
 use crate::image::{Image, icons};
@@ -111,12 +111,19 @@ impl Ui<'_> {
 
     /// The buttons below `room`, and the one that is used.
     fn dialog_buttons(&mut self, room: Rect, buttons: &[Button<'_>]) -> Option<usize> {
-        let width = |b: &Button<'_>, large| (b.large(large).label_width() + 20).max(56);
-        let all = buttons.iter().map(|b| width(b, true) + 10).sum::<i32>();
-        let large = self.c.is_large() && all <= room.w - 14;
+        let width = |b: &Button<'_>, size| match size {
+            Size::Small => b.sized(size).label_width() + 14,
+            _ => (b.sized(size).label_width() + 20).max(56),
+        };
+        let all = |size| buttons.iter().map(|b| width(b, size) + 10).sum::<i32>();
+        let size = match self.c.is_large() {
+            true if all(Size::Large) <= room.w - 14 => Size::Large,
+            _ if all(Size::Normal) <= room.w - 6 => Size::Normal,
+            _ => Size::Small,
+        };
         let (mut x, mut used) = (room.right() - 12, None);
-        for (i, b) in buttons.iter().map(|b| b.large(large)).enumerate().rev() {
-            let w = width(&b, large);
+        for (i, b) in buttons.iter().map(|b| b.sized(size)).enumerate().rev() {
+            let w = width(&b, size);
             x -= w;
             if b.is_default() {
                 self.autofocus();
@@ -124,7 +131,7 @@ impl Ui<'_> {
             if self.button(Rect::new(x, room.bottom() + 5, w, 26), b) {
                 used = Some(i);
             }
-            x -= 10;
+            x -= if size == Size::Small { 7 } else { 10 };
         }
         used
     }

@@ -54,6 +54,9 @@ pub enum Key {
     Alt(char),
     /// F1 to F12, in the terminal.
     Function(u8),
+    /// The letter before the caret gets its next accent: `alt` with the space
+    /// bar, in a text. A space where there is none.
+    Accent,
     /// Deletes what stands behind the caret.
     Delete,
     /// In code: the sign that belongs to this letter, see `r07-signs`.
@@ -540,6 +543,8 @@ impl Keyboard {
             Switch::Letter(c) if alt || (mode == Mode::Number && alt_of(c).is_ascii_digit()) => Key::Char(alt_of(c)),
             Switch::Letter(c) if shift => Key::Char(char::from(c.to_ascii_uppercase())),
             Switch::Letter(c) => Key::Char(char::from(c)),
+            // Not while `alt` is locked: then somebody types numbers.
+            Switch::Space if alt && mode == Mode::Text && self.alt.state != Sticky::Locked => Key::Accent,
             Switch::Space => Key::Char(' '),
             Switch::Dollar => Key::Char('$'),
             Switch::Enter => Key::Enter,
@@ -640,6 +645,24 @@ mod tests {
             assert_eq!(k.switch(Switch::Sym, false, 5030, mode), Presses::default());
             assert_eq!(k.due(), None);
         }
+    }
+
+    #[test]
+    fn alt_and_space_give_an_accent_in_a_text() {
+        let (mut k, mut t) = (Keyboard::new(), 0);
+        let keys = [L('u'), Switch::Alt, Switch::Space, Switch::Space];
+        assert_eq!(tap(&mut k, &mut t, Mode::Text, &keys), [Key::Char('u'), Key::Accent, Key::Char(' ')]);
+        k.switch(Switch::Alt, true, 9000, Mode::Text);
+        for _ in 0..3 {
+            assert_eq!(tap(&mut k, &mut t, Mode::Text, &[Switch::Space]), [Key::Accent]);
+        }
+        k.switch(Switch::Alt, false, 9100, Mode::Text);
+        for mode in [Mode::List, Mode::Code, Mode::Number, Mode::Terminal, Mode::Keys] {
+            assert_eq!(tap(&mut k, &mut t, mode, &[Switch::Alt, Switch::Space]), [Key::Char(' ')], "{mode:?}");
+        }
+        // Numbers with spaces between them.
+        let keys = [Switch::Alt, Switch::Alt, L('w'), Switch::Space, L('e')];
+        assert_eq!(tap(&mut k, &mut t, Mode::Text, &keys), [Key::Char('1'), Key::Char(' '), Key::Char('2')]);
     }
 
     #[test]

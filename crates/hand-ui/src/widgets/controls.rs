@@ -39,7 +39,32 @@ pub struct Button<'b> {
     disabled: Option<&'b str>,
     width: i32,
     on: bool,
-    large: bool,
+    size: Size,
+}
+
+/// Of the word on a button.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Size {
+    /// Where the words of a language are too long for their place.
+    Small,
+    #[default]
+    Normal,
+    Large,
+}
+
+impl Size {
+    pub(super) fn face(self) -> &'static Font {
+        match self {
+            Size::Small => &SMALL,
+            Size::Normal => &UI,
+            Size::Large => &LARGE,
+        }
+    }
+
+    /// Of a button in the command bar, both sides together.
+    fn margin(self) -> i32 {
+        if self == Size::Small { 12 } else { 18 }
+    }
 }
 
 impl<'b> From<&'b str> for Button<'b> {
@@ -103,19 +128,19 @@ impl<'b> Button<'b> {
             return self.width;
         }
         match (self.label.is_empty(), self.icon.is_some()) {
-            (false, icon) => self.label_width() + 18 + if icon { 18 } else { 0 },
+            (false, icon) => self.label_width() + self.size.margin() + if icon { 18 } else { 0 },
             (true, _) => 30,
         }
     }
 
-    /// Its word in large text. For whoever has made room for it.
-    pub(super) fn large(mut self, large: bool) -> Self {
-        self.large = large;
+    /// Its word in another size. For whoever has looked at the room.
+    pub(super) fn sized(mut self, size: Size) -> Self {
+        self.size = size;
         self
     }
 
     fn face(&self) -> &'static Font {
-        if self.large { &LARGE } else { &UI }
+        self.size.face()
     }
 
     /// How wide its picture and word are.
@@ -251,8 +276,10 @@ impl Ui<'_> {
     /// A button; true when it is used.
     pub fn button<'b>(&mut self, r: Rect, b: impl Into<Button<'b>>) -> bool {
         let mut b = b.into();
-        if self.c.is_large() && r.h >= 20 && b.large(true).content() + 8 <= r.w {
-            b = b.large(true);
+        if self.c.is_large() && r.h >= 20 && b.sized(Size::Large).content() + 8 <= r.w {
+            b = b.sized(Size::Large);
+        } else if b.size == Size::Normal && b.content() + 6 > r.w {
+            b = b.sized(Size::Small);
         }
         let mut hit = self.target(r);
         // What Enter does is ringed: the focused button, else the default.
@@ -378,10 +405,13 @@ impl Ui<'_> {
                 *on = i;
             }
         }
+        // All of them in one size, also where another language has long words.
+        let fits = labels.iter().all(|l| UI_BOLD.width(l) <= w - 2);
+        let [plain, bold] = if fits { [&UI, &UI_BOLD] } else { [&SMALL, &SMALL_BOLD] };
         for (i, label) in labels.iter().enumerate() {
             let x = i as i32 * w;
             let r = Rect::new(x, y, if i + 1 == n { screen::WIDTH - x } else { w }, 26);
-            let (font, ink) = if i == *on { (&UI_BOLD, Ink::White) } else { (&UI, Ink::Black) };
+            let (font, ink) = if i == *on { (bold, Ink::White) } else { (plain, Ink::Black) };
             if i == *on {
                 self.c.fill(r, Ink::Black);
             }

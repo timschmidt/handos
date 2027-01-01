@@ -619,7 +619,9 @@ impl Screen for Letter {
                 ui.take();
                 return Nav::Back;
             }
-            Some(Key::Char(_) | Key::Enter | Key::Command('X' | 'x' | 'V' | 'v' | 'Z' | 'z')) => ui.take(),
+            Some(Key::Char(_) | Key::Accent | Key::Enter | Key::Command('X' | 'x' | 'V' | 'v' | 'Z' | 'z')) => {
+                ui.take()
+            }
             _ => {}
         }
         let Some(text) = cx.sys.letter(self.number) else { return Nav::Back };

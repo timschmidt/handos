@@ -11,6 +11,7 @@ mod list;
 mod sheets;
 
 pub use bars::{Bar, Status, draw_battery, draw_status, signal_bars};
+pub(crate) use controls::Size;
 pub use controls::{
     Button, CodeKey, StripKey, draw_check, draw_keycap, draw_option, draw_popup, draw_progress, draw_radio,
     draw_switch, popup_in,

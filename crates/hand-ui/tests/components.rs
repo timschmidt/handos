@@ -232,3 +232,35 @@ fn delete_in_a_field() {
     }
     assert_eq!(all, [(true, true, "ac".into()), (true, true, "a".into()), (true, true, "a".into())]);
 }
+
+/// `alt` and the space bar go through the accents of the letter before the
+/// caret, and type a space where there are none.
+#[test]
+fn accents_in_a_field() {
+    let (mut st, status) = (UiState::default(), Status::default());
+    let mut go = |text: &str, edit: &mut Edit, times: usize| {
+        let mut text: Str<16> = text.into();
+        for i in 0..times {
+            let mut ui = Ui::event(&mut st, &status, Input::Key(Key::Accent.into()), 1000 + i as u64);
+            assert!(ui.autofocus().field(Rect::new(10, 40, 100, 26), edit, &mut text, ""), "{text}");
+            ui.finish();
+        }
+        (text.to_string(), edit.caret())
+    };
+    for (from, times, to) in [
+        ("fu", 1, "fü"),
+        ("fu", 2, "fù"),
+        ("FU", 1, "FÜ"),
+        ("o", 8, "o"),
+        ("gros", 1, "groß"),
+        ("S", 1, "Ś"),
+        ("é", 1, "è"),
+        ("b", 1, "b "),
+        ("a ", 1, "a  "),
+        ("", 1, " "),
+    ] {
+        assert_eq!(go(from, &mut Edit::at_end(from), times), (to.into(), to.len()), "{from} {times}");
+    }
+    // In the middle of a word, and only there.
+    assert_eq!(go("uber", &mut Edit::at(1), 1), ("über".into(), 2));
+}

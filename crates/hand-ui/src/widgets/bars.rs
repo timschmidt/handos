@@ -1,7 +1,8 @@
 //! The title bar with its status area, and the command bar.
 
 use super::controls::Button;
-use crate::font::{Font, HEAD, LARGE, UI, UI_BOLD};
+use super::controls::Size;
+use crate::font::{Font, HEAD, UI_BOLD};
 use crate::geom::Rect;
 use crate::image::{Image, icons};
 use crate::string::Str;
@@ -200,6 +201,17 @@ impl<'a> Ui<'a> {
     }
 }
 
+impl Ui<'_> {
+    /// A number at the right end of a command bar that has only actions at its
+    /// left. Comes after them.
+    pub fn bar_number(&mut self, n: &str) {
+        let (normal, large) = (UI_BOLD.width(n) + 2, self.c.face(&UI_BOLD).width(n) + 2);
+        let size = self.st.bar.next(normal, self.c.is_large().then_some(large));
+        let wide = if size == Size::Large { large } else { normal };
+        self.c.label_right(screen::WIDTH - 8, BAR_TOP + 13, wide, n, &UI_BOLD, Ink::Black);
+    }
+}
+
 /// The command bar being filled. Each call places the next item inwards from
 /// its side and returns true when it is used.
 pub struct Bar<'u, 'a> {
@@ -211,12 +223,13 @@ pub struct Bar<'u, 'a> {
 impl Bar<'_, '_> {
     /// The button in its size, and its width.
     fn size<'b>(&mut self, b: Button<'b>) -> (Button<'b>, i32) {
-        let large = b.large(true);
-        if self.ui.c.is_large() && self.ui.st.bar.next(b.bar_width(), large.bar_width()) {
-            (large, large.bar_width())
-        } else {
-            (b, b.bar_width())
-        }
+        let wide = |size| b.sized(size).bar_width();
+        let size = self.next(wide);
+        (b.sized(size), wide(size))
+    }
+
+    fn next(&mut self, wide: impl Fn(Size) -> i32) -> Size {
+        self.ui.st.bar.next(wide(Size::Normal), self.ui.c.is_large().then(|| wide(Size::Large)))
     }
 
     /// The next action from the left.
@@ -238,8 +251,7 @@ impl Bar<'_, '_> {
     /// The next choice from the right: its present value with a triangle.
     pub fn pop(&mut self, value: &str) -> bool {
         let wide = |f: &Font| f.width(value) + 14;
-        let large = self.ui.c.is_large() && self.ui.st.bar.next(wide(&UI), wide(&LARGE));
-        let face = if large { &LARGE } else { &UI };
+        let face = self.next(|size| wide(size.face())).face();
         self.right -= wide(face);
         let used = self.ui.bar_popup(self.right, BAR_TOP + 14, value, face);
         self.right -= 5;

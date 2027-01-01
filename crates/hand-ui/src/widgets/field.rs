@@ -57,6 +57,24 @@ const FIRST: i32 = 10;
 /// The caret's room above and below the capitals.
 const CARET_UP: i32 = 3;
 
+/// Letters with their accents, in the order in which [`Key::Accent`] goes
+/// through them: first what German and French need.
+const ACCENTS: [&str; 11] =
+    ["aäàâáãåæ", "cçćč", "eéèêë", "iîïíì", "lł", "nñń", "oöôœóòõø", "sßśš", "uüùûú", "yÿý", "zžźż"];
+
+/// The next one after `c`, which may have an accent already; after the last
+/// comes the plain letter again.
+fn next_accent(c: char) -> Option<char> {
+    let small = c.to_lowercase().next()?;
+    let row = ACCENTS.iter().find(|r| r.contains(small))?;
+    let after = row.chars().cycle().skip_while(|x| *x != small).skip(1);
+    if small == c {
+        return after.take(1).next();
+    }
+    // ß has no capital letter that is one sign.
+    after.take(row.chars().count()).find_map(|x| x.to_uppercase().next().filter(|_| x.to_uppercase().count() == 1))
+}
+
 /// Replaces the selection by `s`, with a way back if there are tools.
 fn replace(tools: Option<&mut TextTools>, st: &mut Edit, buf: &mut dyn TextBuf, s: &str) -> Option<TextNews> {
     let done = match tools {
@@ -155,6 +173,16 @@ impl Ui<'_> {
                     news = replace(tools, st, buf, "");
                     true
                 }
+            }
+            Key::Accent => {
+                st.settle(buf.text());
+                let before = buf.text().get(..st.caret()).and_then(|t| t.chars().next_back());
+                let accent = before.and_then(next_accent).filter(|_| st.selection().is_empty());
+                if accent.is_some() {
+                    st.go(buf.text(), Move::Left, true);
+                }
+                news = replace(tools, st, buf, accent.unwrap_or(' ').encode_utf8(&mut [0; 4]));
+                true
             }
             // At the end of the text it does nothing, and leads nowhere.
             Key::Delete => {
@@ -265,7 +293,8 @@ impl Ui<'_> {
                 if self.edit_key(st, buf, p, mode) {
                     self.take();
                     self.caret_moved();
-                    changed = matches!(p.key, Key::Char(_) | Key::Backspace | Key::Delete | Key::Command(_));
+                    changed =
+                        matches!(p.key, Key::Char(_) | Key::Accent | Key::Backspace | Key::Delete | Key::Command(_));
                 }
                 self.one_too_many(p, changed);
             }
@@ -426,8 +455,10 @@ impl Ui<'_> {
                 if used {
                     self.take();
                     self.caret_moved();
-                    changed =
-                        matches!(p.key, Key::Char(_) | Key::Enter | Key::Backspace | Key::Delete | Key::Command(_));
+                    changed = matches!(
+                        p.key,
+                        Key::Char(_) | Key::Accent | Key::Enter | Key::Backspace | Key::Delete | Key::Command(_)
+                    );
                 }
                 self.one_too_many(p, changed);
             }

@@ -18,7 +18,7 @@ use crate::string::Str;
 use crate::tokens::{layout, motion, screen, touch};
 use crate::tools::{Refused, TextTools};
 use crate::touch::{Dir, Gesture};
-use crate::widgets::Status;
+use crate::widgets::{Size, Status};
 use crate::{Surface, Told, keys};
 
 /// The whole screen.
@@ -108,7 +108,7 @@ pub struct UiState {
     pub(crate) bar: BarPlan,
 }
 
-/// Which words of the command bar are large. Its items come one after the
+/// Which size the words of the command bar have. Its items come one after the
 /// other, so what there is room for is known only once all were there: each
 /// pass leaves it to the next one.
 #[derive(Clone, Copy, Debug, Default)]
@@ -117,6 +117,8 @@ pub(crate) struct BarPlan {
     need: [(i32, i32); BarPlan::MOST],
     count: usize,
     large: [bool; BarPlan::MOST],
+    /// Not even the normal ones have room beside each other.
+    is_small: bool,
 }
 
 impl BarPlan {
@@ -126,14 +128,18 @@ impl BarPlan {
         self.count = 0;
     }
 
-    /// The next item: whether it is large in this pass.
-    pub fn next(&mut self, normal: i32, large: i32) -> bool {
+    /// The next item and its size in this pass. `large`: if that is wanted.
+    pub fn next(&mut self, normal: i32, large: Option<i32>) -> Size {
         let i = self.count;
         self.count += 1;
         if let Some(n) = self.need.get_mut(i) {
-            *n = (normal, large);
+            *n = (normal, large.unwrap_or(normal));
         }
-        self.large.get(i).copied().unwrap_or(false)
+        match self.large.get(i) {
+            _ if self.is_small => Size::Small,
+            Some(true) if large.is_some() => Size::Large,
+            _ => Size::Normal,
+        }
     }
 
     /// The first ones first, as far as all still stand beside each other.
@@ -144,6 +150,7 @@ impl BarPlan {
             *on = large - normal <= free;
             free -= if *on { large - normal } else { 0 };
         }
+        self.is_small = free < 0;
     }
 }
 

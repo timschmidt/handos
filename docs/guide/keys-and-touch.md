@@ -50,6 +50,25 @@ A sign that is not on the keyboard: press `sym` twice, and a sheet shows where e
 
 ![The sheet of signs](../../design/screens/08-symbols.png)
 
+### Letters with accents
+
+Type the plain letter, then press `alt` and the space bar: `u` becomes `ü`. Once more, and it is the next one: `ù`, `û`, `ú`, and at the end `u` again. Hold `alt` and press the space bar as often as you need.
+
+| Letter | In this order |
+|---|---|
+| `a` | ä à â á ã å æ |
+| `c` | ç ć č |
+| `e` | é è ê ë |
+| `i` | î ï í ì |
+| `n` | ñ ń |
+| `o` | ö ô œ ó ò õ ø |
+| `s` | ß ś š |
+| `u` | ü ù û ú |
+| `y` | ÿ ý |
+| `l`, `z` | ł, and ž ź ż |
+
+Capital letters work the same way. After any other sign it is a space. You never need an accent to search: `uber` finds *Über*.
+
 To move in a text, press `mic` twice. `E` `S` `D` `F` are arrows then, `W` and `R` go to the start and the end of the line. Press `⇧` first to select. Any other key ends it and does its own work.
 
 | Keys | In a text |
