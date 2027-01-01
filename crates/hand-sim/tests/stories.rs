@@ -415,12 +415,20 @@ fn a_group_hears_and_the_mesh_stays_silent_when_off() {
     let last = s.stage.sys.message(group.chat, 0).unwrap();
     assert_eq!((last.author.as_str(), last.delivery), ("Sam Bright", None));
     assert!(matches!(s.stage.sys.message(group.chat, 1).unwrap().delivery, Some(Delivery::Relayed(_))));
-    // No region, no radio: it says so at once instead of waiting for ever.
+    // Without the radio nothing goes out, and what was written waits for it.
     s.stage.sys.rest.mesh = false;
     s.wait(1000);
+    let sent = s.helpers.air.sent;
     s.stage.sys.draft(group.chat).unwrap().splice(0..0, "Unheard");
     s.stage.sys.send(group.chat);
-    assert_eq!(s.stage.sys.message(group.chat, 0).unwrap().delivery, Some(Delivery::Failed));
+    s.wait(60_000);
+    assert_eq!(s.stage.sys.message(group.chat, 0).unwrap().delivery, Some(Delivery::Waiting));
+    assert_eq!(s.helpers.air.sent, sent);
+    s.stage.sys.rest.mesh = true;
+    s.wait(30_000);
+    assert!(s.helpers.air.sent > sent);
+    let m = (0..3).filter_map(|i| s.stage.sys.message(group.chat, i)).find(|m| m.text.as_str() == "Unheard");
+    assert!(matches!(m.unwrap().delivery, Some(Delivery::Sent | Delivery::Relayed(_))));
 }
 
 /// Deleted by hand, brought back days and a restart later; and programs,
