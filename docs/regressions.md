@@ -60,6 +60,7 @@ Each of these was once on the real device, on the website, or in a tool that the
 
 | What happened | Cause | Guard |
 |---|---|---|
+| A device that was switched on and never touched did not lock itself | the time for it was worked out with keys and touches only | `a_device_that_nobody_touched_since_the_start_locks_itself` |
 | Torn pictures: single bytes did not reach the panel | 40 MHz was too fast for it, and it cannot say so | `test_the_panel_gets_its_data_slowly_enough`. Only the glass shows the fault itself: look at it after each installation |
 | The first long message by Reticulum ended the firmware | its check took more stack than the thread had, and `check_stack.py` did not know that it runs there | `check_stack.py` in the gate, for every firmware |
 | Messages of the mesh had no date, and deleted ones never went | the firmware never told them the time | `what_was_heard_has_a_time_and_what_was_deleted_goes` |
