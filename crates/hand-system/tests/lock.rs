@@ -43,7 +43,7 @@ fn locked_device(p: &Parts) -> Unit {
     sys.end_check();
     let id = sys.add_note();
     sys.note_text(id).unwrap().splice(0..0, "Where the key is");
-    assert!(sys.set_private(id, true));
+    assert!(sys.set_private(Record::Note, id, true));
     u.wait(3000);
     u
 }

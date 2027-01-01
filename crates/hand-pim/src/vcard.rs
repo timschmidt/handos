@@ -2,7 +2,7 @@
 //! also takes the 2.1 that older phones write.
 
 use crate::lines::{
-    Collector, Folder, Line, Problems, Texts, Uid, UtcStamp, Writer, lines, parts, quoted_printable, utc_stamp,
+    Collector, Escaped, Folder, Line, Problems, Texts, Uid, UtcStamp, Writer, lines, parts, quoted_printable, utc_stamp,
 };
 use crate::record::{Address, Birthday, Contact, Label, Reach, ReachKind, Reaches};
 use crate::store::Meta;
@@ -20,6 +20,19 @@ pub struct ReadContact<'a> {
     pub public: bool,
     /// When it was last changed, in seconds since 1970, if the file says.
     pub modified: Option<u32>,
+}
+
+/// What a phone wants to know of somebody, as short as possible: for a QR code.
+/// Without the note if the owner wants that, or it is too long.
+pub fn write_short<W: Write>(out: &mut W, c: &Contact, note: bool) -> fmt::Result {
+    let mut f = Folder::whole(out);
+    f.line(format_args!("BEGIN:VCARD"))?;
+    f.line(format_args!("VERSION:3.0"))?;
+    person(&mut f, false, c, false)?;
+    if note {
+        f.text("NOTE", c.notes)?;
+    }
+    f.line(format_args!("END:VCARD"))
 }
 
 /// Used like [`crate::ics::Reader`].
@@ -208,7 +221,6 @@ pub enum Version {
 
 /// Write one contact. A file is any number of them.
 pub fn write<W: Write>(out: &mut W, version: Version, meta: &Meta, c: &Contact, category: &str) -> fmt::Result {
-    use crate::lines::Escaped;
     let v4 = version == Version::V4;
     let mut f = Folder::new(out);
     f.line(format_args!("BEGIN:VCARD"))?;
@@ -216,6 +228,22 @@ pub fn write<W: Write>(out: &mut W, version: Version, meta: &Meta, c: &Contact, 
     f.line(format_args!("PRODID:-//HandOS//Organiser//EN"))?;
     f.line(format_args!("UID:{}", Uid(c.uid, meta.id)))?;
     f.line(format_args!("REV:{}", UtcStamp(meta.modified.into())))?;
+    person(&mut f, v4, c, true)?;
+    f.text("NOTE", c.notes)?;
+    f.text("CATEGORIES", category)?;
+    if c.star {
+        f.line(format_args!("X-HANDOS-STAR:1"))?;
+    }
+    if meta.private {
+        // 4.0 has dropped CLASS.
+        f.line(format_args!("{}", if v4 { "X-HANDOS-PRIVATE:1" } else { "CLASS:PRIVATE" }))?;
+    }
+    f.line(format_args!("END:VCARD"))
+}
+
+/// Names, birthday and the ways to reach them; `all` of them, or those that
+/// other programs know.
+fn person<W: Write>(f: &mut Folder<'_, W>, v4: bool, c: &Contact, all: bool) -> fmt::Result {
     let space = if c.given.is_empty() || c.family.is_empty() { "" } else { " " };
     // FN must not be empty.
     let or = [c.company, c.nick].into_iter().chain(c.reach.iter().map(|r| r.value)).find(|s| !s.is_empty());
@@ -263,18 +291,10 @@ pub fn write<W: Write>(out: &mut W, version: Version, meta: &Meta, c: &Contact, 
                 f.line(format_args!("ADR{kind}:{post_box};{extra};{street};{city};{region};{code};{country}"))?
             }
             ReachKind::Web => f.line(format_args!("URL{kind}:{value}"))?,
+            ReachKind::Mesh if !all => {}
             ReachKind::Mesh => f.line(format_args!("X-HANDOS-MESH{kind}:{value}"))?,
             ReachKind::Other => f.line(format_args!("IMPP{kind}:{value}"))?,
         }
     }
-    f.text("NOTE", c.notes)?;
-    f.text("CATEGORIES", category)?;
-    if c.star {
-        f.line(format_args!("X-HANDOS-STAR:1"))?;
-    }
-    if meta.private {
-        // 4.0 has dropped CLASS.
-        f.line(format_args!("{}", if v4 { "X-HANDOS-PRIVATE:1" } else { "CLASS:PRIVATE" }))?;
-    }
-    f.line(format_args!("END:VCARD"))
+    Ok(())
 }

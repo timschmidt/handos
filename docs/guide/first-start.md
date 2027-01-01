@@ -25,7 +25,7 @@ The PIN is typed once here, and you see what you type. Then HandOS shows a recov
 
 Keep the paper away from the device. If you forget the PIN, the code is the only way back to what is locked, and nobody can look it up for you. Without a code, what is locked is then lost for good. [The lock and the recovery code](lock.md) says what is locked and what a PIN is worth.
 
-You can go without a PIN. Then the vault and private notes lie open like everything else.
+You can go without a PIN. Then the vault and what is private lie open like everything else.
 
 ## The clock
 

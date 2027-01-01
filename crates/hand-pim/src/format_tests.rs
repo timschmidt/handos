@@ -329,6 +329,30 @@ fn tables_of_other_programs() {
     assert_eq!(read("name\tdue\nx\t2026/12/25").0, ["x|0|Some(1)|false|"]);
 }
 
+/// What a phone gets by a QR code: each line whole, as readers of codes do not
+/// join them, and nothing that only HandOS knows.
+fn short(c: &Contact) {
+    for note in [true, false] {
+        let mut file = String::new();
+        vcard::write_short(&mut file, c, note).unwrap();
+        assert!(file.split("\r\n").all(|l| !l.starts_with([' ', '\t'])), "{file}");
+        let (mut a, mut b) = (vec![0; 40_000], vec![0; 40_000]);
+        let mut r = vcard::Reader::new(&mut a, &mut b);
+        r.push(file.as_bytes());
+        r.end();
+        let got = r.item().unwrap();
+        let p = got.contact;
+        assert_eq!((p.given, p.family, p.company), (c.given, c.family, c.company));
+        assert_eq!((p.birthday, p.notes), (c.birthday, if note { c.notes } else { "" }));
+        assert_eq!((p.star, got.category, got.private, got.modified), (false, "", false, None));
+        let reach = |c: &Contact| -> Vec<_> {
+            c.reach.iter().filter(|r| r.kind != ReachKind::Mesh).map(|r| (r.kind, r.value.to_string())).collect()
+        };
+        assert_eq!(reach(&p), reach(c));
+        assert_eq!(p.reach.iter().filter(|r| r.kind == ReachKind::Mesh).count(), 0);
+    }
+}
+
 #[test]
 fn contacts_out_and_in() {
     let mut x = Random(23);
@@ -386,6 +410,7 @@ fn contacts_out_and_in() {
                 continue;
             }
             vcard::write(&mut file, version, &meta(i, i % 3 == 0), &c, &s[3]).unwrap();
+            short(&c);
             stored.push((c.encode(&mut [0; 2000]).unwrap().to_vec(), s[3].clone(), i % 3 == 0));
         }
         strict(&file);

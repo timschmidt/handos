@@ -69,6 +69,8 @@ hand-system = { path = "../hand-system", features = ["cellular", "pq", "tls"] }
 hand-fs = { path = "../hand-fs", features = ["std"] }
 hand-recorder = { path = "../hand-recorder" }
 hand-ssh = { path = "../hand-ssh" }
+hand-qr = { path = "../hand-qr" }
+hand-samples = { path = "../hand-samples" }
 hand-vault = { path = "../hand-vault" }
 embedded-storage-async = "0.4.1"
 embassy-futures = "0.1.2"

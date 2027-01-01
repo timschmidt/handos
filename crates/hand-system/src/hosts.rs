@@ -257,6 +257,13 @@ mod tests {
         h.learn("A.example.org", 22, [3; 32]);
         assert_eq!(h.known("a.example.org", 22), Some([3; 32]));
         assert_eq!(h.known("a.example.org", 2222), None);
+        // It goes with the host, and Undo brings back both.
+        h.trash(1);
+        h.trash(0);
+        assert_eq!(h.known("a.example.org", 22), None);
+        h.restore();
+        assert_eq!((h.len(), h.known("a.example.org", 22)), (1, Some([3; 32])));
+        h.set(1, &form("b"));
         for i in 0..2 {
             h.set(i, &HostForm { port: 2222, ..form("a") });
             assert_eq!(h.get(i).unwrap().known, None);

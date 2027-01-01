@@ -1,7 +1,7 @@
 //! Every word the screens show. A language is one [`Strings`] value, so a
 //! missing translation does not compile.
 
-use crate::services::{DateTime, Day, Moment, weekday};
+use crate::services::{DateTime, Day, Moment, Repeat, Spot, Unit, Until, place_in_month, weekday};
 use core::fmt::Write;
 use hand_ui::Str;
 
@@ -382,6 +382,7 @@ strings! {
     now_private: &'static str = "Private from now on",
     no_longer_private: &'static str = "No longer private",
     private: &'static str = "Private",
+    unlock_private: &'static str = "Unlock private ones",
     delete_note_head: &'static str = "Delete note",
     delete_note_ask: [&'static str; 2] = ["Delete “", "”? It stays in Trash for 30 days."],
     note_deleted: &'static str = "Note deleted",
@@ -405,7 +406,7 @@ strings! {
         ("PIN", "Stops whoever finds the device: 24 tries a day. Does not stop whoever copies its memory with a cable: \
                  6 digits last an hour there, 8 digits days."),
         ("Passphrase", "Six words, made here. They also withstand whoever has a copy. More to type each time."),
-        ("Nothing", "The vault, private notes and keys lie open."),
+        ("Nothing", "The vault, what is private and keys lie open."),
     ],
     never_sealed: &'static str = "Never sealed, whatever you choose: calendar, contacts, tasks, other notes, settings, \
                                   maps, and all files on the card.",
@@ -484,7 +485,7 @@ strings! {
         ("Radio region", "LoRa rules differ by country. HandOS will not transmit until you choose."),
         ("Name on the mesh", "Others see this name beside your messages. It is sent in the open, so a nickname will do."),
         ("Model", "The two models share pins, and HandOS cannot tell them apart. It stays silent until it knows."),
-        ("PIN", "It opens the device, the vault and private notes. Four to eight digits. Nobody can look it up for you."),
+        ("PIN", "It opens the device, the vault and what is private. Four to eight digits. Nobody can look it up for you."),
     ],
     setup_units: [(&'static str, &'static str); 4] = [
         ("24 hours, km, °C", "Week starts on Monday"),
@@ -531,7 +532,7 @@ strings! {
     no_computers: &'static str = "No computers",
     no_computers_why: &'static str = "Pair one to keep events, contacts, tasks and notes there too.",
     computers_locked: &'static str = "Locked",
-    computers_locked_why: &'static str = "Computers can be seen, and can sync, while private notes are open.",
+    computers_locked_why: &'static str = "Computers can be seen, and can sync, while private entries are open.",
     remove_it: &'static str = "Remove",
     remove_computer: &'static str = "Remove computer",
     remove_computer_ask: [&'static str; 2] = ["Remove “", "”? It cannot sync until you pair it again."],
@@ -654,7 +655,7 @@ strings! {
         item("PIN", "Six digits", &[]),
         item("Lock after", "Without touch or key", &["1 min", "5 min", "15 min", "Never"]),
         item("News on lock screen", "Names only, never text", &[]),
-        item("Erase after 10 wrong", "Vault, private notes; rest stays", &[]),
+        item("Erase after 10 wrong", "Vault, private entries; rest stays", &[]),
         item("Lock vault", "Also when the screen locks", &["1 min", "5 min", "15 min"]),
     ],
     card: &'static str = "Card",
@@ -829,6 +830,31 @@ strings! {
     ],
     parts: [&'static str; 7] = ["Display", "Keyboard, touch", "LoRa", "GPS", "Sound", "Motion", "Cellular"],
     licences: &'static str = "Licences",
+    // On the page About.
+    build: &'static str = "Build",
+    no_release: &'static str = "Not a release",
+    own_apps: &'static str = "Apps of your own",
+    running_for: &'static str = "Running for",
+    board_parts: &'static str = "Parts",
+    parts_found: [&'static str; 2] = ["of", "found"],
+    guide_at: [&'static str; 2] = ["The guide, to read on a computer or phone:", "timschmidt.github.io/handos"],
+    // What else one may type to find a page, in the order of `pages`.
+    page_words: [&'static str; 14] = [
+        "wireless flight airplane bluetooth gps lora mesh",
+        "brightness backlight dark invert font animation refresh ghosting",
+        "ringtone mute loud beep buzz audio speaker",
+        "keyboard touch press layout",
+        "battery charge saver",
+        "password passcode code unlock privacy",
+        "memory space sd card eject format disk",
+        "clock hour summer",
+        "country metric temperature frequency",
+        "accessibility voice reader big",
+        "upgrade firmware new",
+        "version licence licences hardware parts guide help",
+        "sync pair pc laptop desktop",
+        "wireguard tailscale tunnel",
+    ],
     hardware_test: &'static str = "Hardware test",
 
     // Hardware test; the order is that of `Test`.
@@ -877,8 +903,34 @@ strings! {
     event: &'static str = "Event",
     new_event: &'static str = "New event",
     event_rows: [&'static str; 6] = ["When", "Time", "Repeat", "Alarm", "Place", "Notes"],
-    repeats: [&'static str; 8] =
-        ["Never", "Every day", "Weekdays", "Every week", "Every 2 weeks", "Every month", "Every year", "By a rule"],
+    repeats: [&'static str; 9] = [
+        "Never",
+        "Every day",
+        "Weekdays",
+        "Every week",
+        "Every 2 weeks",
+        "Every month",
+        "Every year",
+        "Another rule…",
+        "By a rule",
+    ],
+    // The page for a rule of one's own
+    repeat_head: &'static str = "Repeat",
+    repeat_rows: [&'static str; 4] = ["Every", "On", "Ends", "Times"],
+    repeat_units: [[&'static str; 2]; 4] = [["day", "days"], ["week", "weeks"], ["month", "months"], ["year", "years"]],
+    repeat_ends: [&'static str; 3] = ["Never", "On a day…", "After so many times"],
+    repeat_ends_short: [&'static str; 3] = ["Never", "On a day", "After so many times"],
+    repeat_every: &'static str = "Every",
+    repeat_on: &'static str = "on",
+    repeat_on_the: &'static str = "on the",
+    repeat_of: &'static str = "of",
+    repeat_until: &'static str = "until",
+    repeat_times: [&'static str; 2] = ["once", "times"],
+    repeat_places: [&'static str; 5] = ["1st", "2nd", "3rd", "4th", "last"],
+    repeat_day: &'static str = "Day",
+    repeat_begins: &'static str = "It begins on",
+    repeat_short: &'static str = "Not every month has this day. Those without it are left out.",
+    ends_too_early: &'static str = "It begins after that day",
     alarms: [(u16, &'static str); 7] = [
         (0, "When it starts"),
         (5, "5 min before"),
@@ -892,6 +944,7 @@ strings! {
     // What to open of an event that repeats. A day follows, but for the first.
     series: &'static str = "Open all of them",
     only_this: &'static str = "Only",
+    from_then: [&'static str; 2] = ["From", "on"],
     leave_out: &'static str = "Leave out",
     left_out: &'static str = "Left out",
     alarms_word: &'static str = "alarms",
@@ -926,6 +979,13 @@ strings! {
     message: &'static str = "Message",
     find_them: &'static str = "Find",
     share: &'static str = "Share",
+    share_dots: &'static str = "Share…",
+    share_how: &'static str = "Point the camera of a phone at it. It offers to keep the contact.",
+    share_no_note: &'static str = "The note is too long for it and stays here.",
+    share_too_long: &'static str = "Too much for a QR code. A file on the card takes all of it.",
+    share_private_head: &'static str = "Save a private contact?",
+    share_private_why: &'static str = "On the card it is not encrypted. Whoever has the card can read it.",
+    contact_saved: &'static str = "Saved in the folder Contacts",
     heard: &'static str = "heard",
     ago: &'static str = "ago",
     hops: [&'static str; 3] = ["direct", "1 hop", "hops"],
@@ -1223,7 +1283,7 @@ strings! {
     delete_host: &'static str = "Delete host",
     host_deleted: &'static str = "Host deleted",
     delete_host_head: &'static str = "Delete this host?",
-    delete_host_ask: [&'static str; 2] = ["“", "” and its known key go for good. A key in the vault stays."],
+    delete_host_ask: [&'static str; 2] = ["“", "” goes, and with it the known key. Undo is there for a moment only. A key in the vault stays."],
     no_address: &'static str = "It has no address yet",
     too_many_hosts: &'static str = "No room for more hosts",
     host_fields: [&'static str; 6] = ["Name", "Address", "Port", "User", "Log in by", "Command"],
@@ -1585,6 +1645,21 @@ strings! {
         ("Empty", "One page with one line of text"),
     ],
     create: &'static str = "Create",
+    samples: &'static str = "Samples",
+    // In the order of `hand_samples::SAMPLES`.
+    sample_about: [&'static str; 5] = [
+        "Divides a bill",
+        "Ticks for every day, and for how long",
+        "From a server that you choose",
+        "How far, how long and how fast",
+        "A game: find the fields without one",
+    ],
+    sample_add: &'static str = "Add",
+    sample_yours: &'static str = "Yours",
+    samples_note: &'static str =
+        "Each becomes an app of your own, in Home. Here in Rune you can read and change it.",
+    sample_added: [&'static str; 2] = ["“", "” is in Home now"],
+    sample_not_now: &'static str = "No room for one more, or a book is being opened",
     read_it: &'static str = "Read it",
     no_versions: &'static str = "No versions yet",
     no_versions_why: &'static str = "Each run without an error saves one.",
@@ -1717,7 +1792,7 @@ strings! {
     name_is_strange: &'static str = "The app was not taken: its name has signs that can deceive",
     nobody_checked: [&'static str; 2] = [
         "Nobody has checked this app. It is",
-        "long. While it is open, your vault and private notes stay locked. You are asked again when it first \
+        "long. While it is open, your vault and what is private stay locked. You are asked again when it first \
          wants something.",
     ],
     keep: &'static str = "Keep",
@@ -2020,10 +2095,55 @@ impl Strings {
         }
     }
 
-    /// "Never" or how often.
+    /// "Never" or how often something comes back that begins on `first`:
+    /// "Every 2 weeks on Mon, Thu, until 28 Feb 2027".
     #[must_use]
-    pub fn repeat(&self, r: crate::services::Repeat) -> &'static str {
-        self.repeats.get(r as usize).copied().unwrap_or("")
+    pub fn repeat(&self, r: Repeat, first: Day) -> Str<96> {
+        let Repeat::Own(c) = r else { return self.repeats.get(r.line()).copied().unwrap_or("").into() };
+        let [one, many] = self.repeat_units[c.unit as usize];
+        let mut s: Str<96> = match c.every {
+            0 | 1 => hand_ui::text!("{} {one}", self.repeat_every),
+            n => hand_ui::text!("{} {n} {many}", self.repeat_every),
+        };
+        if c.days != 0 {
+            let mut sep = self.repeat_on;
+            for d in (0..7).filter(|d| c.days >> d & 1 != 0) {
+                _ = write!(s, "{}{sep} {}", if sep == "," { "" } else { " " }, self.weekday(d));
+                sep = ",";
+            }
+        }
+        if c.spot != Spot::Date {
+            _ = write!(s, " {} {}", self.repeat_on_the, self.spot(c.unit, c.spot, first));
+        }
+        _ = match c.until {
+            Until::Never => Ok(()),
+            Until::Day(d) => write!(s, ", {} {}", self.repeat_until, self.day_year(d)),
+            Until::Times(n) => write!(s, ", {}", self.count(n.into(), self.repeat_times)),
+        };
+        s
+    }
+
+    /// "4th Thu", "last Thu of Dec"; for a date "Day 24", "24 Dec".
+    #[must_use]
+    pub fn spot(&self, unit: Unit, spot: Spot, first: Day) -> Str<32> {
+        let t = DateTime::at(Moment { day: first, minute: 0 });
+        let n = match spot {
+            Spot::Date if unit == Unit::Year => return self.day_month(first).as_str().into(),
+            Spot::Date => return hand_ui::text!("{} {}", self.repeat_day, t.day),
+            Spot::Nth => place_in_month(first).0 - 1,
+            Spot::Last => 4,
+        };
+        let mut s: Str<32> = hand_ui::text!("{} {}", pick(&self.repeat_places, n), self.weekday(t.weekday));
+        if unit == Unit::Year {
+            _ = write!(s, " {} {}", self.repeat_of, pick(&self.months_short, t.month.wrapping_sub(1)));
+        }
+        s
+    }
+
+    /// "28 Feb 2027"
+    #[must_use]
+    pub fn day_year(&self, d: Day) -> Str<24> {
+        hand_ui::text!("{} {}", self.day_month(d), DateTime::at(Moment { day: d, minute: 0 }).year)
     }
 
     /// "15 min before", "15 min, 1 day before"

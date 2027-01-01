@@ -86,6 +86,12 @@ const PAGE: &str = "Nobody in Orrin owned a clock that agreed with another, so t
     Ida had the only tide table. She had ruled it herself, in pencil, on the back of a chart of some other sea.";
 
 impl Media {
+    /// The text of a sample app.
+    pub(super) fn unpack(&mut self, s: &hand_samples::Sample) -> Option<&str> {
+        self.room.forget();
+        s.text(self.room.bytes())
+    }
+
     pub fn new() -> Self {
         Self {
             track: None,

@@ -314,6 +314,12 @@ impl Device for Fake {
     fn version(&self) -> &str {
         "0.1.0"
     }
+    fn build(&self) -> u32 {
+        12
+    }
+    fn minutes_up(&self) -> u32 {
+        3 * 1440 + 252
+    }
     fn started(&self) -> u8 {
         self.started
     }
@@ -549,13 +555,6 @@ impl Notes for Fake {
             private: n.private,
             category: n.category.and_then(|i| self.category(Record::Note, i.into())).unwrap_or_default(),
         })
-    }
-    fn set_private(&mut self, id: u32, on: bool) -> bool {
-        let may = self.vault.style != LockStyle::Off && self.is_open(Lock::Notes);
-        if let Some(n) = self.note_mut(id).filter(|_| may) {
-            n.private = on;
-        }
-        may
     }
     fn set_note_category(&mut self, id: u32, i: Option<u8>) {
         if let Some(n) = self.note_mut(id) {

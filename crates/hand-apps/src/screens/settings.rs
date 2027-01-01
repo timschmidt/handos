@@ -6,17 +6,17 @@ use super::parts::{choose, light_name, restore_list, save_list, set_level};
 use super::pin::what;
 use crate::screen::{Cx, Message, Nav, Question, Reply, Resume, Screen};
 use crate::services::{
-    Action, CardUse, DateTime, Day, ERASE_AFTER, Feature, Flag, Info, Level, Moment, Part, Pref, Request, Space,
-    is_missed, movement,
+    Action, CardUse, DateTime, Day, ERASE_AFTER, Feature, Flag, Info, Level, LockStyle, Moment, Part, Pref, Request,
+    Space, UpdateState, is_missed, movement,
 };
 use crate::strings::{Item, Strings, size};
 use crate::zones;
 use hand_pim::zone::Zone;
-use hand_ui::font::{HEAD, SMALL, UI, UI_BOLD};
+use hand_ui::font::{HEAD, SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::{ROW, ROW_COMPACT};
 use hand_ui::{
-    Button, CONTENT, Image, Ink, ListEvent, ListState, Movement, Rect, Row, SCREEN, Str, Ui, draw_progress, draw_row,
-    icons, text,
+    BAR_TOP, Button, CONTENT, Image, Ink, ListEvent, ListState, Movement, Rect, Row, SCREEN, Str, Ui, draw_progress,
+    draw_row, icons, text,
 };
 
 /// The icons, in the order of `Strings::pages`.
@@ -52,6 +52,10 @@ const UPDATES: u32 = 10;
 const ABOUT: u32 = 11;
 const COMPUTERS: u32 = 12;
 const VPN: u32 = 13;
+/// Not among them: the chips, and two that only [`go`] knows.
+const BOARD: u32 = 14;
+const WIFI: u32 = 15;
+const BLUETOOTH: u32 = 16;
 
 /// The pages in the order of their rows, first those that are there. About
 /// comes last.
@@ -66,6 +70,95 @@ fn pages(cx: &Cx<'_>) -> [Option<usize>; ICONS.len()] {
     let all = [RADIOS, VPN].into_iter().chain(DISPLAY..=UPDATES).chain([COMPUTERS, ABOUT]).filter(is_there);
     out.iter_mut().zip(all).for_each(|(o, page)| *o = Some(page as usize));
     out
+}
+
+/// The picture of what [`find`] has found.
+pub fn icon(page: u32) -> &'static Image {
+    ICONS.get(page as usize).unwrap_or(&ICONS[RADIOS as usize])
+}
+
+/// Opens a page, or one that [`find`] has found.
+pub fn go(cx: &Cx<'_>, page: u32) -> Nav {
+    match page {
+        RADIOS => Nav::Go(Id::Radios, 0),
+        VPN => Nav::Go(Id::Vpn, 0),
+        POWER => Nav::Go(Id::Power, 0),
+        COMPUTERS => Nav::Go(Id::Computers, 0),
+        WIFI => Nav::Go(Id::Wifi, 0),
+        BLUETOOTH => Nav::Go(Id::Bluetooth, 0),
+        SECURITY if cx.sys.lock_style() != LockStyle::Off => Nav::Go(Id::Pin, what::SECURITY),
+        i => Nav::Go(Id::SettingsPage, i),
+    }
+}
+
+/// Calls `hit` with the page, a name and what stands below it, for the first
+/// `most` rows and pages with a word that starts with `what`. Names come before
+/// other words for the same thing.
+pub fn find(cx: &Cx<'_>, what: &str, most: usize, hit: &mut dyn FnMut(u32, &str, &str)) {
+    // One letter starts a word on nearly every page.
+    if what.chars().nth(1).is_none() {
+        return;
+    }
+    let s = cx.s;
+    let there = || pages(cx).into_iter().flatten();
+    let name = |page: usize| s.pages.get(page).copied().unwrap_or("");
+    let has = |words: &str| {
+        // "wifi" and "24hours" as well.
+        let (words, what) = (Plain(words), Plain(what));
+        words.starts().any(|w| what.begins(w))
+    };
+    let mut left = most;
+    let mut hit = |page: usize, title: &str, detail: &str| {
+        if left > 0 {
+            left -= 1;
+            hit(page as u32, title, detail);
+        }
+    };
+    for page in there().filter(|p| has(name(*p))) {
+        hit(page, name(page), s.settings);
+    }
+    for (page, title) in [(WIFI, s.wifi), (BLUETOOTH, s.bluetooth)] {
+        if has(title) {
+            hit(page as usize, title, s.pages[RADIOS as usize]);
+        }
+    }
+    for page in there() {
+        let (items, whats) = rows(s, page as u32);
+        for (item, _) in items.iter().zip(whats).filter(|(i, w)| w.is_built(cx) && has(i.name)) {
+            hit(page, item.name, name(page));
+        }
+    }
+    // Other words lead to the page, unless it is there by its name.
+    for page in there().filter(|p| !has(name(*p)) && has(s.page_words[*p])) {
+        hit(page, name(page), s.settings);
+    }
+}
+
+/// Words without regard to case, and to what stands between letters.
+#[derive(Clone, Copy)]
+struct Plain<'a>(&'a str);
+
+impl<'a> Plain<'a> {
+    /// The text from each of its words on.
+    fn starts(self) -> impl Iterator<Item = &'a str> {
+        let text = self.0;
+        let begins = move |i: usize| !text[..i].ends_with(char::is_alphanumeric);
+        text.char_indices().filter(move |(i, c)| c.is_alphanumeric() && begins(*i)).map(|(i, _)| &text[i..])
+    }
+
+    fn letters(text: &str) -> impl Iterator<Item = char> {
+        text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase)
+    }
+
+    /// Whether `text` begins with this.
+    fn begins(self, text: &str) -> bool {
+        let mut t = Self::letters(text);
+        let mut none = true;
+        Self::letters(self.0).all(|c| {
+            none = false;
+            t.next() == Some(c)
+        }) && !none
+    }
 }
 
 #[derive(Default)]
@@ -89,21 +182,14 @@ impl Screen for Settings {
         if let Some(ListEvent::Open(i)) = opened
             && let Some(Some(page)) = pages.get(i).copied()
         {
-            nav = match page as u32 {
-                RADIOS => Nav::Go(Id::Radios, 0),
-                VPN => Nav::Go(Id::Vpn, 0),
-                POWER => Nav::Go(Id::Power, 0),
-                COMPUTERS => Nav::Go(Id::Computers, 0),
-                SECURITY if cx.sys.lock_style() != crate::services::LockStyle::Off => Nav::Go(Id::Pin, what::SECURITY),
-                i => Nav::Go(Id::SettingsPage, i),
-            };
+            nav = go(cx, page as u32);
         }
         let mut bar = ui.bar();
         if bar.left(Button::new(s.find).icon(&icons::FIND)) {
             nav = Nav::Go(Id::Find, 0);
         }
         if bar.pop(s.device) {
-            nav = Nav::Go(Id::SettingsPage, UPDATES + 1);
+            nav = Nav::Go(Id::SettingsPage, ABOUT);
         }
         nav
     }
@@ -447,6 +533,54 @@ impl SettingsPage {
     fn about(ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
         head(ui, cx, &cx.sys.info(Info::Model));
+        let mut area = Rect::new(0, 77, SCREEN.w, BAR_TOP - 77);
+        let mut row = |ui: &mut Ui<'_>, name: &str, value: &str| {
+            draw_row(&mut ui.c, area.take_top(ROW_COMPACT), &Row::new(name).value(value), false);
+        };
+        let build: Str<24> = match cx.sys.build() {
+            0 => s.no_release.into(),
+            n => text!("{n}"),
+        };
+        row(ui, s.build, &build);
+        let rune = hand_about::PARTS.iter().find(|p| p.name == "rune").map_or("", |p| p.version);
+        let rune: Str<32> = match cx.sys.update_state() {
+            UpdateState::AppsWait(_) => s.not_there.into(),
+            _ => text!("Rune {rune}"),
+        };
+        row(ui, s.own_apps, &rune);
+        row(ui, s.running_for, &s.duration(cx.sys.minutes_up()));
+        let room = |space: Space| -> Str<40> { text!("{} {} {}", kb(space.free), s.free_of[0], kb(space.all)) };
+        row(ui, s.inside, &room(cx.sys.inner_space()));
+        let card = match cx.sys.card_space() {
+            Some(c) => room(c),
+            None if cx.sys.has(Part::Card) => "…".into(),
+            None => s.free_of[1].into(),
+        };
+        row(ui, s.card, &card);
+        let parts = || (0..s.parts.len()).filter_map(|i| cx.sys.part(i));
+        let [of, found] = s.parts_found;
+        let found: Str<32> = text!("{} {of} {} {found}", parts().filter(|p| p.found).count(), parts().count());
+        let more = Row::new(s.board_parts).value(&found).chevron();
+        let parts = ui.autofocus().row(area.take_top(ROW_COMPACT), &more).clicked;
+        for (i, line) in s.guide_at.iter().enumerate() {
+            ui.c.text(8, area.y + 8 + 14 * i as i32, line, if i == 0 { &SMALL } else { &SMALL_BOLD }, Ink::Black);
+        }
+        let mut bar = ui.bar();
+        let licences = bar.left(s.licences);
+        if bar.right(s.hardware_test) {
+            return Nav::Go(Id::HardwareTest, 0);
+        }
+        match (parts, licences) {
+            (true, _) => Nav::Go(Id::SettingsPage, BOARD),
+            (_, true) => Nav::Go(Id::Licences, 0),
+            _ => Nav::Stay,
+        }
+    }
+
+    /// The board and every part it found, so that a missing one is no riddle.
+    fn board(ui: &mut Ui<'_>, cx: &Cx<'_>) {
+        let s = cx.s;
+        head(ui, cx, &cx.sys.info(Info::Model));
         for (i, name) in s.parts.iter().enumerate() {
             let Some(p) = cx.sys.part(i) else { continue };
             let y = 77 + i as i32 * ROW_COMPACT;
@@ -456,12 +590,7 @@ impl SettingsPage {
             ui.c.text_right(232, y + 9, chip, &SMALL, Ink::Black);
             ui.c.dots(8, y + ROW_COMPACT - 1, 224, Ink::Black);
         }
-        let mut bar = ui.bar();
-        let licences = bar.left(s.licences);
-        if bar.right(s.hardware_test) {
-            return Nav::Go(Id::HardwareTest, 0);
-        }
-        if licences { Nav::Go(Id::Licences, 0) } else { Nav::Stay }
+        _ = ui.bar();
     }
 }
 
@@ -504,11 +633,13 @@ impl Screen for SettingsPage {
         ui.title_back(match self.page {
             SOUND => s.sound_title,
             LANGUAGE => s.language_title,
+            BOARD => s.board_parts,
             i => s.pages.get(i as usize).copied().unwrap_or(""),
         });
         match self.page {
             STORAGE => return Self::storage(ui, cx),
             UPDATES => super::update::view(ui, cx, &mut self.build),
+            BOARD => Self::board(ui, cx),
             i if i > UPDATES => return Self::about(ui, cx),
             _ => return self.table(ui, cx),
         }

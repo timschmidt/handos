@@ -21,6 +21,7 @@ struct EventRecord {
     /// Days without it, and how many.
     except: [Day; 4],
     left_out: usize,
+    private: bool,
 }
 
 impl EventRecord {
@@ -33,17 +34,39 @@ impl EventRecord {
         if self.except[..self.left_out].contains(&day) {
             return false;
         }
-        let at = |d| DateTime::at(Moment { day: d, minute: 0 });
-        match self.times.repeat {
-            Repeat::Never | Repeat::Other => gone == 0,
-            Repeat::Daily => true,
-            Repeat::Weekdays => weekday(day) < 5,
-            Repeat::Weekly => gone % 7 == 0,
-            Repeat::Fortnightly => gone % 14 == 0,
-            Repeat::Monthly => at(day).day == at(first).day,
-            Repeat::Yearly => (at(day).day, at(day).month) == (at(first).day, at(first).month),
+        match self.times.repeat.cycle() {
+            None => gone == 0,
+            Some(c) => match c.until {
+                Until::Never => fits(&c, first, day),
+                Until::Day(last) => day <= last && fits(&c, first, day),
+                Until::Times(n) => {
+                    fits(&c, first, day) && (first..day).filter(|d| fits(&c, first, *d)).count() < n.into()
+                }
+            },
         }
     }
+}
+
+/// Whether what began on `first` is on `day`, if it never ends.
+fn fits(c: &Cycle, first: Day, day: Day) -> bool {
+    let at = |d| DateTime::at(Moment { day: d, minute: 0 });
+    let (a, b) = (at(first), at(day));
+    let months = (i32::from(b.year) - i32::from(a.year)) * 12 + i32::from(b.month) - i32::from(a.month);
+    let monday = |d: Day| d - Day::from(weekday(d));
+    let (units, on) = match c.unit {
+        Unit::Day => (day - first, true),
+        Unit::Week => ((monday(day) - monday(first)) / 7, c.on(first) >> weekday(day) & 1 != 0),
+        Unit::Month | Unit::Year => {
+            let (n, last) = place_in_month(day);
+            let on = match c.spot {
+                Spot::Date => a.day == b.day,
+                Spot::Nth => weekday(first) == weekday(day) && n == place_in_month(first).0,
+                Spot::Last => weekday(first) == weekday(day) && last,
+            };
+            if c.unit == Unit::Month { (months, on) } else { (months / 12, on && a.month == b.month) }
+        }
+    };
+    on && units % Day::from(c.every.max(1)) == 0
 }
 
 #[derive(Clone, Copy, Default)]
@@ -57,6 +80,7 @@ struct ContactRecord {
     notes: Str<128>,
     more: Contact,
     trashed: Option<Moment>,
+    private: bool,
 }
 
 impl ContactRecord {
@@ -89,6 +113,8 @@ pub struct Pim {
     /// Something in the trash that comes back only while the private notes are
     /// open.
     pub sealed: Option<u32>,
+    code: [u8; hand_qr::ROOM],
+    pub no_card: bool,
 }
 
 /// Day in December, from, to, title, place, notes, repeat.
@@ -172,6 +198,8 @@ impl Pim {
             shown: [None; 4],
             show_done: true,
             sealed: None,
+            code: [0; hand_qr::ROOM],
+            no_card: false,
         };
         for (slot, (day, from, to, title, place, notes, repeat)) in p.events.iter_mut().zip(STORY) {
             let alarms = (title == "Lunch with Priya").then_some(15).into_iter().collect();
@@ -199,6 +227,7 @@ impl Pim {
                     ..Contact::default()
                 },
                 trashed: None,
+                private: false,
             });
         }
         for (slot, (title, day, priority, done)) in p.tasks.iter_mut().zip(TO_DO) {
@@ -234,11 +263,12 @@ impl Pim {
         self.tasks.get_mut(id as usize)?.as_mut()
     }
 
-    fn on(&self, day: Day) -> impl Iterator<Item = (usize, &EventRecord)> {
+    /// `open`: with those that are private.
+    fn on(&self, day: Day, open: bool) -> impl Iterator<Item = (usize, &EventRecord)> {
         let all = self.events.iter().enumerate().filter_map(|(i, e)| Some((i, e.as_ref()?)));
         let shown = self.shown[Record::Event as usize];
         let fits = move |e: &EventRecord| shown.is_none_or(|k| e.category == Some(k));
-        all.filter(move |(_, e)| e.trashed.is_none() && e.is_on(day) && fits(e))
+        all.filter(move |(_, e)| e.trashed.is_none() && (open || !e.private) && e.is_on(day) && fits(e))
     }
 
     /// The `i`th by name of those that fit the look-up.
@@ -318,6 +348,9 @@ impl Records for Fake {
         false
     }
     fn text(&mut self, f: Field, id: u32) -> Option<&mut dyn TextBuf> {
+        if self.is_shut(kind_of(f), id) {
+            return None;
+        }
         let p = &mut self.pim;
         Some(match f {
             Field::EventTitle => &mut p.event_mut(id)?.title,
@@ -364,6 +397,34 @@ impl Records for Fake {
             *to = i;
         }
     }
+    fn is_private(&self, what: Record, id: u32) -> Option<bool> {
+        let (p, i) = (&self.pim, id as usize);
+        let (private, trashed) = match what {
+            Record::Event => p.events.get(i)?.as_ref().map(|e| (e.private, e.trashed))?,
+            Record::Contact => p.contacts.get(i)?.as_ref().map(|c| (c.private, c.trashed))?,
+            Record::Task => p.tasks.get(i)?.as_ref().map(|t| (t.task.private, t.trashed))?,
+            Record::Note => self.notes.get(i)?.as_ref().map(|n| (n.private, n.trashed))?,
+        };
+        trashed.is_none().then_some(private)
+    }
+    fn set_private(&mut self, what: Record, id: u32, on: bool) -> bool {
+        let may = self.vault.style != LockStyle::Off && self.is_open(Lock::Notes);
+        let p = &mut self.pim;
+        let private = match what {
+            Record::Event => p.event_mut(id).map(|e| &mut e.private),
+            Record::Contact => p.contact_mut(id).map(|c| &mut c.private),
+            Record::Task => p.task_mut(id).map(|t| &mut t.task.private),
+            Record::Note => self.note_mut(id).map(|n| &mut n.private),
+        };
+        if let Some(private) = private.filter(|_| may) {
+            *private = on;
+        }
+        may
+    }
+    fn hides(&self, what: Record) -> bool {
+        let events = || self.pim.events.iter().flatten().any(|e| e.private && e.trashed.is_none());
+        what == Record::Event && !self.is_open(Lock::Notes) && events()
+    }
     fn show_category(&mut self, what: Record, i: Option<u8>) {
         self.pim.shown[what as usize] = i;
     }
@@ -372,7 +433,25 @@ impl Records for Fake {
     }
 }
 
+/// The kind of record that has this text.
+fn kind_of(f: Field) -> Record {
+    match f {
+        Field::EventTitle | Field::EventPlace | Field::EventNotes => Record::Event,
+        Field::TaskTitle | Field::TaskNotes => Record::Task,
+        _ => Record::Contact,
+    }
+}
+
 impl Fake {
+    fn is_shut(&self, what: Record, id: u32) -> bool {
+        !self.is_open(Lock::Notes) && self.is_private(what, id) == Some(true)
+    }
+
+    /// The name of something in the trash, if it may be read.
+    fn named<const N: usize>(&self, private: bool, name: &str) -> Str<N> {
+        if private && !self.is_open(Lock::Notes) { Str::new() } else { name.into() }
+    }
+
     fn stored_category(&self, what: Record, id: u32) -> Option<u8> {
         let (p, i) = (&self.pim, id as usize);
         match what {
@@ -388,9 +467,12 @@ impl Fake {
         fn ids<T>(all: &[Option<T>]) -> impl Iterator<Item = (u32, &T)> {
             all.iter().enumerate().filter_map(|(i, r)| Some((i as u32, r.as_ref()?)))
         }
-        let events = ids(&p.events).map(|(id, e)| (Waste::Event, id, e.title.as_str().into(), false, e.trashed));
-        let contacts = ids(&p.contacts).map(|(id, c)| (Waste::Contact, id, c.sort_name(), false, c.trashed));
-        let tasks = ids(&p.tasks).map(|(id, t)| (Waste::Task, id, t.title.as_str().into(), false, t.trashed));
+        let events =
+            ids(&p.events).map(|(id, e)| (Waste::Event, id, self.named(e.private, &e.title), e.private, e.trashed));
+        let contacts = ids(&p.contacts)
+            .map(|(id, c)| (Waste::Contact, id, self.named(c.private, &c.sort_name()), c.private, c.trashed));
+        let tasks = ids(&p.tasks)
+            .map(|(id, t)| (Waste::Task, id, self.named(t.task.private, &t.title), t.task.private, t.trashed));
         let notes = ids(&self.notes).map(|(id, n)| {
             let title = self.note_head(id).map(|h| h.title).unwrap_or_default();
             (Waste::Note, id, title, n.private, n.trashed)
@@ -475,8 +557,9 @@ impl Pim {
 impl Agenda for Fake {
     fn event(&self, day: Day, i: usize) -> Option<Event> {
         let from = |(k, e): &(usize, &EventRecord)| (e.times.from, *k);
-        let rank = |x: &(usize, &EventRecord)| self.pim.on(day).filter(|y| from(y) < from(x)).count();
-        let (id, e) = self.pim.on(day).find(|x| rank(x) == i)?;
+        let open = self.is_open(Lock::Notes);
+        let rank = |x: &(usize, &EventRecord)| self.pim.on(day, open).filter(|y| from(y) < from(x)).count();
+        let (id, e) = self.pim.on(day, open).find(|x| rank(x) == i)?;
         Some(Event {
             id: id as u32,
             title: e.title,
@@ -486,21 +569,23 @@ impl Agenda for Fake {
             to: if e.times.all_day { 1440 } else { e.times.to },
             all_day: e.times.all_day,
             repeats: e.times.repeat != Repeat::Never,
+            private: e.private,
         })
     }
     fn parts(&self, day: Day) -> u8 {
-        let taken = |a: u16, b: u16| self.pim.on(day).any(|(_, e)| e.times.from < b && e.times.to > a);
+        let open = self.is_open(Lock::Notes);
+        let taken = |a: u16, b: u16| self.pim.on(day, open).any(|(_, e)| e.times.from < b && e.times.to > a);
         u8::from(taken(0, 720)) | u8::from(taken(720, 1020)) << 1 | u8::from(taken(1020, 1440)) << 2
     }
     fn next_busy(&self, day: Day) -> Option<Day> {
-        (day..day.saturating_add(400)).find(|d| self.pim.on(*d).next().is_some())
+        (day..day.saturating_add(400)).find(|d| self.pim.on(*d, self.is_open(Lock::Notes)).next().is_some())
     }
     fn last_busy(&self, day: Day) -> Option<Day> {
-        (1..366).map(|n| day - n).find(|d| self.pim.on(*d).next().is_some())
+        (1..366).map(|n| day - n).find(|d| self.pim.on(*d, self.is_open(Lock::Notes)).next().is_some())
     }
     fn times(&self, id: u32) -> Option<Times> {
         let e = self.pim.events.get(id as usize)?.as_ref()?;
-        e.trashed.is_none().then_some(e.times)
+        (e.trashed.is_none() && !self.is_shut(Record::Event, id)).then_some(e.times)
     }
     fn set_times(&mut self, id: u32, t: Times) {
         if let Some(e) = self.pim.event_mut(id) {
@@ -512,6 +597,23 @@ impl Agenda for Fake {
         let mut new = EventRecord { except: [0; 4], left_out: 0, ..*one };
         (new.times.day, new.times.repeat) = (day, Repeat::Never);
         self.leave_out(id, day);
+        Some(free(&mut self.pim.events, new))
+    }
+    fn split(&mut self, id: u32, day: Day) -> Option<u32> {
+        let all = self.pim.event_mut(id).filter(|e| e.is_on(day))?;
+        let mut c = all.times.repeat.cycle()?;
+        let first = all.times.day;
+        if day == first {
+            return Some(id);
+        }
+        let mut new = EventRecord { except: [0; 4], left_out: 0, ..*all };
+        new.times.day = day;
+        if let Until::Times(n) = c.until {
+            c.until = Until::Times(n - (first..day).filter(|d| fits(&c, first, *d)).count() as u16);
+            new.times.repeat = c.repeat(day);
+        }
+        c.until = Until::Day(day - 1);
+        all.times.repeat = c.repeat(first);
         Some(free(&mut self.pim.events, new))
     }
     fn leave_out(&mut self, id: u32, day: Day) {
@@ -546,12 +648,24 @@ impl Contacts for Fake {
     }
     fn contact_row(&self, i: usize) -> Option<ContactRow> {
         let (id, c) = self.pim.nth_contact(i)?;
+        if self.is_shut(Record::Contact, id as u32) {
+            return Some(ContactRow { id: id as u32, private: true, ..ContactRow::default() });
+        }
         let reach = [c.mobile.as_str(), c.email.as_str(), if c.more.heard.is_some() { c.company.as_str() } else { "" }];
         let reach = if c.mesh.is_empty() { reach.into_iter().find(|r| !r.is_empty()).unwrap_or("–") } else { "" };
-        Some(ContactRow { id: id as u32, name: c.sort_name(), reach: reach.into(), star: c.more.star })
+        Some(ContactRow {
+            id: id as u32,
+            name: c.sort_name(),
+            reach: reach.into(),
+            star: c.more.star,
+            private: c.private,
+        })
     }
     fn contact(&self, id: u32) -> Option<Contact> {
         let c = self.pim.contacts.get(id as usize)?.as_ref().filter(|c| c.trashed.is_none())?;
+        if self.is_shut(Record::Contact, id) {
+            return None;
+        }
         let name = match (c.given.is_empty(), c.family.is_empty()) {
             (false, false) => text!("{} {}", c.given, c.family),
             _ => c.sort_name(),
@@ -563,6 +677,34 @@ impl Contacts for Fake {
             c.more = *new;
         }
     }
+    fn contact_code(&mut self, id: u32) -> Option<ContactCode<'_>> {
+        use hand_pim::record::{self, Label, Reach, ReachKind, Reaches};
+        self.contact(id)?;
+        let c = self.pim.contacts.get(id as usize)?.as_ref()?;
+        let reach = |kind, label, value| Reach { kind, label, value };
+        let all = [
+            reach(ReachKind::Phone, Label::Mobile, &c.mobile[..]),
+            reach(ReachKind::Email, Label::None, &c.email),
+            reach(ReachKind::Mesh, Label::None, &c.mesh),
+        ];
+        let person = record::Contact {
+            given: &c.given,
+            family: &c.family,
+            company: &c.company,
+            notes: &c.notes,
+            birthday: c.more.birthday.map(|(month, day)| record::Birthday { year: 0, month, day }),
+            reach: Reaches::List(&all[usize::from(c.mobile.is_empty())..]),
+            ..record::Contact::default()
+        };
+        let mut text = Str::<600>::new();
+        hand_pim::vcard::write_short(&mut text, &person, true).ok()?;
+        let with_note = (!c.notes.is_empty()).then_some(true);
+        let code = hand_qr::encode(text.as_bytes(), &mut [0; hand_qr::WORK], &mut self.pim.code)?;
+        Some(ContactCode { code, with_note })
+    }
+    fn save_contact(&mut self, id: u32) -> bool {
+        self.contact(id).is_some() && !self.pim.no_card
+    }
 }
 
 impl Tasks for Fake {
@@ -570,10 +712,14 @@ impl Tasks for Fake {
         self.pim.shown_tasks().count()
     }
     fn task_row(&self, i: usize) -> Option<Task> {
-        self.task(self.pim.shown_tasks().nth(i)?.0 as u32)
+        let id = self.pim.shown_tasks().nth(i)?.0 as u32;
+        self.task(id).or(Some(Task { id, private: true, ..Task::default() }))
     }
     fn task(&self, id: u32) -> Option<Task> {
         let t = self.pim.tasks.get(id as usize)?.as_ref().filter(|t| t.trashed.is_none())?;
+        if self.is_shut(Record::Task, id) {
+            return None;
+        }
         Some(Task { id, title: t.title.as_str().into(), ..t.task })
     }
     fn set_task(&mut self, id: u32, new: &Task) {

@@ -3,8 +3,8 @@
 // The numbers come from a server that
 // you choose; the app brings none. It
 // has to answer like the free program
-// Open-Meteo: see the file README.md
-// next to this one.
+// Open-Meteo. The guide of HandOS says
+// what to type.
 
 pub fn start() {
     #{

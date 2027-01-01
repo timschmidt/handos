@@ -366,6 +366,18 @@ fn percent(permille: u16) -> u8 {
     (permille.min(1000) / 10) as u8
 }
 
+impl Reader<'_> {
+    /// Memory for somebody else, for a moment. `None` while a book needs it.
+    pub(crate) fn room(&mut self) -> Option<&mut [u8]> {
+        let Desk { shelf, room, .. } = &mut *self.desk;
+        if shelf.needs_scratch() {
+            return None;
+        }
+        room.forget();
+        Some(room.bytes())
+    }
+}
+
 impl Books for Reader<'_> {
     fn find_books(&mut self, whole_card: Option<bool>) {
         if let Some(whole) = whole_card {

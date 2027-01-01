@@ -235,6 +235,27 @@ impl Rule {
         }
     }
 
+    /// How many occurrences there are before `day`.
+    pub fn count_before(&self, start: Local, zone: ZoneRule, day: i32) -> u32 {
+        let mut days = self.days(start, zone);
+        // Only a rule that counts also counts what it skips.
+        if matches!(self.end, End::Count(_)) {
+            days.seek(day);
+        }
+        while days.next_until(day.saturating_sub(1)).is_some() {}
+        days.given
+    }
+
+    /// The same rule for what begins on `next`, the occurrence after `before`
+    /// others.
+    pub(crate) fn after(&self, before: u32) -> Rule {
+        let end = match self.end {
+            End::Count(n) => End::Count(n.saturating_sub(before).max(1)),
+            end => end,
+        };
+        Rule { end, ..*self }
+    }
+
     /// The first day a repeating task falls due after `after`, for a task that was due on `due`.
     pub fn next_after(&self, due: i32, after: i32) -> Option<i32> {
         let mut days = self.days(Local { day: due, secs: 0 }, ZoneRule::UTC);

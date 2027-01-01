@@ -1843,8 +1843,10 @@ dependencies = [
  "hand-hid",
  "hand-map",
  "hand-pim",
+ "hand-qr",
  "hand-reference",
  "hand-rune-abi",
+ "hand-samples",
  "hand-term",
  "hand-ui",
  "libm",
@@ -2045,6 +2047,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-qr"
+version = "0.1.0"
+
+[[package]]
 name = "hand-radio"
 version = "0.1.0"
 dependencies = [
@@ -2084,6 +2090,13 @@ name = "hand-rune-abi"
 version = "0.1.0"
 dependencies = [
  "hand-ui",
+]
+
+[[package]]
+name = "hand-samples"
+version = "0.1.0"
+dependencies = [
+ "hand-books",
 ]
 
 [[package]]
@@ -2178,9 +2191,11 @@ dependencies = [
  "hand-net",
  "hand-otp",
  "hand-pim",
+ "hand-qr",
  "hand-recorder",
  "hand-rns",
  "hand-rune-abi",
+ "hand-samples",
  "hand-settings",
  "hand-ssh",
  "hand-stream",

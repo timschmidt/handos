@@ -172,10 +172,10 @@ fn the_switcher_does_not_know_private_notes() {
         s.sys.vault.open = [true; 3];
         let id = s.sys.add_note();
         s.sys.note_text(id).unwrap().splice(0..0, line);
-        assert!(later || s.sys.set_private(id, true));
+        assert!(later || s.sys.set_private(Record::Note, id, true));
         s.open(Id::NoteEdit, id);
         s.keys(&[Key::Home]);
-        assert!(!later || s.sys.set_private(id, true));
+        assert!(!later || s.sys.set_private(Record::Note, id, true));
         s.keys(&[Key::Lock, Key::Char(' ')]);
         s.type_text(PIN);
         s.keys(&[Key::Enter]);

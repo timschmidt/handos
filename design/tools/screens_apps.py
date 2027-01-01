@@ -253,7 +253,7 @@ def tasks(c):
     ui.bar(c, "New", "Show…", right=("pop:All",))
 
 
-@screen("26-notes", "Notes. First line is the title. A lock marks private notes: listed as “Private” until unlocked.", PIM)
+@screen("26-notes", "Notes. First line is the title. A lock marks private ones, here as in the other three apps: listed as “Private” until unlocked.", PIM)
 def notes(c):
     ui.title(c, "Notes")
     for i, (text, t, _, private) in enumerate(story.NOTES):

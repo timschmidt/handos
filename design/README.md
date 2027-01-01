@@ -11,7 +11,7 @@ All names, places, numbers, keys and codes in the screens are invented. `tools/s
 ## What is here
 
 - `tokens.toml`: sizes, fills and timings. The generator and the firmware's `hand-ui` crate both read it.
-- `screens/`: 246 screens at native size, plus `index.json` with their notes. Those that begin with `l` show large text, and those with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
+- `screens/`: 250 screens at native size, plus `index.json` with their notes. Those that begin with `l` show large text, and those with `r` belong to Rune: the IDE, its reference, and Rune apps in the system. They are the golden images of the firmware's tests: `crates/hand-apps/tests/golden.rs` compares every screen that is built with them, pixel for pixel.
 - `sheets/`: overview, components, type and fills, icons, keyboard, navigation, device view.
 - `icons/`: 27 app icons (32 px), 37 action icons (16 px), 16 status icons (12 px). App and action icons are SVG and 1-bit PNG.
 - `logo/`: the mark as SVG, a simplified small mark, and PNGs from 16 to 512 px.
@@ -203,7 +203,7 @@ Screens `r15` to `r24`. In the launcher, Find, the app switcher and Settings an 
 - **What it may do** is read from the compiled program. It is asked at the first use (`r17`), named in plain words with what could follow from it, and "Not now" has the focus. The answer is a switch on the app's page (`r23`).
 - **It does not answer** (`r18`): after 5 seconds, with the line where the busy function begins. Wait has the focus. Home works at any time without the question.
 - **It stopped** (`r19`): the same page as for a built-in app, with the line in place of the bug report. First HandOS's sentence, then Rune's own words, since those can be looked up. If it never got to a page and has data of an earlier version, a line says that Clear data in the menu may help (`r19b`).
-- **From someone else** (`r24`): it is stored but has not run. The page lists what it can ask for and says what that adds up to, such as "it could tell tides.example.org where you are". HandOS never calls an app safe or checked. Read it has the focus. While such an app is open, the vault, private notes and clipboard are closed, and no PIN is asked for. What marks it on the screen is under "Who is speaking". A newer edition of an app that is here replaces it by Update, which asks first and names the one that goes (`r24b`). One from a file on the card names nobody and is gone unless it is kept (`r24c`); a file that is no app says why (`r24d`). Before Keep its text can be read, but neither run nor changed. "Make it mine" in the editor's menu lifts all this, after a question. The app's page still says where it came from and whether it was changed here.
+- **From someone else** (`r24`): it is stored but has not run. The page lists what it can ask for and says what that adds up to, such as "it could tell tides.example.org where you are". HandOS never calls an app safe or checked. Read it has the focus. While such an app is open, the vault, what is private and the clipboard are closed, and no PIN is asked for. What marks it on the screen is under "Who is speaking". A newer edition of an app that is here replaces it by Update, which asks first and names the one that goes (`r24b`). One from a file on the card names nobody and is gone unless it is kept (`r24c`); a file that is no app says why (`r24d`). Before Keep its text can be read, but neither run nor changed. "Make it mine" in the editor's menu lifts all this, after a question. The app's page still says where it came from and whether it was changed here.
 
 ### Who is speaking
 
@@ -226,7 +226,7 @@ An app can draw anything below the title line, so also a page like that of the P
 
 - The lock screen and every page that asks for a code have the line of HandOS at the top, and nothing else has it. That is how the owner knows them.
 - Space leaves the lock screen, then the PIN is asked. Without a PIN, space is enough.
-- The PIN also opens the vault, private notes and the security settings, each on its own. All of them close when the screen locks; the vault and the notes also close after a time without use.
+- The PIN also opens the vault, what is private and the security settings, each on its own. All of them close when the screen locks; the vault and what is private also close after a time without use.
 - A new PIN is typed twice.
 - Three wrong ones are free. After that the device waits: 30 seconds, 1, 5 and 15 minutes, then an hour each. The screen counts down, and Unlock is off meanwhile. A restart begins the wait anew.
 - "Erase after 10 wrong" is off by default. Only while it is on does the screen say how many tries are left.

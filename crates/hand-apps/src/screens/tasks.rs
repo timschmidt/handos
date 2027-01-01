@@ -5,6 +5,8 @@ use super::calendar::{NOTES, ask_delete, notes_area, title_of};
 use super::categories;
 use super::parts::{choose, pop_row, restore_list, save_list};
 use super::pick::one_time;
+use super::pin::what;
+use super::private;
 use crate::screen::{Cx, Gone, Message, Nav, Reply, Resume, Screen};
 use crate::services::{Day, Field, Moment, Record, Repeat, Task};
 use crate::strings::clock;
@@ -39,13 +41,17 @@ fn draw_task(c: &mut Canvas<'_>, r: Rect, t: &Task, due: &str, late: bool, on: b
     }
     let (first, second) = c.two_lines(r, (6, 20));
     let y = if due.is_empty() { mid + 12 } else { first };
-    let end = c.label(46, y, 184, &t.title, &UI, ink);
+    let end = c.label(46, y, if t.private { 171 } else { 184 }, &t.title, &UI, ink);
     if t.done {
         c.fill(Rect::new(46, y + 5, end - 46, 1), ink);
     }
     c.label(46, second, 176, due, if late { &SMALL_BOLD } else { &SMALL }, ink);
+    if t.private {
+        c.image(221, first - 2, &icons::STATUS_LOCK, ink);
+    }
     if late {
-        c.disc(Rect::new(224, mid + 13, 7, 7), ink);
+        // Below the lock, if there is one.
+        c.disc(Rect::new(224, if t.private { second + 1 } else { mid + 13 }, 7, 7), ink);
     }
     if !on {
         c.dots(8, r.bottom() - 1, 224, Ink::Black);
@@ -68,7 +74,7 @@ fn add(cx: &mut Cx<'_>) -> Nav {
 fn tick(cx: &mut Cx<'_>, t: &Task) {
     cx.sys.set_task(t.id, &Task { done: !t.done, ..*t });
     let s = cx.s;
-    let undo = Gone::Tick { id: t.id, due: t.due, remind: t.remind };
+    let undo = Gone::Tick { id: t.id, due: t.due, remind: t.remind, repeat: t.repeat };
     match cx.sys.task(t.id) {
         Some(Task { done: false, due: Some(day), .. }) if !t.done => {
             cx.toast_undo(&text!("{} {}", s.next_time, s.day(day)) as &Str<48>, undo);
@@ -95,11 +101,18 @@ impl Screen for Tasks {
             ui.take();
             let i = boxed.get_or_insert(self.list.sel());
             if let Some(t) = cx.sys.task_row(*i) {
+                if private::is_shut(cx, Record::Task, t.id) {
+                    return Nav::Go(Id::Pin, what::NOTES);
+                }
                 tick(cx, &t);
             }
         }
         let event = ui.autofocus().list(CONTENT, ROW, count, &mut self.list, |c, r, i, on| {
-            let Some(t) = cx.sys.task_row(i) else { return };
+            let Some(mut t) = cx.sys.task_row(i) else { return };
+            if private::is_shut(cx, Record::Task, t.id) {
+                t.title = s.private.into();
+                return draw_task(c, r, &t, s.unlock_to_read, false, on);
+            }
             let late = !t.done && t.due.zip(today).is_some_and(|(d, today)| d < today);
             draw_task(c, r, &t, &due_text(cx, &t, today), late, on);
         });
@@ -109,7 +122,8 @@ impl Screen for Tasks {
         }
         match event {
             Some(ListEvent::Open(i)) => {
-                nav = cx.sys.task_row(i).map_or(Nav::Stay, |t| Nav::Go(Id::TaskEdit, t.id));
+                let id = cx.sys.task_row(i).map(|t| t.id);
+                nav = id.map_or(Nav::Stay, |id| private::open(cx, Record::Task, id, Id::TaskEdit));
             }
             Some(ListEvent::Hold(_)) | None => {}
         }
@@ -132,6 +146,7 @@ impl Screen for Tasks {
         let s = cx.s;
         m.item(s.new_task, 'N', 0).item(s.delete_task, 'T', 1);
         m.group().item(s.category, 'K', 2).item(s.show_category, 'L', 3);
+        private::item(cx, m, Record::Task, 4);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -147,12 +162,18 @@ impl Screen for Tasks {
                 let shown = cx.sys.shown_category(Record::Task);
                 categories::choose(cx, Record::Task, 16, cx.s.all, shown);
             }
+            Message::Command(4) => return private::switch_in_list(cx, Record::Task, row.map(|t| t.id)),
             Message::Command(_) => {
                 if let Some(t) = row {
-                    ask_delete(cx, t.id, cx.s.delete_task, t.title.get(..40).unwrap_or(&t.title));
+                    let shut = private::is_shut(cx, Record::Task, t.id);
+                    let title = if shut { cx.s.private } else { t.title.get(..40).unwrap_or(&t.title) };
+                    ask_delete(cx, t.id, cx.s.delete_task, title);
                 }
             }
             Message::Confirmed(id) => {
+                if let Some(nav) = private::answer(m) {
+                    return nav;
+                }
                 cx.sys.trash(Record::Task, id);
                 cx.toast_undo(cx.s.task_deleted, Gone::Record(Record::Task, id));
             }
@@ -208,6 +229,11 @@ impl TaskEdit {
     /// Gives it another day, or none: then nothing can ring or repeat either.
     fn set_due(&self, cx: &mut Cx<'_>, due: Option<Day>) {
         self.change(cx, |t| {
+            if let Some((old, new)) = t.due.zip(due) {
+                let (repeat, day) = t.repeat.moved(old, new);
+                (t.repeat, t.due) = (repeat, Some(day));
+                return;
+            }
             t.due = due;
             if due.is_none() {
                 (t.remind, t.repeat) = (None, Repeat::Never);
@@ -243,7 +269,10 @@ impl Screen for TaskEdit {
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
-        ui.title_back(s.task);
+        if private::is_shut(cx, Record::Task, self.id) {
+            return private::shut_page(ui, cx);
+        }
+        ui.title_back(&private::title(cx, Record::Task, self.id, s.task));
         let Some(t) = cx.sys.task(self.id) else { return Nav::Stay };
         if let Some(buf) = cx.sys.text(Field::TaskTitle, self.id) {
             ui.autofocus().field(Rect::new(8, 30, 224, 28), &mut self.edits[0], buf, s.new_task);
@@ -256,8 +285,9 @@ impl Screen for TaskEdit {
         if pop_row(ui, 92, s.task_rows[1], s.priorities.get(priority).copied().unwrap_or("")) {
             choose(cx, PRIORITY, s.priorities, Some(priority));
         }
-        if pop_row(ui, 120, s.task_rows[2], s.repeat(t.repeat)) {
-            choose(cx, REPEAT, &s.repeats[..Repeat::ALL.len()], Some(t.repeat as usize));
+        let first = t.due.unwrap_or_default();
+        if pop_row(ui, 120, s.task_rows[2], &s.repeat(t.repeat, first)) {
+            choose(cx, REPEAT, &s.repeats[..=Repeat::ALL.len()], Some(t.repeat.line()));
         }
         let remind = t.remind.map_or(s.repeats[0].into(), clock);
         let mut nav = Nav::Stay;
@@ -286,13 +316,18 @@ impl Screen for TaskEdit {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        m.item(cx.s.new_task, 'N', 0).item(cx.s.delete_task, 'T', 1).item(cx.s.category, 'K', 2);
+        m.item(cx.s.new_task, 'N', 0).item(cx.s.delete_task, 'T', 1);
+        m.group().item(cx.s.category, 'K', 2).item(cx.s.private, 'P', 3);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         let today = cx.sys.now().moment().day;
+        if private::is_shut(cx, Record::Task, self.id) && matches!(m, Message::Command(_)) {
+            return Nav::Go(Id::Pin, what::NOTES);
+        }
         match m {
             Message::Command(0) => return add(cx),
+            Message::Command(3) => return private::switch(cx, Record::Task, self.id),
             Message::Command(2) => {
                 let on = cx.sys.category_of(Record::Task, self.id);
                 categories::choose(cx, Record::Task, CATEGORY, cx.s.none, on);
@@ -325,10 +360,21 @@ impl Screen for TaskEdit {
                 return Nav::Go(Id::PickTime, one_time(now));
             }
             Message::Chosen(c) if c >= REPEAT => {
-                if let Some(r) = Repeat::ALL.get(usize::from(c - REPEAT)) {
-                    // Without a day there is no next one: it would be done for good.
-                    let first = cx.today().filter(|_| *r != Repeat::Never);
-                    self.change(cx, |t| (t.repeat, t.due) = (*r, t.due.or(first)));
+                let chosen = Repeat::ALL.get(usize::from(c - REPEAT)).copied();
+                // The page for other rules changes one: here is one to begin with.
+                let r = match (chosen, cx.sys.task(self.id)) {
+                    (Some(r), _) => r,
+                    (None, Some(t)) if t.repeat.cycle().is_some() => t.repeat,
+                    (None, _) => Repeat::Weekly,
+                };
+                // Without a day there is no next one: it would be done for good.
+                let first = cx.today().filter(|_| r != Repeat::Never);
+                self.change(cx, |t| (t.repeat, t.due) = (r, t.due.or(first).map(|d| r.first(d))));
+                if chosen.is_none() {
+                    if cx.sys.task(self.id).is_some_and(|t| t.due.is_some()) {
+                        return Nav::Go(Id::TaskRepeat, self.id);
+                    }
+                    cx.toast(cx.s.no_time_why);
                 }
             }
             Message::Chosen(c) if c >= PRIORITY => self.change(cx, |t| t.priority = (c - PRIORITY) as u8),
@@ -341,12 +387,15 @@ impl Screen for TaskEdit {
             Message::Chosen(c) => {
                 self.set_due(cx, c.checked_sub(1).map(|n| today + Day::from(n)));
             }
-            _ => {}
+            m => return private::answer(m).unwrap_or(Nav::Stay),
         }
         Nav::Stay
     }
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        if cx.sys.is_private(Record::Task, self.id) == Some(true) {
+            return Str::new();
+        }
         title_of(cx, Field::TaskTitle, self.id, cx.s.new_task).as_str().into()
     }
 }

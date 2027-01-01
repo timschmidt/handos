@@ -24,6 +24,9 @@ hand-about = { path = "../hand-about" }
 hand-map = { path = "../hand-map" }
 # Only its time zones.
 hand-pim = { path = "../hand-pim" }
+# The form of a QR code.
+hand-qr = { path = "../hand-qr" }
+hand-samples = { path = "../hand-samples" }
 hand-term = { path = "../hand-term" }
 hand-games = { path = "../hand-games" }
 hand-edit = { path = "../hand-edit" }

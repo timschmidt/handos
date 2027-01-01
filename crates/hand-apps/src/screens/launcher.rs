@@ -61,12 +61,12 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
     use Id::*;
     let first = match id {
         RuneApp | Stopped => return Some(PROGRAM + arg as usize),
-        NewProject | RenameProject | Versions | Code | GoTo | Output | Console | Reference | RefModule | RefPage
-        | AddApp | PickIcon | IconEdit | AppPage | AppAccess | Received => Projects,
-        EventEdit => Calendar,
+        NewProject | Samples | RenameProject | Versions | Code | GoTo | Output | Console | Reference | RefModule
+        | RefPage | AddApp | PickIcon | IconEdit | AppPage | AppAccess | Received => Projects,
+        EventEdit | EventRepeat => Calendar,
         WakeEdit => Clock,
-        ContactCard | ContactEdit => Contacts,
-        TaskEdit => Tasks,
+        ContactCard | ContactEdit | ContactShare => Contacts,
+        TaskEdit | TaskRepeat => Tasks,
         NoteEdit => Notes,
         Conversation | Letter | Nodes | Channel | Post | WriteTo => Messages,
         InCall | SimPin => Phone,
@@ -196,7 +196,7 @@ impl LookUp {
 }
 
 /// Without regard to case.
-fn starts_with(name: &str, start: &str) -> bool {
+pub(super) fn starts_with(name: &str, start: &str) -> bool {
     let mut n = name.chars().flat_map(char::to_lowercase);
     start.chars().flat_map(char::to_lowercase).all(|c| n.next() == Some(c))
 }

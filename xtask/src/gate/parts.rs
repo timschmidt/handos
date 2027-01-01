@@ -61,6 +61,9 @@ pub fn made(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     if !run(&["reference", "--check"])? {
         return Ok(End::Failed("cargo xtask reference --check".into()));
     }
+    if !run(&["samples", "--check"])? {
+        return Ok(End::Failed("cargo xtask samples --check".into()));
+    }
     if let Err(why) = Xtensa::find() {
         return Ok(End::Not(format!("list of licences: {why}")));
     }
@@ -281,11 +284,11 @@ pub fn design(gate: &Gate, log: &mut Log) -> anyhow::Result<End> {
     }
     let copy = gate.dir.join("design-copy");
     let _ = fs::remove_dir_all(&copy);
-    // The generator quotes the reference and the list of licences.
+    // The generator quotes the reference and the list of licences, and shows the icons of the samples.
     let (files, more): (Vec<PathBuf>, Vec<PathBuf>) = gate
         .files()?
         .into_iter()
-        .filter(|f| ["design", "docs/rune", "crates/hand-about"].iter().any(|d| f.starts_with(d)))
+        .filter(|f| ["design", "docs/rune", "crates/hand-about", "apps"].iter().any(|d| f.starts_with(d)))
         .partition(|f| f.starts_with("design"));
     for f in files.iter().chain(&more) {
         let to = copy.join(f);

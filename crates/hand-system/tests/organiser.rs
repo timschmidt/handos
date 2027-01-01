@@ -375,9 +375,9 @@ fn private_notes_are_shut_without_the_key() {
     let (flash, mut o) = new();
     let id = o.add_note();
     write_note(&mut o, id, "The gate code is 2491");
-    assert!(!o.set_private(id, true), "there is no key yet");
+    assert!(!o.set_private(Record::Note, id, true), "there is no key yet");
     o.unlock(&KEY).unwrap();
-    assert!(o.set_private(id, true));
+    assert!(o.set_private(Record::Note, id, true));
     write_note(&mut o, id, "The gate code is 2492");
     let found = |o: &Org| {
         let mut n = 0;
@@ -536,7 +536,7 @@ fn the_trash_lists_all_kinds_and_gives_them_back() {
     write(&mut o, Field::TaskTitle, task, "Oil the hinge");
     let secret = o.add_note();
     write_note(&mut o, secret, "The gate code is 2491");
-    assert!(o.set_private(secret, true));
+    assert!(o.set_private(Record::Note, secret, true));
     let all = [(Record::Event, series), (Record::Contact, person), (Record::Task, task), (Record::Note, secret)];
     for (i, (what, id)) in all.into_iter().enumerate() {
         o.set_time(at(TODAY + i as Day, 700), Zone::Floating, 0);
@@ -635,7 +635,7 @@ fn old_text_is_overwritten_at_once() {
     assert!(lies_there("gate code"));
     o.unlock(&KEY).unwrap();
     // The owner is still at it: `ms` does not move on.
-    assert!(o.set_private(id, true));
+    assert!(o.set_private(Record::Note, id, true));
     let mut steps = 0;
     while o.has_remains() {
         assert_eq!(o.work(), Work::More);
@@ -782,7 +782,7 @@ fn a_lock_leaves_nothing_private_in_memory() {
         o.unlock(&KEY).unwrap();
         let id = o.add(Record::Event, Moment { day: TODAY, minute: 600 });
         write(&mut o, Field::EventTitle, id, SECRET);
-        assert!(o.set_private(id, true));
+        assert!(o.set_private(Record::Note, id, true));
         o.set_times(id, Times { repeat: Repeat::Daily, ..o.times(id).unwrap() });
         act(&mut o, id);
         o.lock();
@@ -794,4 +794,175 @@ fn a_lock_leaves_nothing_private_in_memory() {
         left.extend(found.map(|at| (what, at)));
     }
     assert_eq!(left, []);
+}
+
+/// The next days on which there is anything, from today on.
+fn days(o: &Org, n: usize) -> Vec<Day> {
+    let mut all = Vec::new();
+    let mut from = TODAY;
+    while let Some(d) = o.next_busy(from).filter(|_| all.len() < n) {
+        all.push(d);
+        from = d + 1;
+    }
+    all.iter().map(|d| d - TODAY).collect()
+}
+
+/// Every rule that the owner can make is kept as it was made, and is on the
+/// days that it says.
+#[test]
+fn rules_of_the_owners_own() {
+    let cycle = |unit, every, days, spot, until| Cycle { unit, every, days, spot, until };
+    let (week, month, year) = (Unit::Week, Unit::Month, Unit::Year);
+    let (date, never) = (Spot::Date, Until::Never);
+    let jan_28 = day_number(2027, 1, 28) - TODAY;
+    let nov_25 = day_number(2027, 11, 25) - TODAY;
+    let dec_23 = day_number(2027, 12, 23) - TODAY;
+    let (_, mut o) = new();
+    for (c, first, want) in [
+        (cycle(Unit::Day, 3, 0, date, never), 0, &[0, 3, 6, 9][..]),
+        (cycle(Unit::Day, 3, 0, date, Until::Day(TODAY + 8)), 0, &[0, 3, 6]),
+        (cycle(Unit::Day, 1, 0, date, Until::Times(2)), 0, &[0, 1]),
+        // Mondays and Thursdays of every second week; the week begins on Monday.
+        (cycle(week, 2, 0b1001, date, never), 0, &[0, 11, 14, 25]),
+        (cycle(week, 1, 0b1001, date, Until::Times(3)), 0, &[0, 4, 7]),
+        // The fourth Thursday, and the last one.
+        (cycle(month, 1, 0, Spot::Nth, never), 0, &[0, jan_28]),
+        (cycle(month, 11, 0, Spot::Nth, never), 0, &[0, nov_25]),
+        (cycle(month, 1, 0, Spot::Last, never), 7, &[7, jan_28]),
+        // Not in February, April and June.
+        (cycle(month, 1, 0, date, Until::Times(3)), 7, &[7, 38, 97]),
+        (cycle(year, 1, 0, Spot::Nth, never), 0, &[0, dec_23]),
+        (cycle(year, 1, 0, date, Until::Times(2)), 0, &[0, 365]),
+    ] {
+        let t = Times { day: TODAY + first, from: 600, to: 660, repeat: Repeat::Own(c), ..Times::default() };
+        let id = event(&mut o, "All", t);
+        assert_eq!(o.times(id), Some(t));
+        assert_eq!(days(&o, want.len()), want, "{c:?}");
+        if c.until != never {
+            assert_eq!(days(&o, 99), want, "{c:?}");
+        }
+        // Another alarm or title does not touch the rule.
+        o.set_times(id, Times { alarms: [10].into_iter().collect(), ..t });
+        assert_eq!(o.times(id).unwrap().repeat, t.repeat);
+        // A task has the same rules.
+        let task = o.add(Record::Task, Moment::default());
+        let due = Task { due: Some(t.day), repeat: t.repeat, ..o.task(task).unwrap() };
+        o.set_task(task, &due);
+        assert_eq!(o.task(task).unwrap(), due);
+        o.set_task(task, &Task { done: true, ..due });
+        let (after, next) = (o.task(task).unwrap(), want[1]);
+        assert_eq!((after.due, after.done), (Some(TODAY + next), false), "{c:?}");
+        // And back, with Undo.
+        o.set_task(task, &due);
+        assert_eq!(o.task(task).unwrap(), due);
+        o.trash(Record::Task, task);
+        o.trash(Record::Event, id);
+    }
+}
+
+/// What comes from a computer is told in the same words if they fit exactly,
+/// and is kept if they do not.
+#[test]
+fn rules_from_elsewhere_are_understood_or_left() {
+    use hand_pim::rule::Rule;
+    let (_, mut o) = new();
+    let own = |unit, every, days, spot, until| Repeat::Own(Cycle { unit, every, days, spot, until });
+    let (week, month, year, date, never) = (Unit::Week, Unit::Month, Unit::Year, Spot::Date, Until::Never);
+    for (rule, want) in [
+        ("FREQ=WEEKLY;BYDAY=TH", Repeat::Weekly),
+        ("FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR", Repeat::Weekdays),
+        ("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH", own(week, 2, 0b1001, date, never)),
+        // It begins on Sundays, which is another rule; not for each week.
+        ("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH;WKST=SU", Repeat::Other),
+        ("FREQ=WEEKLY;BYDAY=MO,TH;WKST=SU", own(week, 1, 0b1001, date, never)),
+        ("FREQ=WEEKLY;COUNT=6", own(week, 1, 0, date, Until::Times(6))),
+        ("FREQ=WEEKLY;COUNT=10000", Repeat::Other),
+        ("FREQ=DAILY;INTERVAL=1000", Repeat::Other),
+        // 9 in the morning, and a minute less: the last day is one before.
+        ("FREQ=DAILY;UNTIL=20261231T090000Z", own(Unit::Day, 1, 0, date, Until::Day(TODAY + 7))),
+        ("FREQ=DAILY;UNTIL=20261231T085900Z", own(Unit::Day, 1, 0, date, Until::Day(TODAY + 6))),
+        ("FREQ=MONTHLY;BYDAY=4TH", own(month, 1, 0, Spot::Nth, never)),
+        ("FREQ=MONTHLY;BYDAY=-1TH", own(month, 1, 0, Spot::Last, never)),
+        ("FREQ=MONTHLY;BYMONTHDAY=24;INTERVAL=3", own(month, 3, 0, date, never)),
+        ("FREQ=MONTHLY;BYDAY=2TU", Repeat::Other),
+        ("FREQ=MONTHLY;BYDAY=4TH,-1TH", Repeat::Other),
+        ("FREQ=MONTHLY;BYDAY=-2TH", Repeat::Other),
+        ("FREQ=MONTHLY;BYMONTHDAY=-1", Repeat::Other),
+        ("FREQ=MONTHLY;BYDAY=TH;BYSETPOS=4", Repeat::Other),
+        ("FREQ=YEARLY;BYMONTH=12;BYDAY=4TH", own(year, 1, 0, Spot::Nth, never)),
+        ("FREQ=YEARLY;BYDAY=4TH", Repeat::Other),
+        ("FREQ=YEARLY;BYMONTH=12;BYMONTHDAY=24", Repeat::Yearly),
+        ("FREQ=YEARLY;BYMONTH=6,12", Repeat::Other),
+    ] {
+        let rule = Rule::parse(rule);
+        assert!(rule.is_some());
+        let e = record::Event {
+            title: "Elsewhere",
+            start: Local::new(TODAY, 9, 0),
+            zone: Zone::Utc,
+            length: 3600,
+            rule,
+            ..record::Event::default()
+        };
+        let id = put(&mut o, record::Kind::EVENT, |b| e.encode(b).unwrap().len());
+        let t = o.times(id).unwrap();
+        assert_eq!(t.repeat, want, "{rule:?}");
+        let before = days(&o, 5);
+        // Another alarm leaves it all as it was, a minute later only that.
+        for to in [t.to, t.to + 1] {
+            o.set_times(id, Times { to, alarms: [10].into_iter().collect(), ..t });
+            assert_eq!((days(&o, 5), o.times(id).unwrap().repeat), (before.clone(), want), "{rule:?}");
+        }
+        o.trash(Record::Event, id);
+    }
+}
+
+/// The days of an event from far away are those of its own zone: as soon as the
+/// owner gives it a rule, they are the owner's.
+#[test]
+fn days_of_another_zone_are_not_taken_for_the_owners() {
+    use hand_pim::rule::Rule;
+    let (_, mut o) = new();
+    let (title, zone) = ("Call", Zone::by_name("Asia/Tokyo").unwrap());
+    // Friday at 8 there is Thursday night here.
+    let (start, rule) = (Local::new(TODAY + 1, 8, 0), Rule::parse("FREQ=WEEKLY;BYDAY=TU,FR"));
+    let e = record::Event { title, start, zone, length: 3600, rule, ..record::Event::default() };
+    let id = put(&mut o, record::Kind::EVENT, |b| e.encode(b).unwrap().len());
+    let t = o.times(id).unwrap();
+    assert_eq!((t.day, t.from, t.repeat), (TODAY, 23 * 60, Repeat::Other));
+    assert_eq!(days(&o, 3), [0, 4, 7]);
+    let repeat = Repeat::Own(Cycle { every: 1, days: 0b1001, ..Cycle::default() });
+    o.set_times(id, Times { repeat, ..t });
+    assert_eq!(o.times(id).unwrap(), Times { repeat, ..t });
+    assert_eq!(days(&o, 3), [0, 4, 7]);
+}
+
+/// From one day on it is another event, and the first part stays as it was.
+#[test]
+fn a_series_is_changed_from_a_day_on() {
+    let (flash, mut o) = new();
+    let weekly = Times { day: TODAY, from: 600, to: 660, repeat: Repeat::Weekly, ..Times::default() };
+    let id = event(&mut o, "Choir", weekly);
+    o.leave_out(id, TODAY + 21);
+    assert_eq!(o.split(id, TODAY + 5), None, "it is not on that day");
+    assert_eq!(o.split(id, TODAY), Some(id), "there is nothing before the first");
+    let new = o.split(id, TODAY + 14).unwrap();
+    assert_ne!(new, id);
+    assert_eq!(days(&o, 5), [0, 7, 14, 28, 35]);
+    assert_eq!(day(&o, TODAY + 14), [("Choir".into(), 600, 660)]);
+    o.set_times(new, Times { from: 1080, to: 1140, ..o.times(new).unwrap() });
+    write(&mut o, Field::EventTitle, new, "Evening");
+    o.times(new);
+    drop(o);
+    let mut o = mount(&flash);
+    assert_eq!(day(&o, TODAY + 7), [("Choir".into(), 600, 660)]);
+    assert_eq!(day(&o, TODAY + 14), [("Evening".into(), 1080, 1140)]);
+    let c = Cycle { every: 1, until: Until::Day(TODAY + 13), ..Cycle::default() };
+    assert_eq!(o.times(id).unwrap().repeat, Repeat::Own(c));
+    // Each goes alone.
+    o.trash(Record::Event, new);
+    assert_eq!(days(&o, 9), [0, 7]);
+    o.restore(Record::Event, new);
+    o.trash(Record::Event, id);
+    assert_eq!(days(&o, 2), [14, 28]);
 }

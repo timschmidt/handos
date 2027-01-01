@@ -89,4 +89,4 @@ Never send a USB reset to the device from a tool that offers it. Use **Restart**
 
 ## Telling us
 
-Say what you did, what you expected and what came instead. The version stands in **Settings**, **About**. Leave out names, addresses and codes.
+Say what you did, what you expected and what came instead. The version and the **Build** stand in **Settings**, **About**. Leave out names, addresses and codes.

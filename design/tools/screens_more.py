@@ -47,7 +47,7 @@ def switcher(c):
     c.rect(0, TOP + 280, W, 2)
 
 
-@screen("81-pin", "The PIN, for the lock screen, the vault and private notes. Number keys type without alt. After a wrong one it says so; with \"Erase after 10 wrong\" it also counts what is left.")
+@screen("81-pin", "The PIN, for the lock screen, the vault and what is private. Number keys type without alt. After a wrong one it says so; with \"Erase after 10 wrong\" it also counts what is left.")
 def pin(c, wait=False):
     ui.system_line(c, status=False)
     c.icon(act("lock"), 112, 27)
@@ -137,7 +137,7 @@ def set_keys(c):
 
 @screen("87-security", "Security. Everything here asks for the PIN first.", SET)
 def set_security(c):
-    page(c, "Security", [("PIN", "Six digits", None), ("Lock after", "Without touch or key", "5 min"), ("News on lock screen", "Names only, never text", True), ("Erase after 10 wrong", "Vault, private notes; rest stays", False),
+    page(c, "Security", [("PIN", "Six digits", None), ("Lock after", "Without touch or key", "5 min"), ("News on lock screen", "Names only, never text", True), ("Erase after 10 wrong", "Vault, private entries; rest stays", False),
                          ("Lock vault", "Also when the screen locks", "1 min")])
 
 
@@ -332,13 +332,31 @@ def update_no_key(c):
     ui.bar(c)
 
 
-@screen("93-about", "About. The board and every part it found, so that a missing one is no riddle.", SET)
-def set_about(c):
-    ui.title(c, "About", back=True)
+def about_head(c):
     c.icon(I.png(I.HAND, 32), 8, 32)
     c.text(50, 34, "HandOS 0.1.0", "head")
     c.text(50, 54, "T-Deck Pro 1.1, audio model", "small")
     c.rect(0, 76, W, 1)
+
+
+@screen("93-about", "About. What runs here, how much room is left, and where the guide is.", SET)
+def set_about(c):
+    ui.title(c, "About", back=True)
+    about_head(c)
+    rows = [("Build", "12"), ("Apps of your own", "Rune " + dict((n, v) for n, v, _ in licence_parts()[1])["rune"]), ("Running for", "3 days 4 h"), ("Inside", "3.4 MB free of 5.0 MB"),
+            ("Card", "21 GB free of 32 GB"), ("Parts", "6 of 7 found")]
+    for i, (a, v) in enumerate(rows):
+        ui.row(c, 77 + i * ROWC, a, value=v, h=ROWC, chev=a == "Parts")
+    y = 77 + len(rows) * ROWC + 8
+    c.text(8, y, "The guide, to read on a computer or phone:", "small")
+    c.text(8, y + 14, "timschmidt.github.io/handos", "smallb")
+    ui.bar(c, "Licences", right=("Hardware test",))
+
+
+@screen("93h-parts", "The board and every part it found, so that a missing one is no riddle.", SET)
+def set_parts(c):
+    ui.title(c, "Parts", back=True)
+    about_head(c)
     parts = [("Display", "UC8253, 240 × 320", 1), ("Keyboard, touch", "TCA8418, CST328", 1), ("LoRa", "SX1262", 1), ("GPS", "MIA-M10Q", 1), ("Sound", "PCM5102A", 1), ("Motion", "BHI260AP", 1),
              ("Cellular", "Not fitted", 0)]
     for i, (a, b, on) in enumerate(parts):
@@ -347,7 +365,7 @@ def set_about(c):
         c.text(28, y + 8, a)
         c.text(232, y + 9, b, "small", align="r")
         c.dots(8, y + ROWC - 1, 224)
-    ui.bar(c, "Licences", right=("Hardware test",))
+    ui.bar(c)
 
 
 def licence_parts():
@@ -496,6 +514,52 @@ def next_day(c):
     c.text(x + 36, y + 66, "All day")
     c.text(x + w - 14, y + 7, "23 h", "small", align="r")
     c.text(x + w - 14, y + 39, "next day", "small", align="r")
+
+
+@screen("22e-repeat", "A rule of one's own: how often, on which days, until when. Each change holds at once, and the sentence says all of it. For months and years the days give way to one line: the date, or the fourth or last of its weekday.", PIM)
+def repeat(c):
+    ui.title(c, "Repeat", back=True)
+    c.text(8, 40, "Every", "smallb")
+    ui.field(c, 70, 32, 48, "2", True, 24, sel=True)
+    ui.popup(c, 130, 40, "weeks")
+    c.dots(8, 58, 224)
+    for i, d in enumerate("MTWTFSS"):
+        ui.button(c, 8 + 32 * i, 62, 30, d, h=24, on=i in (0, 3))
+    c.dots(8, 90, 224)
+    c.text(8, 102, "Ends", "smallb")
+    ui.popup(c, 70, 102, "25 Feb 2027")
+    c.dots(8, 120, 224)
+    c.para(8, 138, "Every 2 weeks on Mon, Thu, until 25 Feb 2027", 224, "uib", 16)
+    c.text(8, 174, "It begins on Thu 24 Dec.", "small")
+    ui.bar(c, "Done")
+
+
+# Priya's card, as crates/hand-qr makes it: one number for each row.
+PRIYA = """
+    1fc3a657d1ac7f 105a8f50554641 17486c0809e25d 175714970ba55d 1748e29fe31c5d 1055c4117d2441 1fd5555555557f 00006ff1bba500
+    1f7fecbf4f87aa 1ebf1e5ff2a402 084e39e42ce5bc 08951eda805330 06561c3c036bb7 0e17e69af3b42d 14780428640806 1d8890320ebb32
+    05d50e96e16d3e 0408a671d3840e 03d189ac046708 113a29da9e9ce1 0b501e1eaba51c 1983e693d38615 00e5fca2cc2826 0eb164baac7398
+    19fee71f2383f9 0b151471f00f12 175678353f3550 17135eb1f8dd10 03f70e1f63a5fc 141ac6bcf0a6db 1bd30a8b7d2236 1b05ac42cadf2a
+    07550499638190 14b4a6eedb0db2 14d3018197353c 1100af0cd616b3 19532c19e3a492 0610ce2e51a751 07f4c251b52a1e 008543f44c7bba
+    14dee498c74112 1e0916aee9b63e 1be5fec1b72898 0c1796001a7d70 027725bf0badf3 00108071e08711 1fd688756c0b5a 1049b131cdd31b
+    1757089f0743f8 175026b8f82dd4 175549d714ee35 10596d4b16de0a 1fd24e38692f98
+""".split()
+
+
+@screen("24d-share", "A contact as a QR code. The camera of a phone reads it from the paper, and nothing is sent.", PIM)
+def contact_share(c):
+    ui.title(c, "Share", back=True)
+    side = len(PRIYA)
+    dot = 212 // (side + 6)
+    x0, y0 = (W - dot * side) // 2, 24 + 3 * dot
+    for y, row in enumerate(PRIYA):
+        for x in range(side):
+            if int(row, 16) >> (side - 1 - x) & 1:
+                c.rect(x0 + x * dot, y0 + y * dot, dot, dot)
+    y = y0 + dot * (side + 3)
+    c.text(120, y, "Priya Devi", "uib", align="c")
+    c.para(8, y + 16, "Point the camera of a phone at it. It offers to keep the contact.", 224, "small", 13)
+    ui.bar(c, "Done", right=("Save to card",))
 
 
 @screen("24b-contact-edit", "Editing a contact. Arrows go from field to field; empty ones cost nothing.", PIM)

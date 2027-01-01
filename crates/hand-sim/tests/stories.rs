@@ -96,7 +96,7 @@ fn a_private_note_needs_the_pin_after_locking() {
     s.stage.keys(&[Key::Enter]);
     play(&mut s, "open notes; tap 30 303; type The gate code is 2491");
     let id = s.stage.sys.note(0).unwrap().id;
-    assert!(s.stage.sys.set_private(id, true));
+    assert!(s.stage.sys.set_private(Record::Note, id, true));
     // The side key locks the device, and with it the notes.
     s.stage.switch(Switch::Side);
     s.stage.settle();
@@ -193,7 +193,7 @@ fn ten_wrong_tries_erase_what_is_locked() {
         sys.note_text(id).unwrap().splice(0..0, text);
         sys.organiser.save().unwrap();
     }
-    assert!(sys.set_private(private, true) && sys.set_private(thrown, true));
+    assert!(sys.set_private(Record::Note, private, true) && sys.set_private(Record::Note, thrown, true));
     sys.trash_note(thrown);
     sys.make_key("handos").unwrap();
     sys.set_code("", LockStyle::Pin, "2468", false);

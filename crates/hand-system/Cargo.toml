@@ -33,6 +33,8 @@ hand-rune-abi = { path = "../hand-rune-abi" }
 hand-otp = { path = "../hand-otp" }
 hand-settings = { path = "../hand-settings" }
 hand-ssh = { path = "../hand-ssh", default-features = false }
+hand-qr = { path = "../hand-qr" }
+hand-samples = { path = "../hand-samples" }
 hand-vault = { path = "../hand-vault" }
 hand-wg = { path = "../hand-wg" }
 hand-net = { path = "../hand-net", default-features = false }

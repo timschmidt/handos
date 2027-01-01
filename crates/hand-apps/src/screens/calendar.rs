@@ -4,9 +4,11 @@
 use super::categories;
 use super::parts::{choose, pop_row};
 use super::pick::{lead, month_away, month_start, time_range, walk, week_letters};
+use super::pin::what;
+use super::private;
 use super::{Id, TIME_PAGE};
 use crate::screen::{Cx, Gone, Message, Nav, Question, Reply, Resume, SOME_DAY, Screen};
-use crate::services::{DateTime, Day, Event, Field, Leads, Moment, Record, Repeat, Times, weekday};
+use crate::services::{DateTime, Day, Event, Field, Leads, Lock, Moment, Record, Repeat, Times, weekday};
 use crate::strings::Strings;
 use hand_ui::font::{SMALL, SMALL_BOLD, UI, UI_BOLD};
 use hand_ui::tokens::layout::ROW_COMPACT;
@@ -32,6 +34,8 @@ const COLUMN: i32 = 30;
 const WEEK_H: i32 = 168;
 /// Events that a week has boxes for. Further ones are in its list only.
 const BOXES: usize = 64;
+/// Room for the lock behind the title of a private event.
+const LOCK: i32 = 15;
 /// How many stand beside each other in a day.
 const LANES: usize = 3;
 /// Events that the day view sets beside each other. Further ones are as wide
@@ -43,13 +47,15 @@ mod command {
     pub const TODAY: u16 = 1;
     pub const DELETE: u16 = 2;
     pub const CATEGORY: u16 = 3;
+    pub const PRIVATE: u16 = 4;
     /// The four views follow.
     pub const VIEW: u16 = 10;
     /// What to do with an event that repeats.
     pub const SERIES: u16 = 20;
     pub const ONE: u16 = 21;
-    pub const LEAVE_OUT: u16 = 22;
-    pub const ALL: u16 = 23;
+    pub const SPLIT: u16 = 22;
+    pub const LEAVE_OUT: u16 = 23;
+    pub const ALL: u16 = 24;
     /// The answers of the list of categories.
     pub const FILTER: u16 = 32;
 }
@@ -239,7 +245,9 @@ impl Calendar {
         self.asked = (e.id, day);
         let s = cx.s;
         let on = |word| -> Str<48> { text!("{word} {}", s.day(day)) };
-        choose(cx, command::SERIES, [s.series.into(), on(s.only_this), on(s.leave_out), s.delete_series.into()], None);
+        let from = text!("{} {}", on(s.from_then[0]), s.from_then[1]);
+        let lines = [s.series.into(), on(s.only_this), from, on(s.leave_out), s.delete_series.into()];
+        choose(cx, command::SERIES, lines, None);
         Nav::Stay
     }
 
@@ -397,7 +405,7 @@ impl Calendar {
                 ui.c.fill(r, Ink::Black);
             }
             ui.c.label(8, r.y + 8, 37 + wide, &start(cx, &e), &SMALL_BOLD, ink);
-            ui.c.label(48 + wide, r.y + 7, 180 - wide, &e.title, &UI, ink);
+            draw_title(ui, 48 + wide, r.y + 7, 180 - wide, &e, ink);
             if !on {
                 ui.c.dots(8, r.bottom() - 1, 224, Ink::Black);
             }
@@ -682,7 +690,7 @@ impl Calendar {
                     }
                 }
                 ui.c.label(8, y + 8, 37 + wide, &start(cx, &e), &SMALL_BOLD, ink);
-                ui.c.label(48 + wide, y + 7, 184 - wide, &e.title, &UI, ink);
+                draw_title(ui, 48 + wide, y + 7, 184 - wide, &e, ink);
                 (y, line) = (y + ROW_COMPACT, line + 1);
             }
             day = d.saturating_add(1);
@@ -738,10 +746,22 @@ fn in_boxes(cx: &Cx<'_>, week: Day, boxes: &mut [Box7; BOXES]) -> usize {
     n
 }
 
+/// The title of an event in a list, with the lock of a private one.
+fn draw_title(ui: &mut Ui<'_>, x: i32, y: i32, w: i32, e: &Event, ink: Ink) {
+    let room = if e.private { w - LOCK } else { w };
+    let end = ui.c.label(x, y, room, &e.title, &UI, ink);
+    if e.private {
+        ui.c.image(end + 3, y - 2, &icons::STATUS_LOCK, ink);
+    }
+}
+
 fn draw_strip(ui: &mut Ui<'_>, y: i32, e: &Event, on: bool) {
     let r = Rect::new(40, y, 196, 16);
     ui.c.card(r, 3, if on { 2 } else { 1 }, Ink::Black, Ink::White);
-    ui.c.text_fit(48, y + 4, 180, &e.title, &SMALL_BOLD, Ink::Black);
+    ui.c.text_fit(48, y + 4, if e.private { 180 - LOCK } else { 180 }, &e.title, &SMALL_BOLD, Ink::Black);
+    if e.private {
+        ui.c.image(221, y + 2, &icons::STATUS_LOCK, Ink::Black);
+    }
 }
 
 /// When an event starts, as a list has room for it.
@@ -757,7 +777,10 @@ fn draw_event(ui: &mut Ui<'_>, r: Rect, e: &Event, on: bool) {
     ui.c.fill(Rect::new(x + 6, y + 1, 1, h - 1), Ink::Black);
     // Half an hour is a low box.
     let top = if h < 20 { y + (h - 8) / 2 } else { y + 6 };
-    ui.c.text_fit(x + 12, top, w - 18, &e.title, &UI_BOLD, Ink::Black);
+    ui.c.text_fit(x + 12, top, if e.private { w - 18 - LOCK } else { w - 18 }, &e.title, &UI_BOLD, Ink::Black);
+    if e.private {
+        ui.c.image(r.right() - 16, top - 2, &icons::STATUS_LOCK, Ink::Black);
+    }
     if h > 28 {
         let sep = if e.place.is_empty() || e.note.is_empty() { "" } else { " · " };
         let second: Str<112> = text!("{}{sep}{}", e.place, e.note);
@@ -801,10 +824,14 @@ impl Screen for Calendar {
         let s = cx.s;
         m.item(s.new_event, 'N', command::NEW).item(s.delete_event_dots, 'T', command::DELETE);
         m.item(s.today, 'H', command::TODAY).group();
-        for ((name, letter), i) in s.views.iter().zip(['D', 'W', 'M', 'G']).zip(command::VIEW..) {
+        // The one that is open would do nothing, and there is no room for it.
+        let now = command::VIEW + self.view as u16;
+        for ((name, letter), i) in s.views.iter().zip(['D', 'W', 'M', 'G']).zip(command::VIEW..).filter(|v| v.1 != now)
+        {
             m.item(name, letter, i);
         }
         m.group().item(s.show_category, 'L', command::CATEGORY);
+        private::item(cx, m, Record::Event, command::PRIVATE);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
@@ -818,6 +845,14 @@ impl Screen for Calendar {
                 return self.new_event(cx);
             }
             Message::Command(command::DELETE) => self.delete(cx),
+            Message::Command(command::PRIVATE) => {
+                // Of one that repeats, all of them.
+                let id = self.chosen(cx).map(|(e, _)| e.id);
+                if id.is_none() && !(cx.sys.hides(Record::Event) && !cx.sys.is_open(Lock::Notes)) {
+                    cx.toast(cx.s.no_event_here);
+                }
+                return private::switch_in_list(cx, Record::Event, id);
+            }
             Message::Command(command::CATEGORY) => {
                 let shown = cx.sys.shown_category(Record::Event);
                 categories::choose(cx, Record::Event, command::FILTER, cx.s.all, shown);
@@ -828,6 +863,11 @@ impl Screen for Calendar {
                     return self.edit(id);
                 }
             }
+            // This one and all that follow.
+            Message::Chosen(command::SPLIT) => match cx.sys.split(id, day) {
+                Some(id) => return self.edit(id),
+                None => cx.toast(cx.s.not_stored),
+            },
             Message::Chosen(command::LEAVE_OUT) => {
                 cx.sys.leave_out(id, day);
                 cx.toast_undo(cx.s.left_out, Gone::Record(Record::Event, id));
@@ -842,6 +882,9 @@ impl Screen for Calendar {
             },
             Message::Command(v) | Message::Chosen(v) => self.turn_to(cx, u32::from(v.saturating_sub(command::VIEW))),
             Message::Confirmed(id) => {
+                if let Some(nav) = private::answer(m) {
+                    return nav;
+                }
                 cx.sys.trash(Record::Event, id);
                 cx.toast_undo(cx.s.event_deleted, Gone::Record(Record::Event, id));
             }
@@ -977,7 +1020,10 @@ impl Screen for EventEdit {
 
     fn view(&mut self, ui: &mut Ui<'_>, cx: &mut Cx<'_>) -> Nav {
         let s = cx.s;
-        ui.title_back(s.event);
+        if private::is_shut(cx, Record::Event, self.id) {
+            return private::shut_page(ui, cx);
+        }
+        ui.title_back(&private::title(cx, Record::Event, self.id, s.event));
         let Some(t) = cx.sys.times(self.id) else { return Nav::Stay };
         let [title, place, notes] = &mut self.edits;
         if let Some(buf) = cx.sys.text(Field::EventTitle, self.id) {
@@ -990,8 +1036,8 @@ impl Screen for EventEdit {
         if pop_row(ui, 92, s.event_rows[1], &range(cx, &t)) {
             nav = Nav::Go(Id::PickTime, time_range(t.from, t.to, t.all_day));
         }
-        if pop_row(ui, 120, s.event_rows[2], s.repeat(t.repeat)) {
-            choose(cx, REPEAT, &s.repeats[..Repeat::ALL.len()], Some(t.repeat as usize));
+        if pop_row(ui, 120, s.event_rows[2], &s.repeat(t.repeat, t.day)) {
+            choose(cx, REPEAT, &s.repeats[..=Repeat::ALL.len()], Some(t.repeat.line()));
         }
         let mut alarms = s.alarm_text(t.alarms.as_slice());
         if UI.width(&alarms) > 150 {
@@ -1028,11 +1074,15 @@ impl Screen for EventEdit {
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        m.item(cx.s.new_event, 'N', 0).item(cx.s.delete_event_dots, 'T', 1).item(cx.s.category, 'K', 2);
+        m.item(cx.s.new_event, 'N', 0).item(cx.s.delete_event_dots, 'T', 1);
+        m.group().item(cx.s.category, 'K', 2).item(cx.s.private, 'P', 3);
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {
         let s = cx.s;
+        if private::is_shut(cx, Record::Event, self.id) && matches!(m, Message::Command(_)) {
+            return Nav::Go(Id::Pin, what::NOTES);
+        }
         match m {
             Message::Command(0) => {
                 let t = cx.sys.times(self.id).unwrap_or_default();
@@ -1043,13 +1093,14 @@ impl Screen for EventEdit {
                 let on = cx.sys.category_of(Record::Event, self.id);
                 categories::choose(cx, Record::Event, CATEGORY, s.none, on);
             }
+            Message::Command(3) => return private::switch(cx, Record::Event, self.id),
             Message::Command(_) => self.ask_delete(cx),
             Message::Confirmed(id) if id == self.id => {
                 cx.sys.trash(Record::Event, id);
                 cx.toast_undo(s.event_deleted, Gone::Record(Record::Event, id));
                 return Nav::Back;
             }
-            Message::Reply(Reply::Day(day)) => self.change(cx, |t| t.day = day),
+            Message::Reply(Reply::Day(day)) => self.change(cx, |t| t.move_to(day)),
             Message::Reply(Reply::Time { from, to, all_day }) => {
                 self.change(cx, |t| (t.from, t.to, t.all_day) = (from, end_of(t, from, to), all_day));
             }
@@ -1084,15 +1135,26 @@ impl Screen for EventEdit {
             }
             Message::Chosen(c) => {
                 if let Some(r) = Repeat::ALL.get(usize::from(c - REPEAT)) {
-                    self.change(cx, |t| t.repeat = *r);
+                    self.change(cx, |t| t.set_repeat(*r));
+                } else {
+                    // The page changes a rule; here is one to begin with.
+                    self.change(cx, |t| {
+                        if t.repeat.cycle().is_none() {
+                            t.set_repeat(Repeat::Weekly);
+                        }
+                    });
+                    return Nav::Go(Id::EventRepeat, self.id);
                 }
             }
-            _ => {}
+            m => return private::answer(m).unwrap_or(Nav::Stay),
         }
         Nav::Stay
     }
 
     fn place(&self, cx: &mut Cx<'_>) -> Str<32> {
+        if cx.sys.is_private(Record::Event, self.id) == Some(true) {
+            return Str::new();
+        }
         title_of(cx, Field::EventTitle, self.id, cx.s.new_event).as_str().into()
     }
 }

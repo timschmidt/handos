@@ -11,7 +11,7 @@ How to know the real one: the line at the top is black from edge to edge, with a
 | Encrypted with your PIN or passphrase | Never encrypted |
 |---|---|
 | the vault | calendar, contacts, tasks |
-| notes and other records that you made private | all other notes |
+| events, contacts, tasks and notes that you made [private](organiser.md#private) | all other ones |
 | SSH keys | settings and saved maps |
 | messages and the keys of the mesh | your own apps and their data |
 | passwords of Wi-Fi networks, and the keys of the VPN | every file on the card |
@@ -27,7 +27,7 @@ Open **Settings**, **Security**, **PIN**.
 - **PIN** stops whoever finds the device. Three wrong tries are free; after the fourth it waits 30 seconds, then longer each time, up to an hour. That makes 24 tries a day.
 - A PIN does not stop somebody who copies the memory and tries on a computer. Four digits last less than a minute there, six digits an hour, eight digits some days.
 - **Passphrase** is six words that HandOS makes for you. It withstands that too. The price is more typing. One that you make up yourself is worth far less than its length suggests.
-- **Nothing** leaves all of it open, private notes and the vault as well.
+- **Nothing** leaves all of it open, what is private and the vault as well.
 
 A new PIN is typed twice, and the six words once, from the screen. If there is no recovery code yet, HandOS then offers one. With **Make one** the new lock counts only when you have typed the last four letters of the code; if you leave before that, the lock is as it was. With **Without** it counts at once.
 
@@ -46,7 +46,7 @@ Without a code there is no way back. What is encrypted stays closed for good, an
 **Security** has:
 
 - **Lock after**: how soon the device locks by itself. **Never** is there too, and is not a good idea.
-- **Erase after 10 wrong**: ten wrong PINs delete the vault, everything private, and the pairing with computers. Everything else stays: messages, contacts, calendar, other notes and Wi-Fi passwords. Think of children, and of your own fingers, before you switch it on. If it has happened, HandOS tells you after the next right PIN: when, how many entries of the vault, how many private ones, and whether computers have to be paired again. What was in the trash counts too. The message comes again until you press **OK**. The lock screen says nothing of it.
+- **Erase after 10 wrong**: ten wrong PINs delete the vault, everything private, and the pairing with computers. Everything else stays: messages, contacts, calendar, notes and Wi-Fi passwords. Think of children, and of your own fingers, before you switch it on. If it has happened, HandOS tells you after the next right PIN: when, how many entries of the vault, how many private ones, and whether computers have to be paired again. What was in the trash counts too. The message comes again until you press **OK**. The lock screen says nothing of it.
 
 ## Recorded today, read in twenty years
 

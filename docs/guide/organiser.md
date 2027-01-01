@@ -8,11 +8,11 @@ For appointments, birthdays, and anything that comes back every week.
 
 ![A month](../../design/screens/21-calendar-month.png)
 
-To enter an event: `sym` `N` for **New event**, type what it is, then go down with the arrows to the day, the time and the rest. `⏎` opens each choice. **Repeat** offers everything from every day to every year, **Alarm** up to four reminders.
+To enter an event: `sym` `N` for **New event**, type what it is, then go down with the arrows to the day, the time and the rest. `⏎` opens each choice. **Repeat** offers everything from every day to every year, and [rules of your own](#what-comes-back). **Alarm** sets up to four reminders.
 
 ![An event](../../design/screens/22-event-edit.png)
 
-An event that repeats asks when you open or delete it whether you mean all of them or only this one.
+An event that repeats asks when you open it which ones you mean: all of them, only this one, or this one and all after it, as “From Thu 24 Dec on”. The same list leaves one out or deletes them all. What you had changed on a single day before stays as it is.
 
 | Keys | What they do |
 |---|---|
@@ -24,6 +24,7 @@ An event that repeats asks when you open or delete it whether you mean all of th
 | `sym` `G` | **Agenda**: what lies ahead, day by day |
 | `sym` `T` | **Delete event…** |
 | `sym` `L` | **Show category…** |
+| `sym` `P` | [**Private**](#private) |
 
 In a day, the arrows left and right go to the day before and after. In a month the arrows move the day, and `⏎` goes into its events below.
 
@@ -42,8 +43,16 @@ Type the first letters of a name to go to it. The star on a contact marks a favo
 | `sym` `K` | **Category…** |
 | `sym` `L` | **Show category…** |
 | `sym` `E` | **Edit contact**, on the page of a contact |
+| `sym` `S` | **Share…**, on the page of a contact |
+| `sym` `P` | [**Private**](#private) |
 
 To write to somebody, put their Reticulum address of 32 digits into **Mesh**. The button that finds them on the map needs a position, which only the mesh tells.
+
+**Share…** shows the contact as a QR code. A phone that looks at it with its camera offers to keep the contact; nothing is sent, and no app is needed. The code has the name, company, birthday, numbers, addresses and the note. If the note is too long for it, the page says so and leaves it out.
+
+![A contact as a QR code](../../design/screens/24d-share.png)
+
+**Save to card** on the same page writes a file with all of the contact into the folder `Contacts`. Nearly every program for contacts can read such a `.vcf` file. On the card it is not encrypted; before HandOS writes a private contact there, it asks.
 
 ## Tasks
 
@@ -60,6 +69,7 @@ The space bar ticks the chosen task. One that repeats then moves to its next day
 | `sym` `T` | **Delete task** |
 | `sym` `K` | **Category…** |
 | `sym` `L` | **Show category…** |
+| `sym` `P` | [**Private**](#private) |
 
 ## Notes
 
@@ -75,12 +85,40 @@ For everything else. The first line is the title.
 | `sym` `C` | **Copy all** |
 | `sym` `K` | **Category…** |
 | `sym` `L` | **Show category…**, in the list |
-| `sym` `P` | **Private** |
+| `sym` `P` | [**Private**](#private) |
 | `sym` `T` | **Delete note…** |
 
 While you search a note, `⏎` goes to the next place. `⌫` in the empty line ends it.
 
-A private note is locked with the PIN and has a small lock in the list. Without a PIN it would hide nothing, so HandOS says that and offers **Set a PIN**. Choose **Private** again afterwards. See [the lock](lock.md).
+## What comes back
+
+Events and tasks have the same rules. The usual ones stand in the list behind **Repeat**. **Another rule…**, its last line, opens a page for all others:
+
+![A rule of your own](../../design/screens/22e-repeat.png)
+
+- **Every** is a number and what it counts: days, weeks, months or years.
+- Weeks have seven buttons, one for each day. If you take away the day on which it was to begin, it begins on the next one that is left.
+- Months and years have a line **On**: the date, such as day 24, or the weekday, such as the 4th Thursday or the last one. A month without a 31st is left out.
+- **Ends** is never, on a day, or after so many times. Those that you leave out count too.
+
+The sentence below says the whole rule, and when it begins. What you change holds at once.
+
+For a task that comes so many times, each tick takes one away, and the last one is done for good.
+
+A rule from your computer that this page cannot make is kept and followed as it is, and is called **By a rule** here. If HandOS cannot follow it either, the event stands on its first day only.
+
+## Private
+
+Any event, contact, task or note can be made private: `sym` `P`, **Private**, in its list or on its page. It is then encrypted, and nobody reads it without the PIN. A small lock marks it while you can see it.
+
+While private entries are locked
+
+- notes, contacts and tasks stand in their list as **Private**, without a name; `⏎` asks for the PIN.
+- events are on no day, as their day is a secret too. **Unlock private ones**, in the calendar's menu, asks for the PIN.
+- **Find** does not find them.
+- their alarms ring in time, but say only **Private**.
+
+They are locked with the device, and again some time after you used them last. Without a PIN it would hide nothing, so HandOS says that and offers **Set a PIN**. Choose **Private** again afterwards. See [the lock](lock.md).
 
 ## Categories
 

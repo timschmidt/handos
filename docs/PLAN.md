@@ -419,7 +419,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - *Exit:* 500 random resets lose no confirmed record; standby current measured.
 
 ### M4 Organiser, release 0.1 (after M2, M3)
-- **4.1 (M)** Launcher, Find, quick panel, Settings, setup, lock. **4.2 (L)** Calendar. **4.3 (M)** Contacts. **4.4 (S)** Tasks. **4.5 (M)** Notes. **4.6 (S)** Clock and Calculator. **4.7 (M)** Files and backup.
+- **4.1 (M)** Launcher, Find, quick panel, Settings, setup, lock. **4.2 (L)** Calendar. **4.3 (M)** Contacts. **4.4 (S)** Tasks. **4.5 (M)** Notes. These four are built, with private entries of every kind, rules of the owner's own for what repeats, and contacts shared by QR code or file. Open in them: voice notes, sharing by mesh, and the run on the device. **4.6 (S)** Clock and Calculator. **4.7 (M)** Files and backup.
 - *Exit:* you use it as your organiser for a week and list what annoys you.
 
 ### M5 Network, terminal, vault, release 0.2
@@ -442,7 +442,7 @@ Sizes are relative (S, M, L). Each package ends with a passing gate and a line i
 - **R.1 (M)** Done, go: Rune runs in PSRAM; time and memory are above. 30 fps beside it was solved in R.3.
 - **R.2 (S)** Done. Design packet: 24 screens for projects, editor, completion, errors, output, console, reference, adding to the launcher, icon editor, permissions, stopped app.
 - **R.3 (L)** Mostly done: Rune is a second image with its own place in flash, checked by hash and version at each start, and replaced when it hangs. Scrolling holds 29 pictures a second while Rune compiles. Tried and dropped: the chip's permission controller, as it would need our own exception handling throughout the system. So a crash inside Rune's own machine code can still restart the device. Open: a signature checked when the image is installed, and its update.
-- **R.4 (L)** Bindings with permissions and limits. **R.5 (L)** Editor and Run. **R.6 (M)** Reference, made by `xtask`. **R.7 (M)** Launcher, Find, alarms, sharing, removal. **R.8 (S)** Five sample apps that are also the test: tip calculator, habit list, weather, track statistics, a small game.
+- **R.4 (L)** Bindings with permissions and limits. **R.5 (L)** Editor and Run. **R.6 (M)** Reference, made by `xtask`. **R.7 (M)** Launcher, Find, alarms, sharing, removal. **R.8 (S)** Five sample apps that are also the test: tip calculator, habit list, weather, track statistics, a small game. The firmware brings them: in the app Rune, New, Samples.
 - *Exit:* the "done when" above, done by you by hand on the unit.
 - R.4 to R.6 are built in the simulator first. R.3 must come before the first release, because the flash layout cannot change later without erasing the device. The sizes were looked at once more on 2026-12-31, and 384 KB moved from Rune's place to the slots.
 
