@@ -25,7 +25,7 @@ use std::os::unix::fs::FileExt;
 use check::{Found, Node, check};
 use common::*;
 use hand_fs::host::{HostError, OverlayDisk, block_on};
-use hand_fs::{BlockDevice, CacheSlot, DirEntry, Error, FsKind, MountOptions, OpenMode, Sector, Volume};
+use hand_fs::{BlockDevice, CacheSlot, DirEntry, Error, FsKind, MountOptions, OpenMode, Removal, Sector, Volume};
 
 /// A card that remembers its writes.
 struct Log {
@@ -152,6 +152,16 @@ struct Run<'a> {
     log: Vec<(u32, Sector)>,
 }
 
+/// What long files leave to be freed is freed.
+async fn tidied(vol: &mut V<'_>) -> R {
+    loop {
+        match vol.tidy_step().await {
+            Err(Error::Again) => {}
+            r => return r,
+        }
+    }
+}
+
 /// Records a script: each step ends with everything on the card.
 struct Script<'v, 'c> {
     vol: &'v mut V<'c>,
@@ -163,6 +173,7 @@ impl Script<'_, '_> {
         let from = self.vol.device().log.len();
         let name = name.into();
         block_on(f(self.vol)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        block_on(tidied(self.vol)).unwrap();
         block_on(self.vol.flush()).unwrap();
         let to = self.vol.device().log.len();
         self.steps.push(Step { name, from, to, moved: None });
@@ -735,6 +746,65 @@ fn wild(s: &mut Script<'_, '_>, seed: u64) {
                 }
                 Ok(())
             }),
+        }
+    }
+}
+
+/// Files that are freed in steps, while others take the clusters that are free already.
+fn long_ones(s: &mut Script<'_, '_>) {
+    let cl = s.vol.cluster_size() as usize;
+    s.step("furnish: a folder", async |v| v.create_dir("/tree").await);
+    s.step("furnish: a small file", async |v| add(v, "/keep.bin", 1, 3 * cl).await);
+    for (i, p) in ["/one.bin", "/tree/two.bin", "/three.bin"].into_iter().enumerate() {
+        s.step("furnish: a long file", async |v| add(v, p, 2 + i as u64, 1300 * cl).await);
+        // Now it is not in one piece.
+        s.step("furnish: between", async |v| add(v, "/keep.bin", 9, cl).await);
+        s.step("furnish: its end", async |v| add(v, p, 12 + i as u64, 1200 * cl).await);
+    }
+    s.step("remove, with others in between", async |v| {
+        v.remove("/one.bin").await?;
+        let (mut steps, mut f) = (0u64, v.open("/between.bin", OpenMode::CreateNew).await?);
+        while let Err(e) = v.tidy_step().await {
+            assert!(matches!(e, Error::Again), "{e:?}");
+            steps += 1;
+            v.write(&mut f, &text(70, 3 * cl)).await?;
+            v.write_entry(&mut f).await?;
+            v.flush().await?;
+        }
+        assert!(steps > 2, "{steps}");
+        v.close(f).await
+    });
+    s.step("shorten", async |v| {
+        let mut f = v.open("/three.bin", OpenMode::ReadWrite).await?;
+        v.set_len(&mut f, 9 * cl as u64).await?;
+        v.close(f).await
+    });
+    s.step("remove a tree in steps", async |v| {
+        let (mut r, mut buf, mut e) = (Removal::START, [0; 64], DirEntry::new());
+        let mut f = v.open("/between.bin", OpenMode::ReadWrite).await?;
+        f.set_position(f.size());
+        loop {
+            match v.remove_tree_step(&mut r, "/tree", &mut buf, &mut e).await {
+                Err(Error::Again) => {}
+                n => break assert_eq!(n?, 1),
+            }
+            v.write(&mut f, &text(71, cl)).await?;
+            v.write_entry(&mut f).await?;
+            v.flush().await?;
+        }
+        v.close(f).await
+    });
+}
+
+#[test]
+fn every_cut_while_long_files_are_freed_in_steps() {
+    for fmt in [FMTS[1], FMTS[2], Fmt::ExFat(512, 8)] {
+        let base = image(fmt, "long");
+        for slots in [2, 8] {
+            let run = record(fmt, &base, slots, long_ones);
+            let f = run.cut(7, 60);
+            report(&format!("{}, {slots} slots", fmt.label()), &f);
+            assert!(f.0.is_empty(), "{} kinds of fault", f.0.len());
         }
     }
 }

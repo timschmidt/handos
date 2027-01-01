@@ -75,6 +75,7 @@ fn a_removed_file_that_is_open_tells_nothing_about_the_next() {
         let mut old = vol.open("/1", OpenMode::Read).await.unwrap();
         vol.remove("/1").await.unwrap();
         jump(vol, &mut old, 7000).await;
+        while vol.tidy_step().await.is_err() {}
         make(vol, &[3, 4], 7500).await;
         let mut f = vol.open("/3", OpenMode::Read).await.unwrap();
         assert_eq!(f.first_cluster(), old.first_cluster());
@@ -213,6 +214,49 @@ fn who_reads_a_file_that_was_left_alone_reads_that_file() {
         for kind in [FsKind::Fat32, FsKind::ExFat] {
             let done = std::panic::catch_unwind(|| round(kind, seed));
             assert!(done.is_ok(), "{kind:?}, seed {seed}");
+        }
+    }
+}
+
+/// Somebody removes or renames a file that another has open for writing. What that one writes then must not go into the
+/// next file, which has its clusters and the place of its entry.
+#[test]
+fn regress_an_old_handle_wrote_into_the_next_file() {
+    for kind in [FsKind::Fat16, FsKind::Fat32, FsKind::ExFat] {
+        // Saved once before, or not at all: then the entry knows nothing of its clusters.
+        for saved in [true, false] {
+            for renamed in [true, false] {
+                let mut slots = vec![CacheSlot::EMPTY; 16];
+                let size = if kind == FsKind::Fat16 { 1 << 15 } else { 1 << 18 };
+                let mut vol =
+                    block_on(Volume::mount(blank(kind, 1, size), &mut slots, MountOptions::default())).unwrap();
+                block_on(async {
+                    let vol = &mut vol;
+                    let mut old = vol.open("/a", OpenMode::CreateNew).await.unwrap();
+                    vol.write(&mut old, &sector(1, 0)).await.unwrap();
+                    if saved {
+                        vol.flush_file(&mut old).await.unwrap();
+                    }
+                    if renamed {
+                        vol.rename("/a", "/with a longer name").await.unwrap();
+                    } else {
+                        vol.remove("/a").await.unwrap();
+                    }
+                    make(vol, &[2], 3).await;
+                    let gone = Err(Error::NotFound);
+                    if !renamed {
+                        assert_eq!(vol.write(&mut old, &sector(1, 1)).await, gone.clone().map(|()| 0));
+                    }
+                    assert_eq!(vol.set_len(&mut old, 0).await, gone);
+                    _ = vol.write(&mut old, &sector(1, 1)).await;
+                    assert!(vol.close(old).await.is_err() || (saved && !renamed));
+                    let mut f = vol.open("/2", OpenMode::Read).await.unwrap();
+                    assert_eq!(f.size(), 3 * 512, "{kind:?} {saved} {renamed}");
+                    for i in 0..3 {
+                        check(vol, &mut f, 2, i).await;
+                    }
+                });
+            }
         }
     }
 }

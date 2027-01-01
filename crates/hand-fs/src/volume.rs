@@ -102,9 +102,7 @@ pub(crate) enum Link {
 pub(crate) struct Geo {
     pub kind: FsKind,
     pub base: u32,
-    pub end: u32,
     pub fat_start: u32,
-    pub fat_len: u32,
     pub root_start: u32,
     pub root_entries: u32,
     pub root_cluster: u32,
@@ -113,7 +111,6 @@ pub(crate) struct Geo {
     pub cluster_count: u32,
     pub fsinfo: u32,
     pub bitmap_start: u32,
-    pub bitmap_bytes: u32,
     pub serial: u32,
 }
 
@@ -166,6 +163,43 @@ impl Geo {
     }
 }
 
+/// A chain that nothing on the card leads to any more, and that is not free yet.
+#[derive(Clone, Copy)]
+struct Owed {
+    /// The next one.
+    cluster: u32,
+    /// The chain's first one; 0 for a run on exFAT.
+    first: u32,
+    /// See [`Place`].
+    seen: u32,
+    /// Clusters of a run that are left, 0: nothing is owed. Of a chain [`Owed::CHAIN`] and as many, or [`Owed::LOOK`] and
+    /// how far it was looked through.
+    left: u32,
+}
+
+impl Owed {
+    const NONE: Owed = Owed { cluster: 0, first: 0, seen: 0, left: 0 };
+    /// A chain is looked through first. In a circle one would come to clusters that are free by then, and perhaps
+    /// another file's.
+    const LOOK: u32 = 1 << 31;
+    /// It is no circle, and is freed: as many clusters as were seen, whatever the card says by then.
+    const CHAIN: u32 = 1 << 30;
+
+    fn run(cluster: u32, left: u32) -> Owed {
+        Owed { cluster, left, ..Owed::NONE }
+    }
+    /// The chain on which `at` is as far as one can go.
+    fn chain(at: &Place) -> Owed {
+        Owed { cluster: at.first, first: at.first, seen: 0, left: Owed::CHAIN + at.idx + 1 }
+    }
+}
+
+/// Sectors of the FAT or the bitmap in which a chain is freed at once, when its file goes. 128 clusters of FAT32 are in
+/// one, 4 MB on most cards.
+const AT_ONCE: u32 = 8;
+/// The same for a step: some 20 ms, for each is written twice on FAT.
+const PER_STEP: u32 = 4;
+
 /// A mounted volume. Owns the block device and borrows the cache slots.
 pub struct Volume<'c, D: BlockDevice> {
     pub(crate) dev: D,
@@ -174,8 +208,8 @@ pub struct Volume<'c, D: BlockDevice> {
     pub(crate) read_only: bool,
     pub(crate) prefix: Option<&'c str>,
     pub(crate) now: DateTime,
-    /// Free clusters, `u32::MAX` while unknown.
-    pub(crate) free: u32,
+    /// Free clusters: all, or those found so far while they are counted.
+    free: u32,
     /// Next-free hint.
     pub(crate) next_free: u32,
     pub(crate) fsinfo_dirty: bool,
@@ -194,8 +228,10 @@ pub struct Volume<'c, D: BlockDevice> {
     pub(crate) marks: [Place; 4],
     /// See [`Volume::cut`].
     pub(crate) cuts: u16,
-    /// While the free clusters are counted: the next one to look at, 0 if nobody counts, and those found.
-    count: (u32, u32),
+    /// The next cluster to look at for `free`; 0 once that is known.
+    count: u32,
+    /// Clusters of a long file that is gone, which are still to be freed: [`Volume::tidy_step`].
+    owed: Owed,
     /// The first cluster of a folder in which a name could not be looked up in the time there was.
     pub(crate) endless: Option<u32>,
     /// Host builds: directory slot steps taken so far ([`Volume::dir_steps`]).
@@ -309,9 +345,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             g: Geo {
                 kind: FsKind::Fat32,
                 base,
-                end: base + len,
                 fat_start: 0,
-                fat_len: 0,
                 root_start: 0,
                 root_entries: 0,
                 root_cluster: 0,
@@ -320,13 +354,12 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 cluster_count: 0,
                 fsinfo: 0,
                 bitmap_start: 0,
-                bitmap_bytes: 0,
                 serial: 0,
             },
             read_only: opts.read_only,
             prefix: opts.write_prefix,
             now: DateTime::DEFAULT,
-            free: u32::MAX,
+            free: 0,
             next_free: 2,
             fsinfo_dirty: false,
             marked_dirty: false,
@@ -337,7 +370,8 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             single: [0; 4],
             marks: [Place::NONE; 4],
             cuts: 0,
-            count: (0, 0),
+            count: 2,
+            owed: Owed::NONE,
             endless: None,
             #[cfg(feature = "std")]
             steps: 0,
@@ -425,7 +459,6 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         }
         self.g.kind = kind;
         self.g.fat_start = fat_start;
-        self.g.fat_len = fat_len;
         self.g.root_start = base + rsvd + nfats * fat_len;
         self.g.root_entries = root_entries;
         self.g.data_start = base + meta;
@@ -447,7 +480,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                     self.g.fsinfo = lba;
                     let free = le32(s, 488);
                     if free <= clusters {
-                        self.free = free;
+                        (self.free, self.count) = (free, 0);
                     }
                     let nf = le32(s, 492);
                     if self.g.valid_cluster(nf) {
@@ -456,10 +489,16 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 }
             }
         }
-        if u64::from(self.g.data_start) + (u64::from(clusters) << self.g.spc_shift) > u64::from(self.g.end) {
+        if u64::from(self.g.data_start) + (u64::from(clusters) << self.g.spc_shift) > u64::from(base) + u64::from(len) {
             return Err(Error::Corrupt);
         }
         self.cache.mirror = Mirror { start: fat_start, len: fat_len, copies };
+        if kind == FsKind::Fat32 && self.was_in_use().await? {
+            // The number in FSINFO is from before what was written last. It is counted when somebody asks, and until
+            // then the next flush says that nobody knows it.
+            (self.free, self.count) = (0, 2);
+            self.fsinfo_dirty = true;
+        }
         Ok(())
     }
 
@@ -524,7 +563,6 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         }
         self.g.kind = FsKind::ExFat;
         self.g.fat_start = base + fat_off + active * fat_len;
-        self.g.fat_len = fat_len;
         self.g.data_start = base + heap;
         self.g.spc_shift = spc_shift;
         self.g.cluster_count = count;
@@ -577,7 +615,6 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             }
         }
         self.g.bitmap_start = self.g.cluster_lba(bc);
-        self.g.bitmap_bytes = used;
         if let Some((sum, uc, ulen)) = upcase {
             self.upcase_std = sum == crate::tables::STD_UPCASE_CHECKSUM && ulen == crate::tables::STD_UPCASE_LEN;
             if self.g.valid_cluster(uc) {
@@ -677,12 +714,14 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
 
     /// Flush everything and give the device back.
     pub async fn unmount(mut self) -> (D, Result<(), D::Error>) {
+        let freed = self.tidy().await;
         let r = self.flush().await;
-        (self.dev, r)
+        (self.dev, freed.and(r))
     }
 
     /// Number of free clusters (counted on first call unless FSINFO knows).
     pub async fn free_clusters(&mut self) -> Result<u32, D::Error> {
+        self.tidy().await?;
         self.count_free(u32::MAX).await?;
         Ok(self.free)
     }
@@ -696,6 +735,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     pub async fn free_bytes_step(&mut self) -> Result<u64, D::Error> {
         #[cfg(feature = "std")]
         self.play_again()?;
+        self.tidy_step().await?;
         if self.count_free(STRETCH / 128).await? { self.free_bytes().await } else { Err(Error::Again) }
     }
 
@@ -926,11 +966,12 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         let end = self.g.cluster_count + 2;
         let (per, base) = self.per_sector();
         let mut left = sectors;
-        while self.free == u32::MAX {
-            let c = self.count.0.max(2);
+        while self.count > 0 {
+            let c = self.count;
             if c >= end {
-                self.free = self.count.1;
-                self.count = (0, 0);
+                self.count = 0;
+                // For FSINFO, where it may be wrong, or not known.
+                self.fsinfo_dirty = true;
                 break;
             }
             if left == 0 {
@@ -949,15 +990,15 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                     (n, from) = (n + 1, f + 1);
                 }
             }
-            self.count = (stop, self.count.1 + n);
+            (self.count, self.free) = (stop, self.free + n);
         }
         Ok(true)
     }
 
-    /// `c` is free now, or is not any more: for a count that has been there.
+    /// `c` is free now, or is not any more. A count that has not been there yet will see it.
     fn recount(&mut self, c: u32, is_free: bool) {
-        if c < self.count.0 {
-            self.count.1 = if is_free { self.count.1 + 1 } else { self.count.1.saturating_sub(1) };
+        if self.count == 0 || c < self.count {
+            self.free = if is_free { (self.free + 1).min(self.g.cluster_count) } else { self.free.saturating_sub(1) };
         }
     }
 
@@ -977,8 +1018,12 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                 found = self.scan_free(2, hint).await?;
             }
         }
+        if found.is_none() && self.owed.left > 0 {
+            self.tidy().await?;
+            found = self.scan_free(2, end).await?;
+        }
         let Some(c) = found else {
-            self.free = 0;
+            (self.free, self.count) = (0, 0);
             return Err(Error::NoSpace);
         };
         if self.g.is_exfat() {
@@ -990,9 +1035,6 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             self.fat_set(c, self.g.eoc()).await?;
         }
         self.recount(c, false);
-        if self.free != u32::MAX {
-            self.free = self.free.saturating_sub(1);
-        }
         self.next_free = if c + 1 < end { c + 1 } else { 2 };
         self.fsinfo_dirty = true;
         Ok(c)
@@ -1041,9 +1083,6 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             return Ok(());
         }
         self.recount(c, true);
-        if self.free != u32::MAX {
-            self.free = (self.free + 1).min(self.g.cluster_count);
-        }
         Ok(())
     }
 
@@ -1061,7 +1100,8 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
     /// chain stays. Nothing else frees clusters or takes links away: files
     /// and folders that are removed (also out of the trash), made shorter
     /// or replaced by a rename, and what was taken for a new entry that
-    /// could not be written. Formatting and mounting make a new [`Volume`],
+    /// could not be written. Of a long chain nothing is freed here: [`Volume::tidy_step`] does that afterwards, and only
+    /// if another long one waits already, that goes first. Formatting and mounting make a new [`Volume`],
     /// for which no old [`File`](crate::File) is good.
     pub(crate) async fn free_chain(
         &mut self,
@@ -1078,31 +1118,136 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             // The new end is on the card before any of the tail is free.
             self.fat_sync(last).await?;
         }
-        let r = self.free_chain_inner(first, contig_len).await;
-        self.next_free = first;
-        self.fsinfo_dirty = true;
-        r
-    }
-
-    async fn free_chain_inner(&mut self, first: u32, contig_len: Option<u32>) -> Result<(), D::Error> {
-        if let Some(n) = contig_len {
-            // The size is wrong: nobody knows what is the file's, so nothing is freed. `free_chain` checked `first`.
-            if n > self.g.cluster_count + 2 - first {
-                return Err(Error::Corrupt);
+        let (mut it, is_short) = match contig_len {
+            // The size is wrong: nobody knows what is the file's, so nothing is freed.
+            Some(n) if n > self.g.cluster_count + 2 - first => return Err(Error::Corrupt),
+            Some(n) => (Owed::run(first, n), n <= AT_ONCE * self.per_sector().0),
+            None => {
+                // What is wrong with the chain shows up again below.
+                let mut at = Place::start(first);
+                let end = self.look_on(&mut at, AT_ONCE).await;
+                (Owed::chain(&at), !matches!(end, Ok(false)))
             }
-            for c in first..first + n {
-                self.release_cluster(c).await?;
+        };
+        if !is_short {
+            self.tidy().await?;
+            if it.first != 0 {
+                // From its beginning.
+                it.left = Owed::LOOK;
             }
+            self.owed = it;
             return Ok(());
         }
-        let mut p = Place::start(first);
+        self.next_free = first;
+        self.fsinfo_dirty = true;
+        self.free_some(&mut it, u32::MAX).await.map(|_| ())
+    }
+
+    /// Goes along a chain, over so many sectors of the FAT. True at its end.
+    async fn look_on(&mut self, at: &mut Place, sectors: u32) -> Result<bool, D::Error> {
+        let (mut sector, mut left) = (u32::MAX, sectors);
         loop {
-            let next = self.fat_get(p.cluster).await?;
-            self.release_cluster(p.cluster).await?;
+            let s = self.fat_sector(at.cluster);
+            if s != sector {
+                if left == 0 {
+                    return Ok(false);
+                }
+                (sector, left) = (s, left - 1);
+            }
+            match self.fat_get(at.cluster).await? {
+                Link::Next(n) if at.step(n) => {}
+                Link::Next(_) => return Err(Error::Corrupt),
+                // A chain that breaks off is freed up to there.
+                _ => return Ok(true),
+            }
+        }
+    }
+
+    /// Frees clusters of `it`, in so many sectors. True when none is left.
+    async fn free_some(&mut self, it: &mut Owed, sectors: u32) -> Result<bool, D::Error> {
+        let (mut sector, mut left) = (u32::MAX, sectors);
+        let is_run = it.first == 0;
+        while it.left > 0 {
+            let c = it.cluster;
+            let s = if is_run { (c - 2) / 4096 } else { self.fat_sector(c) };
+            if s != sector {
+                if left == 0 {
+                    return Ok(false);
+                }
+                (sector, left) = (s, left - 1);
+            }
+            if is_run {
+                // One that is free already is not counted again.
+                if !self.is_free(c).await? {
+                    self.release_cluster(c).await?;
+                }
+                (it.cluster, it.left) = (c + 1, it.left - 1);
+                continue;
+            }
+            let next = self.fat_get(c).await?;
+            if if self.g.is_exfat() { !self.bitmap_get(c).await? } else { next == Link::Free } {
+                return Err(Error::Corrupt);
+            }
+            self.release_cluster(c).await?;
             match next {
-                Link::Next(n) if p.step(n) => {}
-                Link::End => return Ok(()),
+                Link::Next(n) if it.left > Owed::CHAIN + 1 => (it.cluster, it.left) = (n, it.left - 1),
+                Link::End => it.left = 0,
                 _ => return Err(Error::Corrupt),
+            }
+        }
+        Ok(true)
+    }
+
+    /// A long file that was removed or made shorter is gone at once, but its clusters are freed here, a few sectors of
+    /// the FAT at a time: some 20 ms, and [`Error::Again`] if there are more. In one go 4 GB took many seconds, in which
+    /// nobody else came to the card. Until it is through, the volume stays marked as in use; a power cut then leaves
+    /// clusters that belong to nothing, which a computer's check frees. Who asks for the free space, finds none, or
+    /// unmounts, gets the rest done first.
+    pub async fn tidy_step(&mut self) -> Result<(), D::Error> {
+        if self.owed.left == 0 {
+            return Ok(());
+        }
+        #[cfg(feature = "std")]
+        self.play_again()?;
+        // After an error nobody tries again: what is not free then is as after a power cut.
+        let mut it = core::mem::replace(&mut self.owed, Owed::NONE);
+        if it.left >= Owed::LOOK {
+            let mut at =
+                Place { idx: it.left - Owed::LOOK, seen: it.seen, cluster: it.cluster, ..Place::start(it.first) };
+            match self.look_on(&mut at, 2 * PER_STEP).await {
+                Ok(done) => {
+                    self.owed = if done {
+                        Owed::chain(&at)
+                    } else {
+                        Owed { cluster: at.cluster, seen: at.seen, left: Owed::LOOK + at.idx, ..it }
+                    };
+                    return Err(Error::Again);
+                }
+                Err(Error::Io(x)) => return Err(Error::Io(x)),
+                Err(_) => {}
+            }
+        } else {
+            match self.free_some(&mut it, PER_STEP).await {
+                Ok(false) => {
+                    self.owed = it;
+                    return Err(Error::Again);
+                }
+                Ok(true) if it.first != 0 => self.next_free = it.first,
+                Ok(true) => {}
+                Err(Error::Io(x)) => return Err(Error::Io(x)),
+                // Damaged: what came before that is free.
+                Err(_) => {}
+            }
+        }
+        self.flush().await
+    }
+
+    /// All of it.
+    async fn tidy(&mut self) -> Result<(), D::Error> {
+        loop {
+            match self.tidy_step().await {
+                Err(Error::Again) => {}
+                r => return r,
             }
         }
     }
@@ -1189,7 +1334,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         }
         if self.fsinfo_dirty && self.g.fsinfo != 0 {
             let lba = self.g.fsinfo;
-            let free = self.free;
+            let free = if self.count == 0 { self.free } else { u32::MAX };
             let nf = self.next_free;
             let i = self.cache.load(&mut self.dev, lba, Kind::Meta, false).await?;
             let s = self.cache.data_mut(i);
@@ -1199,7 +1344,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         self.fsinfo_dirty = false;
         self.cache.flush(&mut self.dev).await?;
         self.dev.sync().await.map_err(Error::Io)?;
-        if self.marked_dirty {
+        if self.marked_dirty && self.owed.left == 0 {
             self.set_dirty_flag(false).await?;
             self.marked_dirty = false;
         }
@@ -1218,7 +1363,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         }
         if self.fsinfo_dirty && self.g.fsinfo != 0 {
             let lba = self.g.fsinfo;
-            let free = self.free;
+            let free = if self.count == 0 { self.free } else { u32::MAX };
             let nf = self.next_free;
             let i = self.cache.load(&mut self.dev, lba, Kind::Meta, false).await?;
             let s = self.cache.data_mut(i);
@@ -1230,7 +1375,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             return Ok(false);
         }
         self.dev.sync().await.map_err(Error::Io)?;
-        if self.marked_dirty {
+        if self.marked_dirty && self.owed.left == 0 {
             self.set_dirty_flag(false).await?;
             self.marked_dirty = false;
         }

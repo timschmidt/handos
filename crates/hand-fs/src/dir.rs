@@ -306,6 +306,7 @@ pub(crate) struct EntryInfo {
     pub index: u32,
     pub created: DateTime,
     pub modified: DateTime,
+    /// The short name. On exFAT the hash of the name.
     pub sfn: [u8; 11],
     pub has_lfn: bool,
     /// When it was read, see [`Volume::cut`].
@@ -763,6 +764,13 @@ pub(crate) fn set_checksum(mut sum: u16, e: &[u8; 32], first: bool) -> u16 {
 /// One unit more, in upper case, of the hash of a name on exFAT.
 fn name_hash(h: u16, up: u16) -> u16 {
     up.to_le_bytes().iter().fold(h, |h, b| h.rotate_right(1).wrapping_add(u16::from(*b)))
+}
+
+/// On exFAT this is in [`EntryInfo::sfn`].
+pub(crate) fn name_of_hash(h: u16) -> [u8; 11] {
+    let mut s = [0; 11];
+    s[..2].copy_from_slice(&h.to_le_bytes());
+    s
 }
 
 fn exfat_ts(dt: &DateTime) -> u32 {
@@ -1278,7 +1286,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
                     let t = rd32(&e, 12);
                     DateTime::from_fat((t >> 16) as u16, t as u16, e[21])
                 },
-                sfn: [0; 11],
+                sfn: name_of_hash(want),
                 has_lfn: true,
                 cuts: self.cuts,
             };
@@ -1851,7 +1859,7 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
             index: plan.pos.index,
             created: ne.created,
             modified: ne.modified,
-            sfn: plan.sfn,
+            sfn: if self.g.is_exfat() { name_of_hash(plan.hash) } else { plan.sfn },
             has_lfn: self.g.is_exfat() || plan.need > 1,
             cuts: self.cuts,
         })
@@ -2107,10 +2115,16 @@ impl<'c, D: BlockDevice> Volume<'c, D> {
         if info.is_dir() && !self.dir_is_empty(&info).await? {
             return Err(Error::DirectoryNotEmpty);
         }
-        self.delete_entry(&info).await?;
+        self.remove_entry(&info).await
+    }
+
+    pub(crate) async fn remove_entry(&mut self, info: &EntryInfo) -> Result<(), D::Error> {
+        // Somebody may have it open, and have written what is not in the entry yet.
+        self.cut();
+        self.delete_entry(info).await?;
         // The entry must be gone on disk before its clusters can be reused.
         self.cache.flush(&mut self.dev).await?;
-        self.free_entry_clusters(&info).await
+        self.free_entry_clusters(info).await
     }
 
     pub(crate) async fn free_entry_clusters(&mut self, info: &EntryInfo) -> Result<(), D::Error> {

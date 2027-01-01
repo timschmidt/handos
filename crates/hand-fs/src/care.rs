@@ -24,6 +24,28 @@ pub struct CheckReport {
     pub stopped: bool,
 }
 
+/// How far [`Volume::remove_tree_step`] has come.
+#[derive(Clone, Copy, Debug)]
+pub struct Removal {
+    /// So much of the buffer is the path of the folder that is emptied now.
+    len: usize,
+    /// Its first cluster, and the next place in it, if that is known.
+    folder: u32,
+    at: Option<DirCursor>,
+    /// As long as nobody else has cut a chain, `at` is good.
+    cuts: u16,
+    files: u32,
+    /// Nothing was found in it, and yet it was not empty.
+    is_empty: bool,
+    /// What is left are clusters to be freed.
+    is_done: bool,
+}
+
+impl Removal {
+    /// Nothing is done yet.
+    pub const START: Self = Self { len: 0, folder: 0, at: None, cuts: 0, files: 0, is_empty: false, is_done: false };
+}
+
 /// Folders in each other that `remove_tree` looks through. In a card that is deeper it removes nothing.
 const DEEPEST: usize = 24;
 
@@ -130,8 +152,126 @@ impl<D: BlockDevice> Volume<'_, D> {
     /// (not at all if the folders in it were made since then), and once for
     /// each folder below.
     pub async fn remove_tree(&mut self, path: &str, buf: &mut [u8], e: &mut DirEntry) -> Result<u32, D::Error> {
-        self.check_prefix(path)?;
+        let mut r = Removal::START;
+        loop {
+            match self.remove_tree_step(&mut r, path, buf, e).await {
+                Err(Error::Again) => {}
+                done => return done,
+            }
+        }
+    }
+
+    /// One step of [`Volume::remove_tree`]: one file or folder, or some clusters of a long one. [`Error::Again`] if
+    /// there is more to do; then the same `r`, `path` and `buf` go on with it, also if others used the volume in
+    /// between. Begin with [`Removal::START`]. After any other error, and with another `path`, it begins anew.
+    ///
+    /// Only the look at all folders of the card, before anything in a folder is touched, is not parted.
+    pub async fn remove_tree_step(
+        &mut self,
+        r: &mut Removal,
+        path: &str,
+        buf: &mut [u8],
+        e: &mut DirEntry,
+    ) -> Result<u32, D::Error> {
+        #[cfg(feature = "std")]
+        self.play_again()?;
+        // What the last step has removed is free before the next thing goes.
+        let done = match self.tidy_step().await {
+            Ok(()) => self.remove_next(r, path, buf, e).await,
+            Err(x) => Err(x),
+        };
+        if !matches!(done, Err(Error::Again)) {
+            *r = Removal::START;
+        }
+        done
+    }
+
+    async fn remove_next(
+        &mut self,
+        r: &mut Removal,
+        path: &str,
+        buf: &mut [u8],
+        e: &mut DirEntry,
+    ) -> Result<u32, D::Error> {
         let top = path.trim_end_matches('/').len();
+        if r.len < top || buf.get(..top) != path.as_bytes().get(..top) {
+            *r = Removal::START;
+        }
+        if r.is_done {
+            return Ok(r.files);
+        }
+        if r.len == 0 {
+            return self.begin_removal(r, path, top, buf, e).await;
+        }
+        let here = as_str(buf, r.len)?;
+        let mut at = match r.at.filter(|_| self.knows(r.cuts)) {
+            Some(at) => at,
+            None => {
+                // Somebody has freed clusters since. It must still be the folder that was looked at.
+                let at = self.open_dir(here).await?;
+                if at.dir_cluster() != r.folder {
+                    return Err(Error::Corrupt);
+                }
+                at
+            }
+        };
+        let is_there = self.read_dir_step(&mut at, e).await;
+        r.at = Some(at);
+        r.cuts = self.cuts;
+        if is_there? {
+            r.is_empty = false;
+            let info = e.info;
+            if !info.is_dir() {
+                self.check_prefix(here)?;
+                self.begin_write().await?;
+                self.remove_entry(&info).await?;
+                r.files += 1;
+            } else {
+                let name = e.name().as_bytes();
+                let end = r.len + 1 + name.len();
+                let Some(slot) = buf.get_mut(r.len..end) else { return Err(Error::NameTooLong) };
+                slot[0] = b'/';
+                slot[1..].copy_from_slice(name);
+                self.must_be_single(&info, r.folder, e).await?;
+                (r.len, r.folder, r.at) = (end, info.first_cluster, None);
+            }
+            r.cuts = self.cuts;
+            return Err(Error::Again);
+        }
+        // Empty: remove it and go back up.
+        match self.remove(here).await {
+            Ok(()) => {}
+            // Somebody has put something in meanwhile.
+            Err(Error::DirectoryNotEmpty) if !r.is_empty => {
+                (r.is_empty, r.at) = (true, None);
+                return Err(Error::Again);
+            }
+            Err(x) => return Err(x),
+        }
+        if r.len == top {
+            r.is_done = true;
+        } else {
+            r.len = buf[..r.len].iter().rposition(|&c| c == b'/').unwrap_or(0);
+            let at = self.open_dir(as_str(buf, r.len)?).await?;
+            (r.folder, r.at, r.cuts) = (at.dir_cluster(), Some(at), self.cuts);
+        }
+        r.is_empty = false;
+        Err(Error::Again)
+    }
+
+    /// Looks whether the folders on the way are what they seem. A file goes at once.
+    async fn begin_removal(
+        &mut self,
+        r: &mut Removal,
+        path: &str,
+        top: usize,
+        buf: &mut [u8],
+        e: &mut DirEntry,
+    ) -> Result<u32, D::Error> {
+        self.check_prefix(path)?;
+        if top == 0 {
+            return Err(Error::InvalidName);
+        }
         let Some(b) = buf.get_mut(..top) else { return Err(Error::NameTooLong) };
         b.copy_from_slice(&path.as_bytes()[..top]);
         let mut parent = self.root().dir_cluster();
@@ -141,7 +281,6 @@ impl<D: BlockDevice> Volume<'_, D> {
             }
             match self.stat(&path[..end], e).await {
                 Ok(()) if e.is_dir() => {}
-                // The walk below says what this is.
                 Ok(()) | Err(Error::NotFound) => break,
                 Err(x) => return Err(x),
             }
@@ -150,47 +289,17 @@ impl<D: BlockDevice> Volume<'_, D> {
             self.know_single(info.first_cluster);
             parent = info.first_cluster;
         }
-        let mut len = top;
-        let mut files = 0u32;
-        loop {
-            let here = as_str(buf, len)?;
-            let parent;
-            let first = match self.open_dir(here).await {
-                Ok(mut cur) => {
-                    parent = cur.dir_cluster();
-                    self.read_dir(&mut cur, e).await?
-                }
-                Err(Error::NotFound) if len == top => return Ok(files),
-                Err(Error::NotADirectory) => {
-                    // A file (only `path` itself can be one here).
-                    self.remove(here).await?;
-                    return Ok(files + 1);
-                }
-                Err(x) => return Err(x),
-            };
-            if first {
-                let name = e.name().as_bytes();
-                let end = len + 1 + name.len();
-                let Some(slot) = buf.get_mut(len..end) else { return Err(Error::NameTooLong) };
-                slot[0] = b'/';
-                slot[1..].copy_from_slice(name);
-                if e.is_dir() {
-                    let info = e.info;
-                    self.must_be_single(&info, parent, e).await?;
-                    len = end;
-                } else {
-                    self.remove(as_str(buf, end)?).await?;
-                    files += 1;
-                }
-                continue;
+        match self.open_dir(&path[..top]).await {
+            Ok(at) => *r = Removal { len: top, folder: at.dir_cluster(), at: Some(at), cuts: self.cuts, ..*r },
+            Err(Error::NotFound) => return Ok(0),
+            // A file.
+            Err(Error::NotADirectory) => {
+                self.remove(&path[..top]).await?;
+                *r = Removal { len: top, files: 1, is_done: true, ..*r };
             }
-            // Empty: remove it and go back up.
-            self.remove(here).await?;
-            if len == top {
-                return Ok(files);
-            }
-            len = buf[..len].iter().rposition(|&c| c == b'/').unwrap_or(0);
+            Err(x) => return Err(x),
         }
+        Err(Error::Again)
     }
 
     /// Remember a folder that has one entry only.
