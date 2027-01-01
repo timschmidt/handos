@@ -13,7 +13,9 @@ description = "Runs Rune apps for HandOS"
 [features]
 default = ["pc"]
 # Threads, an invented HandOS, and the program for a window.
-pc = ["std", "full", "dep:minifb", "dep:png", "dep:libc", "hand-rune-abi/view", "dep:hand-ui"]
+pc = ["stage", "full", "dep:minifb"]
+# Without the window, which wants a C compiler, and with what the device has.
+stage = ["std", "dep:png", "dep:libc", "hand-rune-abi/view", "dep:hand-ui"]
 std = []
 # `Set::Full`. Without it an image does not hold the code of those modules.
 full = []
@@ -25,6 +27,8 @@ hand-rune-abi = { path = "../hand-rune-abi" }
 # Distances on the ellipsoid, without `libm`.
 hand-map = { path = "../hand-map" }
 hand-ui = { path = "../hand-ui", optional = true }
+# Large pieces of memory on the device.
+rlsf = { version = "0.2.3", default-features = false }
 # The functions of decimal numbers, which `core` does not have.
 libm = "0.2"
 rune = { git = "https://github.com/rune-rs/rune", rev = "01004d6ca9dbb28ad59eca137efab3318b0910bd", default-features = false, features = ["alloc"] }

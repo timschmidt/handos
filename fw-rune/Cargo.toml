@@ -20,7 +20,6 @@ bench = false
 [dependencies]
 hand-rune = { path = "../crates/hand-rune", default-features = false, features = ["fmt"] }
 hand-rune-abi = { path = "../crates/hand-rune-abi" }
-rlsf = { version = "0.2.3", default-features = false }
 
 [profile.release]
 # 2.6 MB is little for a compiler.

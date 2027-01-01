@@ -8,7 +8,7 @@
 //! **Allocation and `unsafe`:** Rune works with memory from an allocator and
 //! calls functions by name; both are kept to this crate. `unsafe` stands in
 //! `env` (Rune's hooks), in `device` (the block of memory that HandOS shares),
-//! in `engine` (a running function that borrows from its neighbour in the same
+//! in `heap`, in `engine` (a running function that borrows from its neighbour in the same
 //! struct) and in `api` (Rune wants functions that can be
 //! shared between threads, although there is one).
 
@@ -22,11 +22,13 @@ mod api;
 pub mod device;
 mod engine;
 mod env;
+pub mod heap;
 mod json;
 mod modules;
-#[cfg(feature = "pc")]
+mod parts;
+#[cfg(feature = "stage")]
 pub mod pc;
-#[cfg(feature = "pc")]
+#[cfg(feature = "stage")]
 pub mod sample;
 mod ui;
 mod value;

@@ -41,6 +41,10 @@ pub(crate) struct Env {
     used: Cell<usize>,
     peak: Cell<usize>,
     limit: Cell<usize>,
+    /// Bytes that the memory of the device still has, and how many of them stay
+    /// for what Rune cannot do without.
+    room: Cell<fn() -> usize>,
+    rest: Cell<usize>,
     /// The limit refused something since it was last asked.
     refused: Cell<bool>,
     budget: Cell<usize>,
@@ -71,6 +75,8 @@ impl Env {
             used: Cell::new(0),
             peak: Cell::new(0),
             limit: Cell::new(usize::MAX),
+            room: Cell::new(|| usize::MAX),
+            rest: Cell::new(0),
             refused: Cell::new(false),
             budget: Cell::new(usize::MAX),
             ticks: Cell::new(1),
@@ -112,7 +118,7 @@ extern "C" fn __rune_alloc_memory_take(amount: usize) -> bool {
         let used = e.used.get().saturating_add(amount);
         let must = must_have(e, amount);
         let mut no = e.owed.get();
-        if used > e.limit.get() {
+        if used > e.limit.get() || is_short(e, amount) {
             e.refused.set(true);
             e.condemned.set(true);
             no = true;
@@ -129,6 +135,12 @@ extern "C" fn __rune_alloc_memory_take(amount: usize) -> bool {
         e.peak.set(e.peak.get().max(used));
         true
     })
+}
+
+/// Whether the device has too little for this piece.
+fn is_short(e: &Env, amount: usize) -> bool {
+    let rest = e.rest.get();
+    rest > 0 && (e.room.get())() < rest.saturating_add(amount)
 }
 
 /// Whether Rune ends everything, [`__rune_alloc_abort`], if it does not get this
@@ -188,9 +200,20 @@ pub(crate) fn reset_peak() {
     with(|e| e.peak.set(e.used.get()));
 }
 
+/// Who knows what the device has left.
+pub(crate) fn room(room: fn() -> usize) {
+    with(|e| e.room.set(room));
+}
+
+/// Until the next [`limit`], Rune leaves so many bytes of the device alone.
+pub(crate) fn leave(rest: usize) {
+    with(|e| e.rest.set(rest));
+}
+
 /// Lets Rune have `more` bytes than now, or any number.
 pub(crate) fn limit(more: Option<usize>) {
     with(|e| {
+        e.rest.set(0);
         e.owed.set(false);
         e.limit.set(more.map_or(usize::MAX, |m| e.used.get().saturating_add(m)));
     });

@@ -42,10 +42,12 @@ The device has a `usize` of 32 bits, a PC one of 64. The gate's step `bits32` ru
 
 ```sh
 rustup target add i686-unknown-linux-musl
+rustup target add i686-unknown-linux-musl --toolchain 1.100.0
 cargo xtask gate bits32
 ```
 
 - A new crate that reads files, packets or stores goes into the list in `xtask/src/gate/small.rs`.
+- The step also starts every sample app in the 2 MB that Rune asks for, with the device's own way of giving out memory (`crates/hand-rune/tests/room.rs`). `ROOM=2000000` in front of the test's program tries another amount. Only 32 bits tell the truth there.
 - Miri finds what `unsafe` does wrong without a crash. Only `uc8253` and `hand-rune` have any that runs on the device. It wants a nightly compiler with `miri` and `rust-src`, and takes some thousand times as long, so name the tests. The first line below takes some minutes; the second took an hour on a busy PC, as Rune first makes its whole language ready:
 
   ```sh

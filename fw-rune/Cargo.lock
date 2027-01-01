@@ -122,6 +122,7 @@ dependencies = [
  "hand-map",
  "hand-rune-abi",
  "libm",
+ "rlsf",
  "rune",
 ]
 
@@ -135,7 +136,6 @@ version = "0.1.0"
 dependencies = [
  "hand-rune",
  "hand-rune-abi",
- "rlsf",
 ]
 
 [[package]]
