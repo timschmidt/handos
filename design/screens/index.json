@@ -1353,8 +1353,8 @@
  {
   "id": "92-updates",
   "group": "Settings pages",
-  "note": "Updates. Signed, over Wi-Fi or USB. The old version stays until the new one has started once.",
-  "black": 0.101,
+  "note": "Updates. Signed, from the website or from a file on the card. Nothing looks by itself before the owner wants it. The version before this one stays in the device, and can be had back.",
+  "black": 0.104,
   "grey": false
  },
  {
@@ -1389,7 +1389,7 @@
   "id": "92f-update-apps-wait",
   "group": "Settings pages",
   "note": "The first part of an update runs, and the second is missing: the card was taken out, or the power went. Everything but the owner's own apps works.",
-  "black": 0.098,
+  "black": 0.105,
   "grey": false
  },
  {
@@ -1397,6 +1397,27 @@
   "group": "Settings pages",
   "note": "A build without a key, as everyone makes who builds HandOS. It cannot tell who signed a file, so it offers nothing.",
   "black": 0.079,
+  "grey": false
+ },
+ {
+  "id": "92h-update-online",
+  "group": "Settings pages",
+  "note": "A new version on the website, with what is new in it. This much is signed too. The file comes only when the owner says so.",
+  "black": 0.092,
+  "grey": false
+ },
+ {
+  "id": "92i-update-loading",
+  "group": "Settings pages",
+  "note": "It comes onto the card, and goes on where it was after a break or a restart of the network. Then it is a file on the card like any other, and the owner is asked.",
+  "black": 0.095,
+  "grey": false
+ },
+ {
+  "id": "92j-update-go-back",
+  "group": "Settings pages",
+  "note": "The version from before the last update lies in the other half of the memory. It is on trial like a new one.",
+  "black": 0.167,
   "grey": false
  },
  {

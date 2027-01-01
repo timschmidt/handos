@@ -921,3 +921,123 @@ fn stamps() {
         assert_eq!(Stamp::find(&v), None, "byte {at}");
     }
 }
+
+/// A firmware as Espressif's tools make it, with the version of its first
+/// segment and a stamp at `at`.
+fn whole_image(version: &str, stamp: Option<Stamp>, at: usize) -> Vec<u8> {
+    let mut first = vec![0; 256];
+    first[..4].copy_from_slice(&0xABCD_5432u32.to_le_bytes());
+    first[16..16 + version.len()].copy_from_slice(version.as_bytes());
+    let mut second: Vec<u8> = (0..9_000u32).map(|i| ((i * i) >> 5) as u8).collect();
+    if let Some(s) = stamp {
+        second[at..at + Stamp::LEN].copy_from_slice(&s.to_bytes());
+    }
+    let mut b = vec![0; 24];
+    (b[0], b[1], b[12], b[23]) = (0xE9, 2, 9, 1);
+    for s in [&first, &second] {
+        b.extend([0; 4]);
+        b.extend((s.len() as u32).to_le_bytes());
+        b.extend(s);
+    }
+    b.resize((b.len() + 1).next_multiple_of(16), 0);
+    sealed(b)
+}
+
+/// Build 6 runs from the second slot, and 5 worked before it.
+fn updated(image: &[u8]) -> Flash {
+    let mut f = Flash::new();
+    f.put(LAYOUT.slots[0].start, image);
+    f.put(LAYOUT.otadata, &record(1, 2));
+    f.put(LAYOUT.otadata + S, &record(2, 2));
+    f
+}
+
+const SIX: Stamp = Stamp { build: 6, interface: 3 << 16 };
+
+fn six() -> Device<'static> {
+    Device { board: BOARD, keys: &[], stamp: SIX, running: 1, layout: LAYOUT }
+}
+
+#[test]
+fn back_to_the_firmware_before() {
+    let five = Stamp { build: 5, interface: 3 << 16 };
+    let mut buf = vec![0; SECTOR + 32];
+    // Wherever the stamp lies, also across two pieces that are read.
+    for at in [0, 3_700, 3_760, 3_776, 3_790, 8_900] {
+        let mut f = updated(&whole_image("0.5.0", Some(five), at));
+        let old = block_on(six().old(&mut f, &mut buf)).unwrap().unwrap_or_else(|| panic!("{at}"));
+        assert_eq!((old.version(), old.stamp), ("0.5.0", five));
+        assert_eq!(f.changes, 0);
+    }
+    let image = whole_image("0.5.0", Some(five), 99);
+    let old = block_on(six().old(&mut updated(&image), &mut buf)).unwrap().unwrap();
+    // The power goes at each change, in every way: one of the two starts.
+    for cut in 1..=3 {
+        for tear in TEARS {
+            let mut f = updated(&image);
+            f.cuts = vec![(cut, tear)];
+            let done = block_on(six().go_back(&mut f, &old, &mut buf));
+            let (off, left) = (f.off, f.cuts.len());
+            f.off = false;
+            let next = block_on(BootData::load(&mut f, LAYOUT.otadata)).unwrap().next_slot();
+            if off {
+                assert!(
+                    done.is_err() && (next == 1 || matches!(tear, Tear::Whole | Tear::AllButOne)),
+                    "{cut} {tear:?}"
+                );
+                // And once more; unless the record is gone that it ever worked.
+                let known = block_on(six().old(&mut f, &mut buf));
+                assert!(known == Ok(None) || known == Ok(Some(old)) && next == 1, "{cut} {tear:?} {known:?}");
+                let again = block_on(six().go_back(&mut f, &old, &mut buf));
+                assert_eq!(again.is_ok(), known == Ok(Some(old)), "{cut} {tear:?}");
+            } else {
+                assert_eq!((done, left, next), (Ok(Done::Restart), 1, 0));
+            }
+            assert!(f.at(LAYOUT.slots[0]).starts_with(&image));
+        }
+    }
+    // It is on trial like any other, and this one comes back if it is not well.
+    let mut f = updated(&image);
+    assert_eq!(block_on(six().go_back(&mut f, &old, &mut buf)), Ok(Done::Restart));
+    assert!(matches!(block_on(hand_trial::begin(&mut f, LAYOUT.otadata, 0)), Ok(Begin::Trial { .. })));
+    let five_runs = Device { stamp: five, running: 0, ..six() };
+    assert_eq!(block_on(five_runs.old(&mut f, &mut buf)), Err(Error::State));
+    for _ in 0..3 {
+        _ = block_on(hand_trial::begin(&mut f, LAYOUT.otadata, 0));
+    }
+    assert_eq!(block_on(BootData::load(&mut f, LAYOUT.otadata)).unwrap().next_slot(), 1);
+    // It has failed, so nobody is led there again.
+    assert_eq!(block_on(six().old(&mut f, &mut buf)), Ok(None));
+}
+
+#[test]
+fn nothing_to_go_back_to() {
+    let five = Stamp { build: 5, interface: 3 << 16 };
+    let good = whole_image("0.5.0", Some(five), 99);
+    let mut buf = vec![0; SECTOR + 32];
+    let mut old = |f: &mut Flash| block_on(six().old(f, &mut buf));
+    assert!(old(&mut updated(&good)).unwrap().is_some());
+    // Each byte of it counts, also those that say how long it is.
+    for i in (0..40).chain((40..good.len()).step_by(97)).chain([good.len() - 1]) {
+        let mut bad = good.clone();
+        bad[i] ^= 0x40;
+        assert_eq!(old(&mut updated(&bad)), Ok(None), "{i}");
+    }
+    // An update that was cut off has no beginning yet.
+    let mut cut = good.clone();
+    cut[..32].fill(0xFF);
+    // A bench build, one that is no HandOS, and nothing at all.
+    let bench = whole_image("0.5.0", Some(Stamp { build: 0, ..five }), 99);
+    for image in [cut, bench, whole_image("0.5.0", None, 0), vec![0xFF; 64]] {
+        assert_eq!(old(&mut updated(&image)), Ok(None));
+    }
+    // Never started, started once, failed twice: those did not work here.
+    for state in [0, 1, 3, 4] {
+        let mut f = updated(&good);
+        f.put(LAYOUT.otadata, &record(1, state));
+        assert_eq!(old(&mut f), Ok(None), "{state}");
+    }
+    let mut f = updated(&good);
+    f.put(LAYOUT.otadata, &[0xFF; 32]);
+    assert_eq!(old(&mut f), Ok(None));
+}

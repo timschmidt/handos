@@ -330,7 +330,7 @@ pub fn start() -> System {
         rest,
         words,
     );
-    all.updates = Updates::new(update::has_key());
+    all.updates = Updates::new(update::TRUST);
     if parts::has(parts::NET) {
         let place = small(small::NETWORKS).filter(|_| on_flash).unwrap_or_else(|| Place::memory(kept::SIZE));
         if all.open_networks(place).is_err() {

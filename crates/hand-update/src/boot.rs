@@ -258,6 +258,23 @@ impl BootData {
         if at == running || running >= SLOTS || image.kind() != Kind::Firmware || image.needs_note().is_none() {
             return Err(Error::Setup);
         }
+        self.next(at, running)
+    }
+
+    /// The same for the firmware in the other slot, which has worked before:
+    /// see [`Device::go_back`](crate::Device::go_back).
+    pub(crate) fn swap(&self, running: u32) -> Result<[Option<Write>; 2], Error> {
+        let at = 1u32.checked_sub(running).ok_or(Error::Setup)?;
+        if self.has_worked(at) { self.next(at, running) } else { Err(Error::State) }
+    }
+
+    /// Whether the firmware in `slot` was confirmed once, and nothing was
+    /// selected there since.
+    pub(crate) fn has_worked(&self, slot: u32) -> bool {
+        self.records.iter().flatten().any(|r| r.slot() == slot && r.settled())
+    }
+
+    fn next(&self, at: u32, running: u32) -> Result<[Option<Write>; 2], Error> {
         // Something must be there to go back to: the running firmware.
         let mut known = *self;
         let mut first = None;

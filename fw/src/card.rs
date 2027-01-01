@@ -38,7 +38,7 @@ use hand_system::{
     updates,
 };
 use hand_ui::Str;
-use hand_update::{Ask, Done};
+use hand_update::{Ask, Done, Old};
 
 type Spi = esp_hal::spi::Error;
 
@@ -866,6 +866,8 @@ enum Outcome {
     Waits(Option<Str<48>>),
     Found(Result<updates::Found, updates::Failed>),
     Installed(Result<Done, updates::Broken>),
+    /// The version from before the last update.
+    Old(Option<Old>),
     /// There was no card for the map.
     NoMap,
     Maps(&'static map::Catalog),
@@ -1088,6 +1090,14 @@ async fn desk() {
                 };
                 tell(Outcome::Found(found)).await;
             }
+            Either4::Second(Errand::Update(updates::Errand::Old)) => {
+                tell(Outcome::Old(update::old(room).await)).await;
+            }
+            Either4::Second(Errand::Update(updates::Errand::GoBack(old))) => {
+                let done = update::go_back(&old, room).await;
+                println!("hand_update back {done:?}");
+                tell(Outcome::Installed(done)).await;
+            }
             // Nobody else has the card until this is over.
             Either4::Second(Errand::Update(updates::Errand::Install(path, ask, build))) => {
                 let done = match &mut *FILES.lock().await {
@@ -1223,6 +1233,10 @@ impl Desk {
                     sys.updates.ended(done, sys.words);
                     news = Some(Notice::Changed);
                 }
+                Outcome::Old(old) => {
+                    sys.updates.set_old(old);
+                    news = Some(Notice::Changed);
+                }
                 Outcome::Maps(m) => {
                     sys.map.set_catalog(*m);
                     news = Some(Notice::Changed);
@@ -1240,6 +1254,7 @@ impl Desk {
             self.busy = true;
             ERRAND.signal(if sys.care.formats() { Errand::Format } else { Errand::Eject });
         }
+        news = news.or_else(|| sys.updates.take_notice());
         if let Some(step) = PROGRESS.try_take()
             && sys.updates.goes_on(step)
         {

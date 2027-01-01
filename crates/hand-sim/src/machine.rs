@@ -50,7 +50,7 @@ use hand_system::reader::{Desk, Reader};
 use hand_system::remote::{Paper, Remote, Wish};
 use hand_system::rune::{self, Arrival};
 use hand_system::talk::{self, Bag, Letters, Mail, Talk};
-use hand_system::updates::{self, Updates};
+use hand_system::updates::{self, Trust, Updates};
 use hand_system::{Joined, Work};
 use hand_ui::Str;
 use hand_update::Device;
@@ -251,6 +251,8 @@ pub struct Chip {
     pub flash: Flash,
     /// There is no key but those that a test brings.
     pub device: Device<'static>,
+    /// Where it may ask for new versions, if anywhere.
+    pub from: &'static str,
     /// Rune does not end.
     pub rune_stays: bool,
 }
@@ -259,7 +261,8 @@ impl Helpers {
     /// The device can install updates into this from here on, as after a
     /// start.
     pub fn use_chip(&mut self, sys: &mut Real<impl Outside>, chip: Chip) {
-        sys.updates = Updates::new(!chip.device.keys.is_empty());
+        let Device { keys, board, stamp, .. } = chip.device;
+        sys.updates = Updates::new(Trust { keys, board, stamp, from: chip.from });
         sys.updates.begin();
         self.chip = Some(chip);
     }
@@ -270,7 +273,7 @@ impl Helpers {
     }
 
     fn update(&mut self, sys: &mut Real<impl Outside>, errand: updates::Errand) -> Option<Notice> {
-        let Chip { flash, device, rune_stays } = self.chip.as_mut()?;
+        let Chip { flash, device, rune_stays, .. } = self.chip.as_mut()?;
         let none = updates::Failed::Card;
         let mut room = Box::new(updates::Room::NEW);
         match errand {
@@ -291,6 +294,10 @@ impl Helpers {
                     sys.updates.goes_on(step);
                 }
                 sys.updates.ended(done, sys.words);
+            }
+            updates::Errand::Old => sys.updates.set_old(block_on(updates::old(flash, device, &mut room))),
+            updates::Errand::GoBack(old) => {
+                sys.updates.ended(block_on(updates::go_back(flash, device, &old, &mut room)), sys.words);
             }
         }
         None
@@ -775,7 +782,8 @@ impl<R: Outside> Machine for Real<R> {
     }
     fn set_time(&mut self, h: &mut Helpers, utc: i64, zone: Zone, ms: u64) -> Option<Notice> {
         Joined::set_time(self, utc, zone, ms);
-        let mut news = h.told.take().or(h.record(self, ms).then_some(Notice::Changed));
+        let mut news =
+            h.told.take().or_else(|| self.updates.take_notice()).or(h.record(self, ms).then_some(Notice::Changed));
         if h.jukebox.run(&self.music, h.card.as_mut(), ms) {
             news = Some(Notice::Changed);
         }

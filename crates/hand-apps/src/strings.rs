@@ -775,9 +775,11 @@ strings! {
         item("Early versions", "Newer, less tested", &[]),
         item("Go back to", "Keeps your data", &[]),
     ],
+    // Above `update_where`, where it can ask the network too.
+    update_asks: &'static str = "Look now asks the card and the website of HandOS, which sees your internet address and nothing else of you.",
     look_now: &'static str = "Look now",
     // Beside the name of the version, in the order of `UpdateState`.
-    update_states: [&'static str; 10] = [
+    update_states: [&'static str; 14] = [
         "Cannot install updates",
         "Nobody has looked yet",
         "Looking…",
@@ -788,7 +790,16 @@ strings! {
         "Restart to use the new version",
         "Up to date",
         "The part for apps is missing",
+        "This is the newest version",
+        "The website cannot be asked",
+        "There is a newer version",
+        "Loading onto the card…",
     ],
+    load_update: &'static str = "Load",
+    update_loads: &'static str = "You can leave this page. If Wi-Fi goes, it goes on later. Nothing is installed before you are asked.",
+    update_is_new: &'static str = "There is a new version of HandOS: see Settings, Updates",
+    go_back: &'static str = "Go back",
+    go_back_ask: &'static str = "Go back to this version?",
     update_no_key: &'static str = "This build knows no key for updates. It could not tell a real one from a forged one, so it installs none.",
     update_by_usb: &'static str = "A new version comes from a computer, by USB.",
     update_where: &'static str = "Put the file of the update into the folder Updates of the card. Its name ends in .hup.",

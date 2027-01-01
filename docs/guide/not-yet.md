@@ -15,7 +15,7 @@ HandOS hides what it cannot do, so you will not find these. The pictures in this
 | **Sleep** | No button for it. On battery the device [sleeps by itself](first-start.md#the-battery). |
 | **Storage mode…** | Nothing to prepare the device for months in a drawer. |
 | **Card reader** | A computer cannot see the card by USB. Take it out. |
-| **Look by itself** and **Early versions** | No updates over Wi-Fi, and none without a key: see [A new firmware](trouble.md#a-new-firmware). |
+| **Look by itself** and **Early versions** | No updates in a build without a key, and there is no release yet: see [A new firmware](trouble.md#a-new-firmware). |
 | **External keyboard** | What is printed on a [Bluetooth keyboard](keyboards.md). The usual firmware has no Bluetooth. |
 | **Send by mesh…** | Nothing can be sent from Files or Notes. |
 
@@ -29,7 +29,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - the music player: it ran, but nobody has listened to it yet
 - a card that is put in or taken out while the device runs: it looks for it every few seconds while you use it, and tells you
 - **Format…** on the page **Storage**: on the device it was tried up to its second question. **Eject** was tried there
-- **Updates** from a file on the card. There is no release with a key yet: on the device the page says so, and offers nothing
+- **Updates**, from the website and from a file on the card, and the way back to the version before. There is no release with a key yet: on the device the page says so, and offers nothing
 - [installing from the browser](install.md): tried with a simulated device only, and there is no release to install
 - the recorder: it is there, but nothing has been recorded on the device yet
 - fetching a map by Wi-Fi: a small one, 1.3 MB, came whole from a computer in the same network

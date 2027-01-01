@@ -14,6 +14,8 @@
 //! - [`Joined::serve_net`](crate::Joined::serve_net) does the task's work on the card, a few KB at a time,
 //!   wherever the card's file system lives.
 //!
+//! A new HandOS goes the same way, ordered by [`Updates`](crate::updates::Updates).
+//!
 //! Until a map is complete its file has another name, with `.part` at the
 //! end, and a small file beside it says how far it is.
 
@@ -33,11 +35,13 @@ use hand_net::http::{Client, Get};
 use hand_net::maps::{self, Card, Failed, NOTE, Region};
 use hand_net::pick::{self, Memory, Wish};
 use hand_net::tiles::{self, Purpose::Keep};
+use hand_net::update;
 use hand_net::url::{MAX, Text, Url, is_nearby};
 use hand_net::{Apart, Certificate, Error};
 use hand_ui::{Str, text};
+use hand_update::{NOTES_MAX, POSTER_MAX, Poster, PublicKey};
 
-use crate::Work;
+use crate::{Work, updates};
 
 /// Files of the server's list that are offered.
 pub const SOURCES: usize = 24;
@@ -593,7 +597,7 @@ impl Downloads {
         self.running = Some(self.serial);
         line.with(|s| {
             (s.leave, s.progress, s.ended) = (false, None, None);
-            s.map = Some(Order { serial: self.serial, server: self.server, region, job: j });
+            s.map = Some(MapOrder { serial: self.serial, server: self.server, region, job: j });
         });
         true
     }
@@ -615,11 +619,50 @@ fn name_of(min: LatLon, max: LatLon) -> Str<48> {
     text!("{} {}", part(min.lat, max.lat, ['N', 'S']), part(min.lon, max.lon, ['E', 'W']))
 }
 
+// -- a new HandOS -------------------------------------------------------------
+
+/// What [`Updates`](crate::updates::Updates) wants from the network.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Seek {
+    /// What the newest version is.
+    Look,
+    /// Its file, onto the card.
+    Load(Poster),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Order {
+    pub serial: u32,
+    /// Of the poster.
+    pub url: Address,
+    pub keys: &'static [PublicKey],
+    pub board: u32,
+    pub seek: Seek,
+}
+
+/// What the task says about it.
+#[derive(Clone, Copy)]
+#[expect(clippy::large_enum_variant, reason = "there is one at a time")]
+pub(crate) enum Heard {
+    /// With the notes, and signed.
+    Poster(Poster, Str<NOTES_MAX>),
+    /// Per mille.
+    Went(u16),
+    /// The file is on the card.
+    Whole,
+    Failed(Error),
+}
+
+/// The name on the card, for people who look into the folder.
+fn hup(p: &Poster) -> Name {
+    text!("handos-{}.hup", p.build)
+}
+
 // -- between the sides --------------------------------------------------------
 
 /// A download for the task.
 #[derive(Clone, Copy)]
-struct Order {
+struct MapOrder {
     serial: u32,
     server: Address,
     region: Region,
@@ -656,7 +699,7 @@ pub(crate) enum Got {
 struct State {
     list: bool,
     list_of: Address,
-    map: Option<Order>,
+    map: Option<MapOrder>,
     /// The task has taken a map.
     at_work: bool,
     leave: bool,
@@ -664,6 +707,10 @@ struct State {
     listed: Option<(List, Result<(), Error>, Option<bool>)>,
     progress: Option<(u32, u8)>,
     ended: Option<(u32, Result<(), Error>)>,
+    update: Option<Order>,
+    /// Nobody waits for it any more. What there is of this file goes too.
+    update_ends: Option<Option<Name>>,
+    heard: Option<(u32, Heard)>,
 }
 
 /// The address with the text to send, then what came back.
@@ -736,6 +783,9 @@ impl<M: RawMutex> Line<M> {
             listed: None,
             progress: None,
             ended: None,
+            update: None,
+            update_ends: None,
+            heard: None,
         };
         Self {
             state: Mutex::new(RefCell::new(state)),
@@ -805,6 +855,7 @@ impl<M: RawMutex> Line<M> {
             // It may be somebody's letter.
             t.buf[..len].fill(0);
             self.with(|s| s.web = Web::Free);
+            self.poke.signal(());
         }
     }
 
@@ -817,6 +868,27 @@ impl<M: RawMutex> Line<M> {
             }
         });
         self.poke.signal(());
+    }
+
+    // -- the side of a new HandOS ---------------------------------------------
+
+    pub(crate) fn order(&self, o: Order) {
+        self.with(|s| (s.update, s.heard) = (Some(o), None));
+        self.poke.signal(());
+    }
+
+    /// Nobody waits for the last order, and what there is of this one's file
+    /// goes.
+    pub(crate) fn leave(&self, discard: Option<&Poster>) {
+        self.with(|s| {
+            let goes = discard.map(hup).or(s.update_ends.flatten());
+            (s.update, s.heard, s.update_ends) = (None, None, Some(goes));
+        });
+        self.poke.signal(());
+    }
+
+    pub(crate) fn take_heard(&self) -> Option<(u32, Heard)> {
+        self.with(|s| s.heard.take())
     }
 
     // -- the side of the card -------------------------------------------------
@@ -863,6 +935,11 @@ fn is_asked(s: &mut State) -> Option<()> {
     matches!(s.web, Web::Asked(_)).then_some(())
 }
 
+/// Something that goes before a map: the owner waits for it.
+fn goes_first(s: &mut State) -> Option<()> {
+    (is_asked(s).is_some() || s.update.is_some()).then_some(())
+}
+
 /// The unfinished file, which stays open between two pieces.
 #[derive(Default)]
 pub struct Desk {
@@ -871,8 +948,13 @@ pub struct Desk {
 
 type Path = Str<112>;
 
+/// Where a file goes, by its kind.
+fn folder(file: &str) -> &'static str {
+    if file.ends_with(".hup") { updates::FOLDER } else { FOLDER }
+}
+
 fn path(file: &str, end: &str) -> Path {
-    text!("{FOLDER}/{file}{end}")
+    text!("{}/{file}{end}", folder(file))
 }
 
 const PART: &str = ".part";
@@ -906,8 +988,8 @@ impl Desk {
         if self.open.as_ref().is_none_or(|o| o.0 != name) {
             self.open = None;
             let mode = if make { OpenMode::Create } else { OpenMode::ReadWrite };
-            if make && !card.exists(FOLDER).await? {
-                card.create_dir(FOLDER).await?;
+            if make {
+                have_folder(card, name).await?;
             }
             match card.open(&path(name, PART), mode).await {
                 Ok(f) => self.open = Some((name.into(), f)),
@@ -959,9 +1041,7 @@ impl Desk {
                 return Ok(u64::from(n == NOTE));
             }
             Ask::SetNote => {
-                if !card.exists(FOLDER).await? {
-                    card.create_dir(FOLDER).await?;
-                }
+                have_folder(card, name).await?;
                 // Within one sector, so that a power cut leaves the old one or
                 // the new one.
                 let mut f = card.open(&path(name, NOTED), OpenMode::Create).await?;
@@ -1006,6 +1086,10 @@ impl Desk {
         _ = self.discard(card, &name).await;
         Work::Changed
     }
+}
+
+async fn have_folder<D: BlockDevice>(card: &mut Volume<'_, D>, file: &str) -> Result<(), hand_fs::Error<D::Error>> {
+    if card.exists(folder(file)).await? { Ok(()) } else { card.create_dir(folder(file)).await }
 }
 
 async fn remove<D: BlockDevice>(card: &mut Volume<'_, D>, path: &str) -> Result<(), hand_fs::Error<D::Error>> {
@@ -1085,12 +1169,44 @@ impl<M: RawMutex> Card for Far<'_, M> {
     }
 }
 
+/// Everything about a new HandOS.
+async fn seek<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns>(line: &Line<M>, client: &mut Client<'a, T, D>, o: &Order) {
+    let tell = |heard| {
+        line.with(|s| s.heard = Some((o.serial, heard)));
+        line.news.signal(());
+    };
+    let heard = match &o.seek {
+        Seek::Look => {
+            // That of a program's text, once the last one has its answer.
+            line.wait(|s| (!matches!(s.web, Web::Done(..))).then_some(())).await;
+            let mut room = line.text.lock().await;
+            const { assert!(POSTER_MAX <= LONGEST) };
+            let done = Apart(pin!(update::look(client, &o.url, o.keys, o.board, &mut room.buf))).await;
+            done.map_or_else(Heard::Failed, |(p, notes)| Heard::Poster(p, notes.into()))
+        }
+        Seek::Load(p) => {
+            let mut card = Far { line, file: hup(p) };
+            let mut buf = [0; PIECE];
+            let (all, mut last) = (p.file_len.max(1), None);
+            let went = |n: u64| {
+                let permille = (n * 1000 / all).min(999) as u16;
+                if last.replace(permille / 10) != Some(permille / 10) {
+                    tell(Heard::Went(permille));
+                }
+            };
+            let done = Apart(pin!(update::load(client, &o.url, p, &mut card, &mut buf, went))).await;
+            done.map_or_else(Heard::Failed, |()| Heard::Whole)
+        }
+    };
+    tell(heard);
+}
+
 /// A whole map, or a part of a large one.
 async fn fetch<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target = Memory>>(
     line: &Line<M>,
     client: &mut Client<'a, T, D>,
     memory: &mut impl FnMut() -> Option<B>,
-    o: &Order,
+    o: &MapOrder,
 ) -> Result<(), Error> {
     let mut card = Far { line, file: o.job.file };
     let mut last = None;
@@ -1179,18 +1295,32 @@ async fn browse<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns>(line: &Line<M>, cli
 #[allow(clippy::large_enum_variant, reason = "there is one, for a moment")]
 enum Next {
     Web(u32),
+    Update(Order),
+    /// This file is not wanted any more.
+    Away(Name),
     List(Address),
-    Map(Order),
+    Map(MapOrder),
 }
 
-/// Waits until something should go before a download or the list. What goes on
-/// for long gets its turn too, or a program that asks again and again would
-/// stop it for good.
-async fn stopped<M: RawMutex>(line: &Line<M>) {
-    let left = |s: &mut State| s.leave.then_some(());
-    if let Either::Second(()) = select(line.wait(left), Timer::after(TURN)).await {
-        line.wait(|s| left(s).or(is_asked(s))).await;
+/// Waits until nobody wants a download or the list any more, or until something
+/// else should go before it. What goes on for long gets its turn too, or a
+/// program that asks again and again would stop it for good.
+async fn stopped<M: RawMutex>(
+    line: &Line<M>,
+    left: impl Fn(&mut State) -> Option<()>,
+    first: impl Fn(&mut State) -> Option<()>,
+) {
+    if let Either::Second(()) = select(line.wait(&left), Timer::after(TURN)).await {
+        line.wait(|s| left(s).or_else(|| first(s))).await;
     }
+}
+
+fn map_left(s: &mut State) -> Option<()> {
+    s.leave.then_some(())
+}
+
+fn update_left(s: &mut State) -> Option<()> {
+    (s.update_ends.is_some() || s.update.is_some()).then_some(())
 }
 
 /// Fetches whatever the screens and programs want. It never ends; run it in a
@@ -1204,7 +1334,9 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
     mut memory: impl FnMut() -> Option<B>,
 ) -> ! {
     // The present download, which goes on after a program had its turn.
-    let mut held: Option<Order> = None;
+    let mut held: Option<MapOrder> = None;
+    // And that of a new HandOS, which goes before it.
+    let mut update: Option<Order> = None;
     let mut connected = false;
     loop {
         let mut next = |s: &mut State| {
@@ -1215,12 +1347,26 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
                     slip.ask = Ask::Nothing;
                 }
             }
+            if let Some(goes) = s.update_ends.take() {
+                if let Some(Order { seek: Seek::Load(_), .. }) = update.take()
+                    && let Ok(mut slip) = line.slip.try_lock()
+                {
+                    slip.ask = Ask::Nothing;
+                }
+                if let Some(file) = goes {
+                    return Some(Next::Away(file));
+                }
+            }
+            update = s.update.take().or(update.take());
             if let Some(o) = s.map.take() {
                 (s.at_work, held) = (true, Some(o));
             }
             if let Web::Asked(n) = s.web {
                 s.web = Web::Working(n);
                 return Some(Next::Web(n));
+            }
+            if let Some(o) = update {
+                return Some(Next::Update(o));
             }
             if core::mem::take(&mut s.list) { Some(Next::List(s.list_of)) } else { held.map(Next::Map) }
         };
@@ -1258,11 +1404,21 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
                     _ = select(line.wait(is_asked), Timer::after(LINGER)).await;
                 }
             }
+            Next::Update(o) => {
+                if let Either::First(()) = select(seek(line, client, &o), stopped(line, update_left, is_asked)).await {
+                    update = None;
+                }
+            }
+            Next::Away(file) => {
+                // Without a card nobody does it, and nothing is lost by that.
+                let mut card = Far { line, file };
+                _ = select(Card::discard(&mut card), Timer::after(TURN)).await;
+            }
             Next::List(server) => {
                 // A slow server would hold up everything else for minutes.
                 let done = {
                     let look = pin!(look(line, client, &server));
-                    select(Apart(look), stopped(line)).await
+                    select(Apart(look), stopped(line, map_left, goes_first)).await
                 };
                 match done {
                     Either::First(()) => {}
@@ -1276,7 +1432,7 @@ pub async fn run<'a, M: RawMutex, T: TcpConnect + 'a, D: Dns, B: DerefMut<Target
                 }
             }
             Next::Map(o) => {
-                match select(fetch(line, client, &mut memory, &o), stopped(line)).await {
+                match select(fetch(line, client, &mut memory, &o), stopped(line, map_left, goes_first)).await {
                     Either::First(done) => {
                         held = None;
                         line.with(|s| (s.at_work, s.ended) = (false, Some((o.serial, done))));

@@ -1,7 +1,8 @@
 //! `cargo xtask install-page`: the program of the page Install, from `crates/hand-install`, into
-//! `target/site/install/pkg`, and a release beside it. With `--test` the page is tried in a real browser without a
+//! `target/site/install/pkg`, and a release beside it, with what devices read to find it (`sign poster`). With `--test` the page is tried in a real browser without a
 //! window, against a simulated chip.
 use crate::gate::{root, target};
+use crate::sign::check_poster;
 use anyhow::{Context, bail, ensure};
 use hand_install::rules::{self, FIRST_RECORD};
 use hand_install::{map, session, signed, sim};
@@ -17,15 +18,25 @@ const NAME: &str = "hand_install.wasm";
 const MOST: u64 = 400_000;
 
 pub fn run(args: &[&str]) -> anyhow::Result<()> {
-    let release = match args {
-        [] => None,
-        ["--release", file] => Some(Path::new(file)),
+    let (release, early) = match args {
+        [] => (None, None),
+        ["--release", file] => (Some(Path::new(file)), None),
+        ["--release", file, "--early", early] => (Some(Path::new(file)), Some(Path::new(early))),
         ["--test"] => return test(),
-        _ => bail!("cargo xtask install-page [--release FILE.hup | --test]"),
+        _ => bail!("cargo xtask install-page [--release FILE.hup [--early FILE.hup] | --test]"),
     };
     let out = target().join("site/install");
     // First: nothing is replaced by a release that is none.
-    let release = release.map(check_release).transpose()?;
+    let posted = |p: &Path| -> anyhow::Result<Posted> {
+        let (file, r) = check_release(p)?;
+        let poster = p.with_extension("hpo");
+        let data = fs::read(&poster).with_context(|| format!("cannot read {}: see sign poster", poster.display()))?;
+        let fits = signed::KEYS.iter().any(|k| check_poster(&data, &file, k).is_ok());
+        ensure!(fits, "{} does not tell of {}", poster.display(), p.display());
+        Ok((file, r, data))
+    };
+    let release = release.map(posted).transpose()?;
+    let early = early.map(posted).transpose()?;
     let to = out.join("pkg").join(NAME);
     let len = build(&to, std::env::var("HANDOS_KEY").ok().as_deref(), false)?;
     println!("{} KB in {}", len.div_ceil(1000), to.display());
@@ -35,11 +46,25 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
     }
     match release {
         None => println!("without a release: the page says that there is none"),
-        Some((file, r)) => {
-            put_release(&place, &file, &r)?;
-            println!("offers HandOS {}, build {}", r.version, r.build);
-        }
+        Some(r) => offer(&place, &r, early.as_ref())?,
     }
+    Ok(())
+}
+
+/// A release, what is in it, and its poster.
+type Posted = (Vec<u8>, signed::Release, Vec<u8>);
+
+/// What the page and the devices find. Whoever wants early versions gets the newest of all.
+fn offer(place: &Path, (file, r, poster): &Posted, early: Option<&Posted>) -> anyhow::Result<()> {
+    put_release(place, file, r)?;
+    fs::write(place.join("stable.hpo"), poster)?;
+    println!("offers HandOS {}, build {}", r.version, r.build);
+    let early = early.filter(|(_, e, _)| e.build > r.build);
+    if let Some((file, e, _)) = early {
+        fs::write(place.join(format!("handos-{}.hup", e.build)), file)?;
+        println!("and early, for devices: HandOS {}, build {}", e.version, e.build);
+    }
+    fs::write(place.join("early.hpo"), early.map_or(poster, |e| &e.2))?;
     Ok(())
 }
 
@@ -190,4 +215,34 @@ fn test() -> anyhow::Result<()> {
     ensure!(node.status().context("the test needs `node`")?.success(), "the page did not pass");
     fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn early_versions_are_for_devices_alone() {
+        let dir = std::env::temp_dir().join(format!("handos-offer-{}", std::process::id()));
+        let secret = Secret::from_seed(&[9; Secret::SEED]);
+        let posted = |build: u32| -> Posted {
+            let firmware = image(build, "0.9", &[]);
+            let sha256 = Sha256::digest(&firmware).into();
+            let part = Part { len: firmware.len() as u32, interface: 0x0003_0003, sha256 };
+            let header = Header::of(BOARD_T_DECK_PRO, build, "0.9", Some(part), None).unwrap();
+            let file = [&secret.seal(&header.to_signed_bytes())[..], &firmware].concat();
+            let r = signed::Release::open(file.clone(), &[secret.public()]).map_err(|s| s.name()).unwrap();
+            (file, r, vec![build as u8])
+        };
+        let all = [4, 5, 6].map(posted);
+        let read = |name: &str| fs::read(dir.join(name)).unwrap();
+        for (early, tells, files) in [(None, 5, 4), (Some(0), 5, 4), (Some(1), 5, 4), (Some(2), 6, 5)] {
+            offer(&dir, &all[1], early.map(|i: usize| &all[i])).unwrap();
+            assert_eq!((read("stable.hpo"), read("early.hpo")), (vec![5], vec![tells]));
+            assert!(read(&format!("handos-{tells}.hup")) == all[usize::from(tells) - 4].0);
+            assert!(String::from_utf8(read("release.json")).unwrap().contains("handos-5.hup"));
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), files);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+    }
 }

@@ -548,6 +548,7 @@ impl Screen for SettingsPage {
             }
             Message::Confirmed(FORMAT_SURE) => cx.sys.request(Request::FormatCard),
             Message::Confirmed(EJECT) => cx.sys.request(Request::EjectCard),
+            Message::Confirmed(super::update::BACK) => cx.sys.request(Request::GoBack),
             Message::Confirmed(super::update::INSTALL) => cx.sys.request(Request::InstallUpdate(self.build)),
             Message::Confirmed(id) => cx.sys.set_pref(Pref::Region, id.saturating_sub(REGION) as i32),
             Message::Reply(r) => {

@@ -1,53 +1,22 @@
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, LazyLock};
 
 use hand_net::Error;
 use hand_net::http::{Buffers, Client};
-use hand_net::update::{Offer, load, look};
+use hand_net::update::{file_url, load, look};
 use hand_testkit::updates::Maker;
-use hand_update::{
-    Ask, BOARD_T_DECK_PRO, Device, Error as E, HEADER_LEN, Header, Installer, KEY_LEN, Kind, Layout, Part, PublicKey,
-    ROOM, SECTOR, Slot, Stamp,
-};
-use sha2::{Digest, Sha256};
+use hand_update::{BOARD_T_DECK_PRO as BOARD, Error as E, KEY_LEN, NOTES_MAX, POSTER_MAX, Poster, PublicKey};
 
-use crate::flash::Flash;
-use crate::net::{Net, Server, header, run, send_file};
-
-const S: u32 = SECTOR as u32;
-const SLOT: Slot = Slot { start: 32 * S, len: 16 * S };
-const LAYOUT: Layout =
-    Layout { otadata: S, slots: [Slot { start: 8 * S, len: 16 * S }, SLOT], rune: Slot { start: 56 * S, len: 18 * S } };
-
-/// The device, which runs build 12 from the first slot.
-fn device(keys: &[PublicKey]) -> Device<'_> {
-    Device { board: BOARD_T_DECK_PRO, keys, stamp: Stamp { build: 12, interface: 0 }, running: 0, layout: LAYOUT }
-}
-
-fn flash() -> Flash {
-    Flash::new(80 * SECTOR)
-}
+use crate::card::Sd;
+use crate::net::{Net, Server, header, path, run, send_file};
 
 static KEY: LazyLock<Maker> = LazyLock::new(|| Maker::new(7));
+const NOTES: &str = "Maps load twice as fast.\nThe alarm rings again after a restart.";
 
-/// What the first request asks for.
-fn head_range() -> String {
-    format!("bytes=0-{}", HEADER_LEN - 1)
-}
-
-fn image() -> Vec<u8> {
-    (0..50_001u32).map(|i| ((i * i) >> 7) as u8).collect()
-}
-
-fn seal(h: Header, parts: &[&[u8]]) -> Vec<u8> {
-    let mut file = KEY.seal(&h).to_vec();
-    parts.iter().for_each(|p| file.extend_from_slice(p));
-    file
-}
-
-fn signed(board: u32, build: u32, image: &[u8]) -> Vec<u8> {
-    let h = Header::new(board, build, "1.2", image.len() as u32, Sha256::digest(image).into()).unwrap();
-    seal(h, &[image])
+/// What lies on the card in the end is for `hand-update` to judge. Here any
+/// bytes do.
+fn file() -> Vec<u8> {
+    (0..150_001u32).map(|i| (i.wrapping_mul(i) >> 7) as u8).collect()
 }
 
 fn with<R>(f: impl AsyncFnOnce(&mut Client<'_, Net, Net>) -> R) -> R {
@@ -56,172 +25,99 @@ fn with<R>(f: impl AsyncFnOnce(&mut Client<'_, Net, Net>) -> R) -> R {
     run(f(&mut Client::plain(&net, &net, &mut buffers)))
 }
 
+async fn see(c: &mut Client<'_, Net, Net>, url: &str, keys: &[PublicKey]) -> Result<(Poster, String), Error> {
+    look(c, url, keys, BOARD, &mut [0; POSTER_MAX]).await.map(|(p, n)| (p, n.to_owned()))
+}
+
+/// The line breaks, the power goes, and the server is published anew
+/// meanwhile, which gives the same file another mark.
 #[test]
-fn in_one_go_and_with_breaks() {
-    let file = signed(BOARD_T_DECK_PRO, 13, &image());
-    let count = Arc::new(AtomicUsize::new(0));
-    let n = count.clone();
-    let server = Server::http(move |r, out| {
-        // Every second download breaks after a while.
-        if header(r, "Range").as_deref() != Some(head_range().as_str()) && n.fetch_add(1, Relaxed).is_multiple_of(2) {
+fn it_goes_on_after_every_break() {
+    static TIMES: AtomicUsize = AtomicUsize::new(0);
+    let server = Server::http(move |r, out| match path(r) {
+        "/new/stable.hpo" => send_file(r, out, &KEY.poster(BOARD, 13, "1.3", &file(), NOTES), "\"1\""),
+        "/new/handos-13.hup" => {
+            let n = TIMES.fetch_add(1, Relaxed);
             let mut all = Vec::new();
-            send_file(r, &mut all, &file, "\"v13\"")?;
-            all.truncate(9_000);
+            send_file(r, &mut all, &file(), &format!("\"{n}\""))?;
+            all.truncate(if n < 3 { 50_000 } else { usize::MAX });
             out.write_all(&all)?;
-            return Ok(false);
+            Ok(n >= 3)
         }
-        send_file(r, out, &file, "\"v13\"")
+        p => panic!("{p}"),
     });
     with(async |c| {
-        let url = server.url("/handos.hup");
-        let keys = [[1; KEY_LEN], KEY.public];
-        let (device, mut flash, mut buf) = (device(&keys), flash(), [0; SECTOR]);
-        let offer = look(c, &url, &device, &mut [0; ROOM]).await.unwrap();
-        assert_eq!((offer.header().build, offer.header().version()), (13, "1.2"));
-        let plan = offer.plan(&device, &mut flash, Ask::Newer, &mut [0; ROOM]).await.unwrap();
-        let mut installer = device.installer(&mut flash, &plan, &mut buf).await.unwrap();
-        let (mut last, mut breaks) = (0, 0);
-        let mut progress = |p| {
-            assert!(p >= last);
-            last = p;
-        };
-        let done = loop {
-            match load(c, &url, &offer, &plan, &mut installer, &mut flash, &mut progress).await {
-                Ok(done) => break done,
-                Err(e) => {
-                    assert!(e.passes(), "{e:?}");
-                    breaks += 1;
-                }
+        let url = server.url("/new/stable.hpo");
+        // One of several keys is enough.
+        let (p, notes) = see(c, &url, &[[1; KEY_LEN], KEY.public]).await.unwrap();
+        assert_eq!((p.build, p.version(), p.file_len, notes.as_str()), (13, "1.3", 150_001, NOTES));
+        assert!(file_url(&url, &p).unwrap().as_str().ends_with("/new/handos-13.hup"));
+        let (mut card, mut buf, mut breaks) = (Sd::new(), [0; 4096], 0);
+        while let Err(e) = load(c, &url, &p, &mut card, &mut buf, |_| {}).await {
+            assert!(e.passes(), "{e:?}");
+            breaks += 1;
+            if breaks == 2 {
+                card.power_cut();
             }
-        };
-        assert_eq!((done.slot(), breaks, last), (SLOT, 1, 1000));
-        assert!(flash.0[SLOT.start as usize..][..50_001] == image());
+        }
+        assert_eq!((breaks, card.finished), (3, Some(file())));
     });
-}
-
-/// A server, or whoever sits in the way, offers an old file with a good
-/// signature. Only what the owner agreed to brings it onto the device.
-#[test]
-fn never_back_without_the_owner() {
-    let (old, same) = (signed(BOARD_T_DECK_PRO, 11, &image()), signed(BOARD_T_DECK_PRO, 12, &image()));
-    let server = Server::http(move |r, out| {
-        send_file(r, out, if crate::net::path(r) == "/old" { &old } else { &same }, "\"1\"")
-    });
-    let keys = [KEY.public];
-    with(async |c| {
-        let (device, mut flash) = (device(&keys), flash());
-        let clean = flash.0.clone();
-        let old = look(c, &server.url("/old"), &device, &mut [0; ROOM]).await.unwrap();
-        let same = look(c, &server.url("/same"), &device, &mut [0; ROOM]).await.unwrap();
-        let mut plan = async |o: &Offer, ask| o.plan(&device, &mut flash, ask, &mut [0; ROOM]).await;
-        assert_eq!(plan(&old, Ask::Newer).await, Err(Error::Update(E::Older)));
-        assert_eq!(plan(&same, Ask::Newer).await, Err(Error::Update(E::Nothing)));
-        // The owner said yes to another one.
-        assert_eq!(plan(&old, Ask::OwnerAgreed(10)).await, Err(Error::Update(E::Older)));
-        let agreed = plan(&old, Ask::OwnerAgreed(11)).await.unwrap();
-
-        // A yes to the one does not bring the other, also not with an
-        // installer that was made past all rules.
-        let mut buf = [0; SECTOR];
-        let mut installer = Installer::new(&flash, *same.header(), SLOT, &mut buf).unwrap();
-        let got = load(c, &server.url("/same"), &same, &agreed, &mut installer, &mut flash, |_| {}).await;
-        assert_eq!(got.unwrap_err(), Error::Changed);
-        let got = load(c, &server.url("/old"), &old, &agreed, &mut installer, &mut flash, |_| {}).await;
-        assert_eq!(got.unwrap_err(), Error::Changed);
-        assert!(flash.0 == clean, "nothing was written");
-
-        let mut installer = device.installer(&mut flash, &agreed, &mut buf).await.unwrap();
-        load(c, &server.url("/old"), &old, &agreed, &mut installer, &mut flash, |_| {}).await.unwrap();
-    });
-}
-
-/// Of a file with two parts each is asked for alone.
-#[test]
-fn one_part_at_a_time() {
-    const V: u32 = 3 << 16;
-    let (image, rune) = (image(), b"HRim-and-more-of-it.".repeat(400));
-    let part = |b: &[u8]| Some(Part { len: b.len() as u32, interface: V, sha256: Sha256::digest(b).into() });
-    let h = Header::of(BOARD_T_DECK_PRO, 13, "1.3", part(&image), part(&rune)).unwrap();
-    let file = seal(h, &[&image, &rune]);
-    let (end, all) = (HEADER_LEN + image.len(), file.len());
-    let server = Server::http(move |r, out| send_file(r, out, &file, "\"1\""));
-    let keys = [KEY.public];
-    with(async |c| {
-        let (url, mut flash, mut buf) = (server.url("/"), flash(), [0; SECTOR]);
-        let old = device(&keys);
-        let mut head = [0; ROOM];
-        let offer = look(c, &url, &old, &mut head).await.unwrap();
-        let plan = offer.plan(&old, &mut flash, Ask::Newer, &mut [0; ROOM]).await.unwrap();
-        assert!(plan.next() == Kind::Firmware && plan.rune_follows());
-        let mut installer = old.installer(&mut flash, &plan, &mut buf).await.unwrap();
-        load(c, &url, &offer, &plan, &mut installer, &mut flash, |_| {}).await.unwrap();
-
-        // The new firmware runs. For it this is the build it has, and the
-        // plan says what is still missing.
-        let new = Device { stamp: Stamp { build: 13, interface: V }, ..old };
-        let plan = offer.plan(&new, &mut flash, Ask::Newer, &mut [0; ROOM]).await.unwrap();
-        assert_eq!(plan.next(), Kind::Rune);
-        new.note(&mut flash, &plan, &head).await.unwrap();
-        let mut installer = new.installer(&mut flash, &plan, &mut buf).await.unwrap();
-        load(c, &url, &offer, &plan, &mut installer, &mut flash, |_| {}).await.unwrap();
-        assert!(flash.0[LAYOUT.rune.start as usize..].starts_with(&rune));
-    });
-    let ranges: Vec<_> = server.requests().iter().map(|r| header(r, "Range").unwrap()).collect();
-    assert_eq!(ranges, [head_range(), format!("bytes={HEADER_LEN}-{}", end - 1), format!("bytes={end}-{}", all - 1)]);
+    let ranges: Vec<_> = server.requests().iter().filter_map(|r| header(r, "Range")).collect();
+    assert_eq!(ranges.len(), 3, "{ranges:?}");
+    assert!(ranges.iter().all(|r| !r.starts_with("bytes=0-")), "{ranges:?}");
 }
 
 #[test]
-fn nothing_but_a_good_file() {
-    let image = image();
-    let good = signed(BOARD_T_DECK_PRO, 13, &image);
-    let mut damaged = good.clone();
-    damaged[30_000] ^= 1;
-    let mut forged = good.clone();
-    forged[12] ^= 1;
-    let files = [
+fn nothing_but_what_was_announced() {
+    let good = KEY.poster(BOARD, 13, "1.3", &file(), NOTES);
+    let mut words = good.clone();
+    *words.last_mut().unwrap() ^= 1;
+    let mut later = good.clone();
+    later[8] ^= 1;
+    let pages = [
         ("/good", good.clone()),
-        ("/damaged", damaged),
-        ("/forged", forged),
-        ("/other", signed(77, 13, &image)),
-        ("/short", good[..40_000].to_vec()),
+        ("/words", words),
+        ("/more", [&good[..], b"!"].concat()),
+        ("/later", later),
+        ("/other", KEY.poster(77, 13, "1.3", &file(), NOTES)),
+        ("/stranger", Maker::new(8).poster(BOARD, 13, "1.3", &file(), NOTES)),
+        ("/short", good[..good.len() - 1].to_vec()),
         ("/tiny", good[..100].to_vec()),
         ("/page", b"<html>".repeat(100)),
+        ("/long", vec![b'x'; 1 << 20]),
+        ("/handos-13.hup", {
+            let mut f = file();
+            f[90_000] ^= 1;
+            f
+        }),
     ];
-    let new = signed(BOARD_T_DECK_PRO, 14, &image);
     let server = Server::http(move |r, out| {
-        let path = crate::net::path(r);
-        if path == "/new" {
-            // Replaced between the look and the download.
-            let first = header(r, "Range").as_deref() == Some(head_range().as_str());
-            return if first { send_file(r, out, &good, "\"a\"") } else { send_file(r, out, &new, "\"b\"") };
-        }
-        let file = files.iter().find(|f| f.0 == path).unwrap();
+        let file = pages.iter().find(|f| f.0 == path(r)).unwrap();
         send_file(r, out, &file.1, "\"1\"")
     });
-    let keys = [KEY.public];
     with(async |c| {
-        let device = device(&keys);
         for (path, e) in [
-            ("/forged", Error::Update(E::Signature)),
+            ("/words", Error::Update(E::Format)),
+            ("/more", Error::Update(E::Format)),
+            ("/later", Error::Update(E::Signature)),
             ("/other", Error::Update(E::Board)),
+            ("/stranger", Error::Update(E::Signature)),
+            ("/short", Error::Update(E::Format)),
             ("/tiny", Error::Update(E::Short)),
             ("/page", Error::Update(E::Format)),
-            ("/short", Error::Damaged),
+            ("/long", Error::Answer),
         ] {
-            assert_eq!(look(c, &server.url(path), &device, &mut [0; ROOM]).await.unwrap_err(), e, "{path}");
+            assert_eq!(see(c, &server.url(path), &[KEY.public]).await.unwrap_err(), e, "{path}");
         }
-        let other = Device { keys: &[[9; KEY_LEN]], ..device };
-        assert_eq!(
-            look(c, &server.url("/good"), &other, &mut [0; ROOM]).await.unwrap_err(),
-            Error::Update(E::Signature)
-        );
-        for (path, e) in [("/damaged", Error::Update(E::Hash)), ("/new", Error::Changed)] {
-            let offer = look(c, &server.url(path), &device, &mut [0; ROOM]).await.unwrap();
-            let (mut flash, mut buf) = (flash(), [0; SECTOR]);
-            let plan = offer.plan(&device, &mut flash, Ask::Newer, &mut [0; ROOM]).await.unwrap();
-            let mut installer = device.installer(&mut flash, &plan, &mut buf).await.unwrap();
-            let got = load(c, &server.url(path), &offer, &plan, &mut installer, &mut flash, |_| {}).await;
-            assert_eq!(got.unwrap_err(), e, "{path}");
-        }
+        let url = server.url("/good");
+        let (p, _) = see(c, &url, &[KEY.public]).await.unwrap();
+        let mut card = Sd::new();
+        // Right in length, and wrong in one bit.
+        let got = load(c, &url, &p, &mut card, &mut [0; 4096], |_| {}).await;
+        assert_eq!((got, card.finished, card.file.len()), (Err(Error::Damaged), None, 0));
+        let mut card = Sd { free: 1 << 20, ..Sd::new() };
+        let got = load(c, &url, &p, &mut card, &mut [0; 4096], |_| {}).await;
+        assert!(matches!(got, Err(Error::Full(_))), "{got:?}");
     });
+    assert!(Poster::of(BOARD, 1, "1", 1, [0; 32], &"x".repeat(NOTES_MAX + 1)).is_none());
 }

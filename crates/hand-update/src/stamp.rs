@@ -41,18 +41,17 @@ impl Stamp {
     /// two that differ.
     #[must_use]
     pub fn find(image: &[u8]) -> Option<Stamp> {
-        let mut found = None;
-        for b in image.windows(Stamp::LEN).filter(|b| b.starts_with(&MARK)) {
+        let mut all = Stamp::each(image);
+        let found = all.next()?;
+        all.all(|s| s == found).then_some(found)
+    }
+
+    /// Every stamp that is whole in these bytes.
+    pub(crate) fn each(bytes: &[u8]) -> impl Iterator<Item = Stamp> {
+        bytes.windows(Stamp::LEN).filter(|b| b.starts_with(&MARK)).filter_map(|b| {
             let word = |at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
             let stamp = Stamp { build: word(16), interface: word(20) };
-            if stamp.to_bytes() != *b {
-                continue;
-            }
-            if found.is_some_and(|f| f != stamp) {
-                return None;
-            }
-            found = Some(stamp);
-        }
-        found
+            (stamp.to_bytes() == *b).then_some(stamp)
+        })
     }
 }

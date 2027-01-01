@@ -2001,7 +2001,6 @@ dependencies = [
  "embassy-time",
  "embedded-io-async 0.7.0",
  "embedded-nal-async",
- "embedded-storage-async",
  "hand-books",
  "hand-map",
  "hand-update",

@@ -14,6 +14,8 @@ pub struct Tools {
     pub request: Option<Request>,
     pub card_use: CardUse,
     pub update: UpdateState,
+    /// Of the version on the network.
+    pub notes: &'static str,
     pub beat: u32,
     wakes: Wakes,
     cities: Cities,
@@ -112,6 +114,7 @@ impl Tools {
             request: None,
             card_use: CardUse::Rest,
             update: UpdateState::Rest,
+            notes: "Maps come twice as fast.\nAn alarm also rings after a restart.\nNotes: a word is found in all of them at once.",
             beat: 0,
             wakes,
             cities,
@@ -147,8 +150,6 @@ impl Settings for Fake {
         match i {
             Info::ClockSet => "from GPS, 2 h ago",
             Info::ClockFrom => "from GPS",
-            Info::UpdateState => "Up to date · asked Wed 21:14",
-            Info::OldVersion => "0.0.9",
             Info::Model if self.modem => "T-Deck Pro 1.1, 4G model",
             Info::Lock if self.vault.pin.len() == 6 => "Six digits",
             Info::Lock => "",
@@ -170,6 +171,12 @@ impl Settings for Fake {
     }
     fn update_state(&self) -> UpdateState {
         self.tools.update
+    }
+    fn update_notes(&self) -> &str {
+        self.tools.notes
+    }
+    fn old_version(&self) -> Option<OldVersion> {
+        Some(OldVersion { version: "0.0.9".into(), apps_rest: false })
     }
     fn card_use(&self) -> CardUse {
         self.tools.card_use

@@ -37,6 +37,8 @@ pub enum Pref {
     LessMovement,
     Speech,
     SpeechRate,
+    /// [`LOOKS`] is on. It stood at 1 on every device before anything could
+    /// look, and nobody had chosen that.
     LookForUpdates,
     EarlyVersions,
     /// Books are looked for on the whole card, not only in its folder.
@@ -59,6 +61,9 @@ pub enum Pref {
 /// which must not be driven then.
 pub const MODEL_AUDIO: i32 = 1;
 pub const MODEL_4G: i32 = 2;
+
+/// Of [`Pref::LookForUpdates`]: once a day, by itself.
+pub const LOOKS: i32 = 2;
 
 impl Pref {
     pub const COUNT: usize = Self::ALL.len();
@@ -116,7 +121,6 @@ impl Pref {
             Self::LockAfter,
             Self::LockNews,
             Self::Hours24,
-            Self::LookForUpdates,
         ];
         let mut i = 0;
         while i < on.len() {
@@ -136,10 +140,6 @@ pub enum Info {
     ClockSet,
     /// "from GPS": who has set it.
     ClockFrom,
-    /// "Up to date · asked Wed 21:14"
-    UpdateState,
-    /// The version that can be gone back to; empty if there is none.
-    OldVersion,
     Model,
     /// How the device is locked, in a word or two.
     Lock,
@@ -170,7 +170,12 @@ pub enum Request {
     LookForUpdate,
     /// The owner has agreed to the update of this build that is shown.
     InstallUpdate(u32),
-    OldVersion,
+    /// The new version that was found on the network goes onto the card.
+    LoadUpdate,
+    /// What came of it goes too.
+    StopUpdate,
+    /// The owner has agreed to have [`OldVersion`] back.
+    GoBack,
     SaveCrash,
 }
 
@@ -226,6 +231,22 @@ pub struct Offer {
     pub apps_rest: bool,
 }
 
+/// A new version on the network. Nothing of it is here yet.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Fresh {
+    pub version: Str<48>,
+    /// Kilobytes of the whole file.
+    pub kb: u32,
+}
+
+/// The version from before the last update, which is still in the device.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct OldVersion {
+    pub version: Str<48>,
+    /// The owner's apps will not run with it.
+    pub apps_rest: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum UpdateState {
     /// This build trusts no key, so it can install nothing.
@@ -236,6 +257,14 @@ pub enum UpdateState {
     Looking,
     /// There is no file for an update.
     Nothing,
+    /// Neither there nor on the network is anything newer.
+    Newest,
+    /// There is no file, and the network could not be asked, for this reason.
+    Unreached(&'static str),
+    /// On the network. [`Settings::update_notes`] says what is new.
+    Online(Fresh),
+    /// It comes onto the card. With what is done, per mille.
+    Loading(Fresh, u16),
     Found(Offer),
     /// With what is done, per mille.
     Installing(Offer, u16),
@@ -291,6 +320,14 @@ pub trait Settings {
     fn card_space(&self) -> Option<Space>;
     fn update_state(&self) -> UpdateState {
         UpdateState::Rest
+    }
+    /// What the makers say about the version of [`UpdateState::Online`].
+    fn update_notes(&self) -> &str {
+        ""
+    }
+    /// Asking for it makes the device look for it, which takes some seconds.
+    fn old_version(&self) -> Option<OldVersion> {
+        None
     }
     fn card_use(&self) -> CardUse {
         CardUse::Rest

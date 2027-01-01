@@ -59,7 +59,7 @@ pub struct Layout {
 }
 
 impl Layout {
-    fn check<F: ReadNorFlash>(&self, flash: &F) -> Result<(), Error> {
+    pub(crate) fn check<F: ReadNorFlash>(&self, flash: &F) -> Result<(), Error> {
         let boot = Slot { start: self.otadata, len: BOOT_DATA_LEN };
         let all = [boot, self.slots[0], self.slots[1], self.rune];
         let end = |s: &Slot| u64::from(s.start) + u64::from(s.len);
@@ -442,13 +442,13 @@ impl Device<'_> {
         read(flash, start + (len.saturating_sub(HEAD as u32) & !3), last).await
     }
 
-    fn free(&self) -> Result<Slot, Error> {
+    pub(crate) fn free(&self) -> Result<Slot, Error> {
         let other = 1u32.checked_sub(self.running).ok_or(Error::Setup)?;
         Ok(self.layout.slots[other as usize])
     }
 
     /// The running firmware is known to work, so the other one is not needed.
-    async fn settled<F: ReadNorFlash>(&self, flash: &mut F) -> Result<(), Error> {
+    pub(crate) async fn settled<F: ReadNorFlash>(&self, flash: &mut F) -> Result<(), Error> {
         let boot = BootData::load(flash, self.layout.otadata).await?;
         if boot.confirm(self.running).is_some() { Err(Error::State) } else { Ok(()) }
     }
@@ -480,7 +480,7 @@ pub fn placed(file: &[u8], header: &Header, image: &[u8]) -> Option<[u8; PLACED_
     Some(b)
 }
 
-async fn read<F: ReadNorFlash>(flash: &mut F, at: u32, out: &mut [u8]) -> Result<(), Error> {
+pub(crate) async fn read<F: ReadNorFlash>(flash: &mut F, at: u32, out: &mut [u8]) -> Result<(), Error> {
     flash.read(at, out).await.map_err(|_| Error::Flash)
 }
 

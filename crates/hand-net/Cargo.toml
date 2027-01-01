@@ -33,7 +33,6 @@ hand-vault = { path = "../hand-vault" }
 embassy-time = "0.5"
 embedded-io-async = "0.7"
 embedded-nal-async = "0.9"
-embedded-storage-async = "0.4.1"
 sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 zeroize = { version = "1.8", default-features = false }
 
@@ -53,8 +52,7 @@ x25519-dalek = { version = "3", default-features = false, features = ["static_se
 hand-testkit = { path = "../hand-testkit" }
 embassy-time = { version = "0.5", features = ["generic-queue-64", "std"] }
 embedded-io-adapters = { version = "0.7", features = ["tokio-1"] }
-# Signs the updates of the tests.
-ed25519-dalek = { version = "3", default-features = false }
+embedded-storage-async = "0.4.1"
 # The other side of the tests speaks through other cryptography than the crate.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12"] }

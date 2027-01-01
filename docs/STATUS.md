@@ -4,6 +4,13 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **Updates come over Wi-Fi, and the version before can be had back.** Settings, Updates. Nothing of it shows in a build without a key, and there is neither a key nor a release yet, so **nobody has seen it on a device.** Guide: [A new firmware](guide/trouble.md#a-new-firmware); what the owner does for a release: [WORKING](WORKING.md#firmware).
+  - **Look now** asks the website too. A small file there tells of the newest version, its size and what is new in it, all under the same two signatures as an update. **Load** brings the file onto the card, into `Updates`, and goes on after any break where it was. From there it is installed as before, after a question.
+  - **Look by itself** is off, and every device had it stored as on from a time when nothing could look: that old value counts as off. Once a day, it only tells.
+  - **Go back to** reads the other half of the memory, and offers what is there only if it is whole, has run well before and was a release. It is on trial like a new one. A power cut in the worst moment leaves the running version, and can take the offer away.
+  - The files lie on the website, not in GitHub's release list: no redirect, and its certificate comes from a root that the device has. Seen with two requests from a PC: parts of a file are given, so a download can go on.
+  - In the simulator, with a key of the tests and a server on the same PC: a line that breaks every 9 KB, a file that is not the announced one, a poster signed by somebody else or too old, no card, a download that is stopped, a day that passes, early versions, and back.
+  - Publishing is written and has not run: the workflow of the website takes the newest release once the variable `HANDOS_KEY` is set.
 - **A VPN is set up in Settings alone, with the words of OpenWrt.** Guide: [VPN](guide/vpn.md).
   - Settings, VPN. **From card…** lists the `.conf` files that lie in no folder or one deep, so nobody needs the Files app, also to put another tunnel in place of the one that is there.
   - **By hand…** has two tabs, Interface and Peer, with the fields of OpenWrt's page under the same names. New are the private key, for whoever got one from the server's owner, and the MTU. If a field is wrong, its tab opens.

@@ -9,9 +9,9 @@ use crate::fake::Fake;
 use crate::screen::Notice;
 use crate::services::{
     Age, Agenda, AreaPlan, Bench, CalcState, CardFault, CardUse, Change, Changes, Collection, Delivery, Drawer, Errand,
-    Field, Finding, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing, Post, Pref,
-    Receiving, Record, Records, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape, Test, Tested,
-    Times, Trip, Trouble, UpdateState, Verdict, VpnFile, VpnWay, Wants,
+    Field, Finding, Fresh, Incoming, KeyboardStep, KeyboardTrouble, Maps, Modem, Moment, Offer, Outgoing, Pairing,
+    Post, Pref, Receiving, Record, Records, Saving, Search, SentTime, Settings, Shows, Space, SyncNews, System, Tape,
+    Test, Tested, Times, Trip, Trouble, UpdateState, Verdict, VpnFile, VpnWay, Wants,
 };
 use crate::{Id, Shell};
 use hand_ui::{Key, Panel, Point, SCREEN, Str, Surface, Switch, Told, WORDS};
@@ -34,6 +34,10 @@ fn next() -> Offer {
     Offer { version: "0.2.0".into(), build: 12, kb: 4730, age: Age::Newer, shows: Shows::Both, apps_rest: false }
 }
 
+fn fresh() -> Fresh {
+    Fresh { version: next().version, kb: next().kb }
+}
+
 /// A long message, the same as in `design/tools/story.py`.
 const LETTER: &str = "\
 We are back from the ridge, and it was worth every step.\n\n\
@@ -46,7 +50,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 246] = [
+pub static SCENES: [(&str, Scene); 249] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -821,6 +825,12 @@ pub static SCENES: [(&str, Scene); 246] = [
     }),
     ("92f-update-apps-wait", |s| s.update(UpdateState::AppsWait("0.1.0".into()))),
     ("92g-update-no-key", |s| s.update(UpdateState::NoKey)),
+    ("92h-update-online", |s| s.update(UpdateState::Online(fresh()))),
+    ("92i-update-loading", |s| s.update(UpdateState::Loading(fresh(), 420))),
+    ("92j-update-go-back", |s| {
+        s.settings(10);
+        s.tap(100, 77 + 2 * 38 + 10);
+    }),
     ("93-about", |s| s.settings(11)),
     ("93b-licences", |s| {
         s.open(Id::Licences, 0);

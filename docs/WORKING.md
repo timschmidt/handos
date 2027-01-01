@@ -62,8 +62,27 @@ python3 tools/install.py $B/handos --rune rune.bin
   ```sh
   K=$(cargo xtask sign public-key FILE | tail -1); (cd fw && HANDOS_KEY=$K HANDOS_BUILD=1 cargo build --release --features release)
   ```
+- **A release, from the source to the devices.** Once: make the key as above, and set its public half as the repository variable `HANDOS_KEY` (GitHub, Settings, Secrets and variables, Actions, Variables). The private one stays at home, and signs there. Then for each release, with a build number `N` above the last one:
+
+  ```sh
+  V=0.2.0; N=12; K=$(cargo xtask sign public-key FILE | tail -1)     # V as in fw/Cargo.toml
+  (cd fw && HANDOS_KEY=$K HANDOS_BUILD=$N cargo build --release --features release)
+  (cd fw-rune && cargo build --release)
+  B=fw/target/xtensa-esp32s3-none-elf/release; D=../release-$N; mkdir $D
+  cp $B/handos $D/handos.elf                                         # keep it: see below
+  espflash save-image --chip esp32s3 -s 16mb -m dio -f 80mhz $B/handos $D/handos.bin
+  python3 tools/rune_image.py xtensa-esp32s3-elf-objcopy $B/handos-rune $D/rune.bin
+  cargo xtask sign update $D/handos-$N.hup --firmware $D/handos.bin --rune $D/rune.bin --key FILE --build $N --version $V
+  cargo xtask sign poster $D/handos-$N.hup --key FILE --notes $D/notes.txt
+  ```
+
+  - `notes.txt` is what the owner of a device reads before loading it: at most 400 bytes, plain words.
+  - Try it on a device first, with `handos-N.hup` in the folder `Updates` of a card. What is published cannot be called back.
+  - `gh release create v$V $D/handos-$N.hup $D/handos-$N.hpo`, with `--prerelease` for an early version. Then `gh workflow run pages.yml`: it takes the newest release and the newest of all, checks both signatures, and puts them onto the site in `install/release/`. Devices ask there, `stable.hpo` or `early.hpo`, and the page Install takes the same files. An early version comes onto the site only once there is a release that is none.
+  - Nobody learns from the poster what nobody signed: version, size, SHA-256 and notes all stand under both signatures. A server can keep back a new one, and no more.
+  - A build that looks elsewhere, for a key of somebody else or for a trial: `HANDOS_UPDATES=http://192.168.1.20:8000/`, with the slash, beside `HANDOS_KEY`. A folder with `stable.hpo`, `early.hpo` and the `.hup` is all that has to be there.
 - `install.py` connects once, to the running unit. If that fails, do not run it again: ask the owner. It puts the firmware into the second slot, on trial: after three starts that did not get well, the one in the first slot is back. `--old` writes the first slot, `--fresh` erases all data, `--save` copies it first. A unit whose USB hangs is reached with `--at-next-start`, while somebody restarts it from the power menu with the cable plugged in.
-- **The page Install** (`site/install`, `crates/hand-install`): `cargo xtask install-page` builds its program, `HANDOS_KEY=$K cargo xtask install-page --release handos.hup` puts a release beside it. Both have to be run again for each release, as the page takes only files of the key that it was built with. All rules of what may be written are in `src/rules.rs`, and its tests run them against a simulated chip that loses its cable at any change. `cargo xtask install-page --test` tries the page itself in Chromium; that browser has no serial port, so the unit is out of its reach. The gate does not run this one.
+- **The page Install** (`site/install`, `crates/hand-install`): `cargo xtask install-page` builds its program, `HANDOS_KEY=$K cargo xtask install-page --release handos.hup` puts a release beside it, and its poster, which has to lie next to the file. Both have to be run again for each release, as the page takes only files of the key that it was built with. All rules of what may be written are in `src/rules.rs`, and its tests run them against a simulated chip that loses its cable at any change. `cargo xtask install-page --test` tries the page itself in Chromium; that browser has no serial port, so the unit is out of its reach. The gate does not run this one.
 - **Keep the ELF file of every image that somebody gets,** `$B/handos` as it is after the build, not stripped, with the number of the build. The firmware does not know the names of its files and lines, as they took 200 KB; after a panic it keeps up to twelve addresses, the last call first, and the name that the linker gave to the image. Only that ELF file makes names of them, one built again later need not fit:
   `python3 tools/bench.py send boot | python3 tools/where.py xtensa-esp32s3-elf-addr2line $B/handos`, or with a report from the card, `< crash-01.txt`. It refuses a file that belongs to another image.
 - **A wanted panic,** not in a release: `panic here`, `core1`, `interrupt`, `fault` and `deep` on the console end the firmware in five ways (`fw/src/wanted.rs`), to see that the addresses are right. It is a crash like any other, also for a firmware on trial.

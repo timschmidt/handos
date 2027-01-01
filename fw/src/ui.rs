@@ -365,9 +365,10 @@ pub async fn run() {
             // Somebody has to notice when it does not answer.
             due = due.min(Instant::now() + Duration::from_millis(500));
         }
-        if code_waits {
+        if code_waits || sys.updates.wants() {
             due = due.min(Instant::now() + SOON);
         }
+        due = due.min(sys.updates.due().map_or(Instant::MAX, Instant::from_millis));
         laps.end(Part::Panel);
         let news_of_net = async {
             match line {

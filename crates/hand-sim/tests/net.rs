@@ -1,6 +1,8 @@
 //! Downloads of maps over the real network of this PC, from servers that the
 //! tests start themselves on 127.0.0.1.
 
+mod web;
+
 use hand_apps::Id;
 use hand_apps::services::Maps as _;
 use hand_apps::services::{Permission, Programs as _, RunState};
@@ -10,105 +12,13 @@ use hand_sim::card::Card;
 use hand_sim::machine::{Disk, Real, Sim, start};
 use hand_sim::{script, village};
 use hand_ui::Key;
-use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-/// Files behind a list, as `cargo xtask maps serve` offers them.
-struct Server {
-    port: u16,
-    /// Path and range of each request.
-    seen: Arc<Mutex<Vec<(String, String)>>>,
-    /// The connection breaks after so many bytes of a file.
-    cut: Arc<AtomicUsize>,
-}
-
-const NEVER: usize = usize::MAX;
-
-impl Server {
-    fn new(files: Vec<(&'static str, Vec<u8>)>) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (seen, cut): (Arc<Mutex<Vec<_>>>, _) = (Arc::default(), Arc::new(AtomicUsize::new(NEVER)));
-        let (log, limit, files) = (seen.clone(), cut.clone(), Arc::new(files));
-        std::thread::spawn(move || {
-            for s in listener.incoming().flatten() {
-                let (log, limit, files) = (log.clone(), limit.clone(), files.clone());
-                s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-                std::thread::spawn(move || answer(s, &files, &log, &limit));
-            }
-        });
-        Self { port, seen, cut }
-    }
-
-    fn requests(&self, path: &str) -> Vec<String> {
-        self.seen.lock().unwrap().iter().filter(|r| r.0 == path).map(|r| r.1.clone()).collect()
-    }
-}
-
-fn answer(
-    s: TcpStream,
-    files: &[(&'static str, Vec<u8>)],
-    log: &Mutex<Vec<(String, String)>>,
-    cut: &AtomicUsize,
-) -> Option<()> {
-    let mut s = BufReader::new(s);
-    loop {
-        let (mut path, mut range) = (String::new(), String::new());
-        loop {
-            let mut line = String::new();
-            s.read_line(&mut line).ok().filter(|n| *n > 0)?;
-            let line = line.trim_end();
-            if line.is_empty() {
-                break;
-            }
-            if let Some(p) = line.strip_prefix("GET ") {
-                path = p.split(' ').next()?.into();
-            }
-            if let Some(r) = line.strip_prefix("Range: bytes=") {
-                range = r.into();
-            }
-        }
-        log.lock().unwrap().push((path.clone(), range.clone()));
-        let out = s.get_mut();
-        if path == "/" {
-            let list: String = files
-                .iter()
-                .map(|(name, f)| {
-                    let sum: String = Sha256::digest(f).iter().map(|b| format!("{b:02x}")).collect();
-                    let sum = if name.ends_with(".hmap") { sum } else { "-".into() };
-                    format!("{} {sum} {name}\n", f.len())
-                })
-                .collect();
-            write!(out, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{list}", list.len()).ok()?;
-            continue;
-        }
-        let Some((_, f)) = files.iter().find(|f| f.0.replace(' ', "%20") == path[1..]) else {
-            write!(out, "HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n").ok()?;
-            continue;
-        };
-        let (from, to) = range.split_once('-').map_or((0, f.len()), |(a, b)| {
-            (a.parse().unwrap(), b.parse::<usize>().map_or(f.len(), |b| (b + 1).min(f.len())))
-        });
-        let part = &f[from..to];
-        let status = if range.is_empty() { "200 OK" } else { "206 Part" };
-        write!(out, "HTTP/1.1 {status}\r\nETag: \"1\"\r\nContent-Length: {}\r\n", part.len()).ok()?;
-        if !range.is_empty() {
-            write!(out, "Content-Range: bytes {from}-{}/{}\r\n", to - 1, f.len()).ok()?;
-        }
-        write!(out, "\r\n").ok()?;
-        let left = cut.load(SeqCst);
-        if left < part.len() {
-            out.write_all(&part[..left]).ok()?;
-            return None;
-        }
-        out.write_all(part).ok()?;
-    }
-}
+use web::{NEVER, Server};
 
 fn varint(out: &mut Vec<u8>, mut v: u64) {
     while v > 127 {

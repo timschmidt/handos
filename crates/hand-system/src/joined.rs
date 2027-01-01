@@ -24,7 +24,7 @@ use crate::rune::Desk;
 use crate::ssh;
 use crate::sync::Shared;
 use crate::talk::{Mail, Talk, parse_address, parse_key};
-use crate::updates::Updates;
+use crate::updates::{self, Trust, Updates};
 use crate::vpn::Vpn;
 use crate::waste;
 use core::cell::RefCell;
@@ -191,7 +191,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             next_list: NextList::new(),
             music,
             care: Care::default(),
-            updates: Updates::new(false),
+            updates: Updates::new(Trust::NONE),
             rune,
             #[cfg(feature = "cellular")]
             cell: crate::cell::Handset::default(),
@@ -332,14 +332,18 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         }
     }
 
-    /// The owner has agreed to this build. The device restarts for it, and has
+    /// The owner has agreed to this build, or to the one from before the last
+    /// update. The device restarts for it, and has
     /// no time for the card meanwhile, so what they would lose comes first.
-    fn install_update(&mut self, build: u32) {
+    fn install_update(&mut self, build: Option<u32>) {
         match self.card_held() {
             Some(why) => self.care.refuse(self.words.eject_held[why as usize]),
             None => {
                 self.music.pause();
-                self.updates.install(build);
+                match build {
+                    Some(build) => self.updates.install(build),
+                    None => self.updates.go_back(),
+                }
             }
         }
     }
@@ -796,7 +800,14 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
     pub fn exchange_net<M: RawMutex>(&mut self, line: &fetch::Line<M>, online: bool) -> bool {
         self.rune.browse(line, online, self.words);
         self.map.downloads.set_blocked(self.vpn.blocks());
-        self.map.downloads.exchange(line, online, self.ms)
+        let why = if self.vpn.blocks() { self.words.vpn_waits } else { self.words.no_network };
+        let net = updates::Net {
+            offline: (!online).then_some(why),
+            by_itself: self.rest.pref(Pref::LookForUpdates) == LOOKS,
+            early: self.rest.pref(Pref::EarlyVersions) != 0,
+        };
+        let new = self.updates.exchange(line, net, self.ms, self.words);
+        self.map.downloads.exchange(line, online, self.ms) | new
     }
 
     /// Call it while somebody waits for the memory that cutting out an area
@@ -1140,13 +1151,18 @@ forward!(rest: Device {
     &knows_time() -> bool;
     &version() -> &str;
     &started() -> u8;
-    &built(f: Feature) -> bool;
     &flag(f: Flag) -> bool;
     &level(l: Level) -> i32;
     act(a: Action);
     set_usb(u: UsbUse);
     &on_usb() -> bool;
-    = fn setting(&self, page: usize) -> Str<32> {
+    = fn built(&self, f: Feature) -> bool {
+        match f {
+            Feature::Pref(Pref::LookForUpdates | Pref::EarlyVersions) => self.updates.looks_online(),
+            f => self.rest.built(f),
+        }
+    }
+    fn setting(&self, page: usize) -> Str<32> {
         const SECURITY: usize = 5;
         const STORAGE: usize = 6;
         const VPN: usize = 13;
@@ -1287,6 +1303,12 @@ forward!(rest: Settings {
     fn update_state(&self) -> UpdateState {
         self.updates.state()
     }
+    fn update_notes(&self) -> &str {
+        self.updates.notes()
+    }
+    fn old_version(&self) -> Option<OldVersion> {
+        self.updates.old_version()
+    }
     fn card_use(&self) -> CardUse {
         let is_open = || self.music.track().is_some_and(|t| !t.paused) || self.reader.is_reading();
         self.care.state().unwrap_or_else(|| match self.card_held() {
@@ -1301,7 +1323,10 @@ forward!(rest: Settings {
             Request::EjectCard => self.leave_card(Goal::Eject),
             Request::FormatCard => self.leave_card(Goal::Format),
             Request::LookForUpdate => self.updates.look(),
-            Request::InstallUpdate(build) => self.install_update(build),
+            Request::InstallUpdate(build) => self.install_update(Some(build)),
+            Request::GoBack => self.install_update(None),
+            Request::LoadUpdate => self.updates.load(),
+            Request::StopUpdate => self.updates.stop(),
             r => self.rest.request(r),
         }
     }

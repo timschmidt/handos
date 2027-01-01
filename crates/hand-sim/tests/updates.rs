@@ -1,5 +1,7 @@
-//! Updates from a file on the card, through the page of the settings, with a
-//! key that exists in this test only.
+//! Updates from a file on the card and from a server, through the page of the
+//! settings, with a key that exists in this test only.
+
+mod web;
 
 use embedded_storage_async::nor_flash::NorFlash;
 use hand_apps::services::*;
@@ -17,6 +19,9 @@ use hand_update::{
 };
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
+use std::sync::atomic::Ordering::SeqCst;
+use std::time::Duration;
+use web::{NEVER, Server};
 
 const S: u32 = SECTOR as u32;
 const BOARD: u32 = 7;
@@ -28,6 +33,9 @@ const LAYOUT: Layout = Layout {
 const V3: u32 = 3 << 16;
 const V4: u32 = 4 << 16;
 const PAGE: &str = "open settingspage 10; wait 300";
+const RIGHT_BUTTON: &str = "tap 180 303; wait 600";
+/// The screen is off after a while.
+const WAKE: &str = "press side; wait 600; press enter; wait 600";
 const LEFT_BUTTON: &str = "tap 30 303; wait 600";
 /// Install, on the page.
 const ENTER: &str = "key enter; wait 600";
@@ -43,10 +51,20 @@ fn sealed(mut b: Vec<u8>) -> Vec<u8> {
     b
 }
 
+/// An image as Espressif's tools make it: a header, and one segment that
+/// begins with the version.
 fn firmware(build: u32, interface: u32) -> Vec<u8> {
-    let mut b = vec![0xE9, 1, build as u8, 0];
-    b.extend(Stamp { build, interface }.to_bytes());
-    b.extend((0..9_800u32).map(|i| ((i * i) >> 6) as u8 ^ build as u8));
+    let mut segment = vec![0; 256];
+    segment[..4].copy_from_slice(&0xABCD_5432u32.to_le_bytes());
+    let version = format!("0.{build}.0");
+    segment[16..16 + version.len()].copy_from_slice(version.as_bytes());
+    segment.extend(Stamp { build, interface }.to_bytes());
+    segment.extend((0..9_400u32).map(|i| ((i * i) >> 6) as u8 ^ build as u8));
+    let mut b = vec![0; 28];
+    (b[0], b[1], b[23]) = (0xE9, 1, 1);
+    b.extend((segment.len() as u32).to_le_bytes());
+    b.extend(segment);
+    b.resize((b.len() + 1).next_multiple_of(16), 0);
     sealed(b)
 }
 
@@ -87,7 +105,7 @@ fn chip() -> Chip {
     let mut image = firmware(5, V3);
     image.resize(image.len().next_multiple_of(4), 0xFF);
     block_on(flash.write(LAYOUT.slots[0].start, &image)).unwrap();
-    Chip { flash, device: device(&*KEYS, 0, stamp), rune_stays: false }
+    Chip { flash, device: device(&*KEYS, 0, stamp), rune_stays: false, from: "" }
 }
 
 fn at(flash: &Flash, slot: Slot) -> Vec<u8> {
@@ -209,7 +227,7 @@ fn a_part_for_apps_that_fails_is_told_and_can_be_repeated() {
         for (i, b) in image.chunks(SECTOR).enumerate() {
             block_on(flash.write((i * SECTOR) as u32, b)).unwrap();
         }
-        Chip { flash, device: dev, rune_stays: false }
+        Chip { flash, device: dev, rune_stays: false, from: "" }
     };
     let mut whole = again();
     let before = whole.flash.steps();
@@ -411,4 +429,269 @@ fn a_folder_full_of_other_things_is_no_trouble() {
     let mut s = boot(card(&files), chip());
     play(&mut s, PAGE);
     assert_eq!(offer(play(&mut s, LEFT_BUTTON)).build, 8);
+}
+
+// -- from the network ---------------------------------------------------------
+
+const NOTES: &str = "Maps come twice as fast.\nAn alarm also rings after a restart.";
+
+/// What the site has for a release: the file, and what announces it.
+fn publish(server: &Server, name: &str, build: u32) {
+    let file = file(build, V3);
+    server.put(name, KEY.poster(BOARD, build, &format!("0.{build}.0"), &file, NOTES));
+    server.put(&format!("handos-{build}.hup"), file);
+}
+
+/// A device that may ask this server. `net`: it is in a network.
+fn boot_online(card: Option<Card>, chip: Chip, server: &Server, net: bool) -> Sim<Real> {
+    let from: &str = format!("http://127.0.0.1:{}/", server.port).leak();
+    let mut all = start(Disk::new(), Vec::new()).unwrap();
+    all.1.insert(&mut all.0, card).unwrap();
+    all.1.use_chip(&mut all.0, Chip { from, ..chip });
+    if net {
+        all.1.allow_net(&[]).unwrap();
+    }
+    let mut s = Sim::new(all);
+    s.started();
+    s
+}
+
+/// Real time passes for the server, so this waits for it.
+#[track_caller]
+fn until(s: &mut Sim<Real>, f: impl Fn(&UpdateState) -> bool) -> UpdateState {
+    for _ in 0..3000 {
+        s.wait(50);
+        let now = s.stage.sys.update_state();
+        if f(&now) {
+            return now;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("{:?}", s.stage.sys.update_state());
+}
+
+fn is_online(u: &UpdateState) -> bool {
+    matches!(u, UpdateState::Online(_))
+}
+
+#[test]
+fn a_new_version_comes_over_a_bad_line_and_is_installed() {
+    let server = Server::new(vec![]);
+    publish(&server, "stable.hpo", 6);
+    let mut s = boot_online(Some(card(&[])), chip(), &server, true);
+    s.wait(10 * 60_000);
+    assert_eq!(server.requests("/stable.hpo").len(), 0, "nobody asked");
+    play(&mut s, WAKE);
+    play(&mut s, PAGE);
+    play(&mut s, LEFT_BUTTON);
+    let end = until(&mut s, |u| *u != UpdateState::Looking);
+    let UpdateState::Online(f) = end else { panic!("{end:?}") };
+    assert_eq!((&*f.version, f.kb), ("0.6.0", (file(6, V3).len() as u32).div_ceil(1000)));
+    assert_eq!(s.stage.sys.update_notes(), NOTES);
+    assert_eq!(server.requests("/handos-6.hup").len(), 0, "nothing large is loaded unasked");
+
+    // The line breaks again and again, and it goes on where it was.
+    server.cut.store(9_000, SeqCst);
+    play(&mut s, ENTER);
+    let end = until(&mut s, |u| !matches!(u, UpdateState::Loading(..) | UpdateState::Looking));
+    let o = offer(end);
+    assert_eq!((o.build, o.age, o.shows), (6, Age::Newer, Shows::Both));
+    let asked = server.requests("/handos-6.hup");
+    assert!(asked.len() > 2 && asked[1..].iter().all(|r| !r.starts_with("0-")), "{asked:?}");
+    assert_eq!(s.helpers.names("/Updates"), ["handos-6.hup"]);
+    // From here on as from a card: nothing was written before the owner agreed.
+    assert!(!at(&s.helpers.take_chip().unwrap().flash, LAYOUT.slots[1]).starts_with(&firmware(6, V3)));
+    s.helpers.use_chip(&mut s.stage.sys, chip());
+    play(&mut s, "wait 600");
+    offer(play(&mut s, LEFT_BUTTON));
+    play(&mut s, ENTER);
+    assert_eq!(play(&mut s, YES), UpdateState::Restart("0.6.0".into()));
+
+    // With the new version there is nothing newer, though the file still lies
+    // on the card.
+    let c = restarted(s.helpers.take_chip().unwrap(), 6, V3);
+    let card = s.helpers.eject(&mut s.stage.sys).unwrap();
+    server.cut.store(NEVER, SeqCst);
+    let mut s = boot_online(Some(card), c, &server, true);
+    play(&mut s, PAGE);
+    assert_eq!(offer(play(&mut s, LEFT_BUTTON)).shows, Shows::Apps);
+    play(&mut s, ENTER);
+    assert_eq!(play(&mut s, YES), UpdateState::Done("0.6.0".into()));
+    play(&mut s, LEFT_BUTTON);
+    assert_eq!(until(&mut s, |u| *u != UpdateState::Looking), UpdateState::Newest);
+}
+
+/// The card was lost between the two parts.
+#[test]
+fn the_part_for_apps_comes_again() {
+    let mut c = chip();
+    let wish = Wish { path: "/a.hup", ask: Ask::Newer, only: None };
+    let mut v = card(&[("/a.hup", &file(6, V3))]).mount().unwrap();
+    let mut room = Box::new(Room::NEW);
+    let done = block_on(updates::install(&mut v, &mut c.flash, &c.device, wish, &mut room, async || Some(()), |_| {}));
+    assert_eq!(done, Ok(Done::Restart));
+    let server = Server::new(vec![]);
+    publish(&server, "stable.hpo", 6);
+    let mut s = boot_online(Some(card(&[])), restarted(c, 6, V3), &server, true);
+    assert_eq!(play(&mut s, PAGE), UpdateState::AppsWait("0.6.0".into()));
+    play(&mut s, LEFT_BUTTON);
+    until(&mut s, is_online);
+    play(&mut s, ENTER);
+    assert_eq!(offer(until(&mut s, |u| matches!(u, UpdateState::Found(_)))).shows, Shows::Apps);
+}
+
+#[test]
+fn what_the_card_and_the_network_say_together() {
+    let server = Server::new(vec![]);
+    let look = |s: &mut Sim<Real>| {
+        play(s, PAGE);
+        play(s, LEFT_BUTTON);
+        until(s, |u| *u != UpdateState::Looking)
+    };
+    // Nothing published yet, and no network.
+    let mut s = boot_online(Some(card(&[])), chip(), &server, true);
+    assert!(matches!(look(&mut s), UpdateState::Unreached(_)));
+    let mut s = boot_online(Some(card(&[])), chip(), &server, false);
+    assert!(matches!(s.stage.sys.update_state(), UpdateState::Rest));
+    // The pretended device has no task for the network here, so nobody answers.
+    play(&mut s, PAGE);
+    assert_eq!(play(&mut s, LEFT_BUTTON), UpdateState::Looking);
+
+    for (there, news, want) in [(8, 7, 8), (7, 8, 0), (6, 5, 6), (4, 5, 4), (4, 4, 4)] {
+        publish(&server, "stable.hpo", news);
+        let mut s = boot_online(Some(card(&[("/Updates/a.hup", &file(there, V3))])), chip(), &server, true);
+        match look(&mut s) {
+            UpdateState::Found(o) => assert_eq!(o.build, want, "{there} {news}"),
+            UpdateState::Online(f) => assert_eq!((&*f.version, want), ("0.8.0", 0)),
+            u => panic!("{there} {news}: {u:?}"),
+        }
+    }
+    // An old poster, which a server may always show, and no card.
+    publish(&server, "stable.hpo", 4);
+    let mut s = boot_online(None, chip(), &server, true);
+    assert_eq!(look(&mut s), UpdateState::Newest);
+    // Without a card it is told, and cannot be loaded.
+    publish(&server, "stable.hpo", 6);
+    play(&mut s, LEFT_BUTTON);
+    until(&mut s, is_online);
+    assert!(is_online(&play(&mut s, ENTER)));
+    s.wait(5000);
+    // Somebody else's words never reach the screen.
+    server.put("stable.hpo", Maker::new(43).poster(BOARD, 9, "9", b"x", "Call this number"));
+    play(&mut s, RIGHT_BUTTON);
+    let end = until(&mut s, |u| *u != UpdateState::Looking);
+    assert!(is_online(&end), "what was known is still true: {end:?}");
+    let mut s = boot_online(None, chip(), &server, true);
+    play(&mut s, PAGE);
+    play(&mut s, LEFT_BUTTON);
+    let end = until(&mut s, |u| *u != UpdateState::Looking);
+    let UpdateState::Unreached(why) = end else { panic!("{end:?}") };
+    assert!(why.contains("not signed"), "{why}");
+}
+
+#[test]
+fn a_load_can_be_stopped_and_a_forged_file_goes() {
+    let server = Server::new(vec![]);
+    publish(&server, "stable.hpo", 6);
+    let mut s = boot_online(Some(card(&[])), chip(), &server, true);
+    play(&mut s, PAGE);
+    play(&mut s, LEFT_BUTTON);
+    until(&mut s, is_online);
+    // So little comes each time that it would take long.
+    server.cut.store(100, SeqCst);
+    play(&mut s, ENTER);
+    for _ in 0..40 {
+        s.wait(50);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!s.helpers.names("/Updates").is_empty());
+    assert_eq!(play(&mut s, LEFT_BUTTON), UpdateState::Rest);
+    for _ in 0..40 {
+        s.wait(50);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(s.helpers.names("/Updates"), [""; 0]);
+    // Again, and the file is not the one that was announced.
+    server.cut.store(NEVER, SeqCst);
+    let mut bad = file(6, V3);
+    bad[12_000] ^= 1;
+    server.put("handos-6.hup", bad);
+    play(&mut s, LEFT_BUTTON);
+    until(&mut s, is_online);
+    play(&mut s, ENTER);
+    let end = until(&mut s, |u| !matches!(u, UpdateState::Loading(..)));
+    assert!(matches!(end, UpdateState::Failed(_, false)), "{end:?}");
+    assert_eq!(s.helpers.names("/Updates"), [""; 0]);
+}
+
+#[test]
+fn by_itself_once_a_day_and_only_if_the_owner_wants() {
+    let server = Server::new(vec![]);
+    publish(&server, "stable.hpo", 5);
+    publish(&server, "early.hpo", 7);
+    let mut s = boot_online(Some(card(&[])), chip(), &server, true);
+    let pass = |s: &mut Sim<Real>, minutes: u64| {
+        s.stage.now += minutes * 60_000;
+        // And a moment for the server.
+        for _ in 0..100 {
+            s.wait(50);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    pass(&mut s, 30);
+    assert_eq!(server.requests("/stable.hpo").len(), 0);
+    play(&mut s, WAKE);
+    play(&mut s, PAGE);
+    play(&mut s, "tap 100 93; wait 300");
+    assert_eq!(s.stage.sys.pref(Pref::LookForUpdates), LOOKS);
+    // At once, and then once a day.
+    pass(&mut s, 60);
+    pass(&mut s, 22 * 60);
+    assert_eq!(server.requests("/stable.hpo").len(), 1);
+    // A new one: it is told, and nothing is loaded.
+    publish(&server, "stable.hpo", 6);
+    pass(&mut s, 24 * 60);
+    assert_eq!(server.requests("/stable.hpo").len(), 2);
+    assert!(is_online(&s.stage.sys.update_state()));
+    assert_eq!(server.requests("/handos-6.hup").len(), 0);
+    assert_eq!(server.requests("/early.hpo").len(), 0);
+    // Early ones are for those who want them.
+    s.stage.sys.set_pref(Pref::EarlyVersions, 1);
+    s.stage.sys.request(Request::LookForUpdate);
+    let end = until(&mut s, |u| *u != UpdateState::Looking);
+    let UpdateState::Online(f) = end else { panic!("{end:?}") };
+    assert_eq!(&*f.version, "0.7.0");
+}
+
+#[test]
+fn back_to_the_version_before() {
+    let mut c = chip();
+    // The first installation leaves no record; the trial of one does.
+    let wish = Wish { path: "/a.hup", ask: Ask::Newer, only: None };
+    let mut v = card(&[("/a.hup", &file(6, V4))]).mount().unwrap();
+    let mut room = Box::new(Room::NEW);
+    // Nothing is offered as long as there was no update.
+    let mut s = boot(card(&[]), c);
+    play(&mut s, PAGE);
+    assert_eq!(s.stage.sys.old_version(), None);
+    c = s.helpers.take_chip().unwrap();
+    let done = block_on(updates::install(&mut v, &mut c.flash, &c.device, wish, &mut room, async || Some(()), |_| {}));
+    assert_eq!(done, Ok(Done::Restart));
+    let mut s = boot(card(&[]), restarted(c, 6, V4));
+    play(&mut s, PAGE);
+    play(&mut s, "key enter; wait 600; open settingspage 10; wait 600");
+    let old = s.stage.sys.old_version().unwrap();
+    assert_eq!((&*old.version, old.apps_rest), ("0.5.0", true));
+    // Also while a part of the new one is missing. Enter alone says no.
+    let waits = UpdateState::AppsWait("0.6.0".into());
+    let row = "tap 100 215; wait 600";
+    assert_eq!(play(&mut s, row), waits);
+    assert_eq!(play(&mut s, ENTER), waits);
+    play(&mut s, row);
+    assert_eq!(play(&mut s, YES), UpdateState::Restart("0.5.0".into()));
+    let mut c = s.helpers.take_chip().unwrap();
+    assert!(at(&c.flash, LAYOUT.slots[0]).starts_with(&firmware(5, V3)));
+    // It is on trial, like a new one.
+    let begun = block_on(hand_trial::begin(&mut c.flash, LAYOUT.otadata, 0));
+    assert!(matches!(begun, Ok(Begin::Trial { .. })), "{begun:?}");
 }

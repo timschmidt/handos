@@ -1786,6 +1786,7 @@ version = "0.1.0"
 dependencies = [
  "hand-update",
  "proptest",
+ "sha2",
 ]
 
 [[package]]
