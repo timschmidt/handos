@@ -162,6 +162,7 @@ strings! {
     wifi_off: &'static str = "Wi-Fi is off",
     wifi_off_why: &'static str = "Switched on, it only listens\nuntil a network is joined.",
     wifi_off_plane: &'static str = "Aeroplane mode keeps it off.",
+    off_saver_why: &'static str = "The battery saver keeps it off,\nuntil you switch it on here.",
     looking_for_networks: &'static str = "Looking for networks…",
     no_networks: &'static str = "No networks found",
     no_networks_why: &'static str = "It goes on looking\nwhile this page is open.",
@@ -334,6 +335,10 @@ strings! {
         ["Charge it now", "Everything is stored."],
     ],
     off_to_save: &'static str = "Off to save battery",
+    off_in_plane: &'static str = "Off in aeroplane mode",
+    // On a tile of the quick panel.
+    plane_short: &'static str = "Aeroplane",
+    saver_short: &'static str = "Saver",
     only_listens: &'static str = "Only listens",
     saver: &'static str = "Battery saver",
     saver_note: &'static str = "Radios off. By itself at 15 %",

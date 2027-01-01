@@ -10,6 +10,8 @@ use hand_apps::services::*;
 use hand_apps::strings::EN;
 use hand_settings::{Nor, Store};
 use hand_sim::flash::Failed;
+use hand_system::bare::Source;
+use hand_system::drift::Told;
 use hand_system::saver::Charge;
 use hand_ui::{Key, Point};
 
@@ -140,6 +142,30 @@ fn aeroplane_mode_forgets_no_radio() {
     assert_eq!(u.stage.sys.radio(Radio::Wifi).on, Some(false));
     u.stage.sys.set_flag(Flag::Aeroplane, false);
     assert_eq!(u.stage.sys.radio(Radio::Wifi).on, Some(true));
+}
+
+/// What was learned about the clock is there after a restart, and is written
+/// down once for each measure.
+#[test]
+fn how_the_clock_goes_is_kept() {
+    const DAY: u64 = 86_400_000_000;
+    let p = Parts::new();
+    let mut u = Unit::start(&p, None);
+    u.wait(5000);
+    for day in 0..3 {
+        // Two seconds slow in a day.
+        let utc = NOW * 1_000_000 + (day * (DAY + 2_000_000)) as i64;
+        u.stage.sys.rest.drift.heard(Told { utc, at: day * DAY, doubt: 1000, by: Source::Gps });
+        if u.stage.sys.rest.drift.take_learned() {
+            u.stage.sys.has_learned();
+        }
+        let before = u.traffic.get().writes;
+        u.wait(5000);
+        assert_eq!(u.traffic.get().writes > before, day > 0, "day {day}");
+    }
+    let rate = u.stage.sys.rest.drift.rate();
+    assert_eq!(rate, 2314);
+    assert_eq!(Unit::start(&p, None).stage.sys.rest.drift.rate(), rate);
 }
 
 /// A device that ran empty has a full battery after a night at the charger.

@@ -210,6 +210,11 @@ pub trait Device {
     /// Start-up progress in percent.
     fn started(&self) -> u8;
     fn has(&self, p: Part) -> bool;
+    /// How the clock goes, as it is kept: for the settings only.
+    fn drift(&self) -> Option<[u8; 4]> {
+        None
+    }
+    fn set_drift(&mut self, _: [u8; 4]) {}
     /// Whether anything happens when this is used.
     fn built(&self, _: Feature) -> bool {
         true

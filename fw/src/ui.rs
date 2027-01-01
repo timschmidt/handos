@@ -734,6 +734,9 @@ fn handle(shell: &mut Shell, sys: &mut System, e: Event, since: &mut Option<Inst
         }
         What::Live => {
             let time = live::apply(&mut sys.rest);
+            if sys.rest.drift.take_learned() {
+                sys.has_learned();
+            }
             #[cfg(feature = "doze")]
             crate::doze::came(crate::doze::Round::Interface);
             if let Some((now, set)) = live::shown() {

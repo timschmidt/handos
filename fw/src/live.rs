@@ -38,6 +38,7 @@ use hand_net::sntp::Time;
 use hand_system::{
     bare::{Bare, ClockNews, Source},
     clock::{Reading, Trust, Verdict},
+    drift::{Drift, Told},
     map::Map,
     saver::Charge,
 };
@@ -52,6 +53,8 @@ struct Live {
     trust: Trust,
     /// When it was set, in seconds since 1970.
     set: i64,
+    /// How it goes, see [`Drift`].
+    rate: i16,
     /// The receiver is on for the time; and when it last found none.
     looking: bool,
     tried: Option<Instant>,
@@ -65,6 +68,7 @@ static LIVE: Mutex<Cs, Cell<Live>> = Mutex::new(Cell::new(Live {
     clock: None,
     trust: Trust::NEW,
     set: 0,
+    rate: 0,
     looking: false,
     tried: None,
 }));
@@ -105,11 +109,17 @@ fn has_supply() -> bool {
 
 /// Seconds since 1970, UTC. `None` until a source has told.
 pub fn unix() -> Option<i64> {
-    LIVE.lock(Cell::get).clock.map(|c| unix_us(c).div_euclid(1_000_000))
+    now_us().map(|us| us.div_euclid(1_000_000))
 }
 
-fn unix_us(c: ClockSample) -> i64 {
-    c.utc.unix_ns / 1000 + Instant::now().as_micros() as i64 - c.at_us as i64
+fn now_us() -> Option<i64> {
+    let l = LIVE.lock(Cell::get);
+    l.clock.map(|c| unix_us(c, l.rate))
+}
+
+fn unix_us(c: ClockSample, rate: i16) -> i64 {
+    let now = Instant::now().as_micros();
+    c.utc.unix_ns / 1000 + now as i64 - c.at_us as i64 + Drift::adds(rate, now.saturating_sub(c.at_us))
 }
 
 /// A crystal is wrong by up to 50 millionths. In light sleep an oscillator
@@ -141,7 +151,7 @@ const EARLIEST: i64 = match i64::from_str_radix(env!("HANDOS_DAY"), 10) {
 fn set(trust: Trust, c: ClockSample) {
     #[cfg(feature = "doze")]
     doze::ROUGH.store(false, Ordering::Relaxed);
-    change(|l| (l.clock, l.trust, l.set) = (Some(c), trust, unix_us(c) / 1_000_000));
+    change(|l| (l.clock, l.trust, l.set) = (Some(c), trust, unix_us(c, l.rate) / 1_000_000));
     carry();
     // The receiver may be looking in vain meanwhile.
     GPS_CLOCK.signal(());
@@ -181,7 +191,7 @@ fn sum(words: &[u32]) -> u32 {
 pub fn carry() {
     let l = LIVE.lock(Cell::get);
     let Some(c) = l.clock else { return };
-    let (now, t) = (unix_us(c), ticks());
+    let (now, t) = (unix_us(c, l.rate), ticks());
     let mut w = [
         CARRIED,
         l.trust.to_word(),
@@ -217,7 +227,7 @@ pub fn start() {
     };
     let trust = Trust::of_word(trust);
     // What the owner has set is theirs.
-    if trust.by != Source::Hand && unix_us(clock) < EARLIEST * 1_000_000 {
+    if trust.by != Source::Hand && unix_us(clock, 0) < EARLIEST * 1_000_000 {
         return println!("hand_time carried over from before the build: left out");
     }
     change(|l| (l.clock, l.trust, l.set) = (Some(clock), trust, was_set.into()));
@@ -229,8 +239,7 @@ pub fn start() {
 /// asks again then.
 pub fn until(at: i64) -> Instant {
     let now = Instant::now();
-    let here = |c: ClockSample| c.utc.unix_ns / 1000 + now.as_micros() as i64 - c.at_us as i64;
-    let us = at.saturating_mul(1_000_000) - LIVE.lock(Cell::get).clock.map_or(0, here);
+    let us = at.saturating_mul(1_000_000) - now_us().unwrap_or(0);
     // A day is far enough: the interface asks again long before.
     now + Duration::from_micros(if us > 0 { us.min(86_400_000_000) as u64 } else { 1_000_000 })
 }
@@ -251,7 +260,7 @@ pub fn choose_time(other: bool) {
     let ahead = trust.answer(other);
     let Some(c) = l.clock else { return };
     if let Some(ahead) = ahead {
-        let ns = unix_us(c).saturating_add(ahead.saturating_mul(1_000_000)).saturating_mul(1000);
+        let ns = unix_us(c, l.rate).saturating_add(ahead.saturating_mul(1_000_000)).saturating_mul(1000);
         let at_us = Instant::now().as_micros();
         set(trust, ClockSample { utc: Utc { unix_ns: ns }, at_us, uncertainty_ns: 60_000_000_000 });
     } else {
@@ -287,7 +296,7 @@ pub fn wants_network_time() -> bool {
 pub fn set_network_time(t: &Time) -> Verdict {
     let l = LIVE.lock(Cell::get);
     let secs = |us: u64| us.div_ceil(1_000_000);
-    let clock = l.clock.map(|c| Reading { at: unix_us(c).div_euclid(1_000_000), doubt: secs(doubt(c)) });
+    let clock = l.clock.map(|c| Reading { at: unix_us(c, l.rate).div_euclid(1_000_000), doubt: secs(doubt(c)) });
     let told = Reading { at: (t.now() / 1_000_000) as i64, doubt: secs(t.doubt_now()) };
     let mut trust = l.trust;
     let verdict = trust.network(clock, told, EARLIEST);
@@ -331,6 +340,17 @@ pub fn apply(sys: &mut Bare) -> bool {
         looking: live.looking,
         tried: live.tried.map(|t| mins(t.elapsed().as_secs() as i64)),
     };
+    if let Some(c) = live.clock {
+        let (utc, at, doubt) = (c.utc.unix_ns / 1000, c.at_us, c.uncertainty_ns / 1000);
+        sys.drift.heard(Told { utc, at, doubt, by: live.trust.by });
+    }
+    // Also what was kept over the restart.
+    let rate = sys.drift.rate();
+    if rate != live.rate {
+        println!("hand_time goes wrong by {rate} hundredths of a millionth, which is put right");
+        // That comes with a new time, so nothing has gone by at the old rate.
+        change(|l| l.rate = rate);
+    }
     let same = core::mem::replace(&mut sys.now, now) == now;
     core::mem::replace(&mut sys.clock, news) != news || !same
 }
@@ -339,7 +359,7 @@ pub fn apply(sys: &mut Bare) -> bool {
 /// was set.
 pub fn shown() -> Option<(i64, i64)> {
     let l = LIVE.lock(Cell::get);
-    l.clock.map(|c| (unix_us(c), l.set))
+    l.clock.map(|c| (unix_us(c, l.rate), l.set))
 }
 
 /// The clock went by a slow oscillator in sleep, whose length of a tick is
@@ -366,8 +386,8 @@ pub fn percent() -> Option<u8> {
 pub async fn minutes() {
     let mut told = Instant::now();
     loop {
-        match LIVE.lock(Cell::get).clock {
-            Some(c) => Timer::after_micros(hand_system::doze::to_minute(unix_us(c))).await,
+        match now_us() {
+            Some(us) => Timer::after_micros(hand_system::doze::to_minute(us)).await,
             None => {
                 crate::awake::round(5_000).await;
                 #[cfg(feature = "doze")]
@@ -663,7 +683,7 @@ fn receiver_due(l: &Live) -> Option<Instant> {
     // Servers that contradict the clock are a reason to look at once.
     let sure = l.trust.by != Source::Hand && !l.trust.doubts();
     let Some(c) = l.clock.filter(|_| sure) else { return Some(Instant::MIN) };
-    let age = u64::try_from(unix_us(c) / 1_000_000 - l.set).unwrap_or(0);
+    let age = u64::try_from(unix_us(c, l.rate) / 1_000_000 - l.set).unwrap_or(0);
     Some(Instant::now() + Duration::from_secs(DAY.saturating_sub(age)))
 }
 
@@ -733,9 +753,11 @@ pub async fn gps(uart: Uart<'static, Async>, mut supply: Output<'static>, mut pu
         // without. The owner may be wrong by more than a minute, and so may be a
         // clock that servers contradict.
         let sure = |l: &Live| l.trust.by != Source::Hand && !l.trust.doubts();
-        if let Some(c) = LIVE.lock(|l| Some(l.get()).filter(sure).and_then(|l| l.clock)) {
+        if let Some((c, us)) =
+            LIVE.lock(|l| Some(l.get()).filter(sure).and_then(|l| Some((l.clock?, unix_us(l.clock?, l.rate)))))
+        {
             let doubt_ms = u32::try_from(doubt(c) / 1000).unwrap_or(u32::MAX);
-            if let Some(m) = assist::time(unix_us(c) / 1000, doubt_ms, &mut [0; 32]) {
+            if let Some(m) = assist::time(us / 1000, doubt_ms, &mut [0; 32]) {
                 _ = gps.send(m).await;
             }
         }

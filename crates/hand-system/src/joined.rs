@@ -896,6 +896,11 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         }
     }
 
+    /// Something to be kept was learned outside.
+    pub fn has_learned(&mut self) {
+        self.setting_changed();
+    }
+
     pub(crate) fn setting_changed(&mut self) {
         self.kept.settings_since = Some(self.ms);
     }
@@ -1197,6 +1202,8 @@ forward!(rest: Device {
     &knows_time() -> bool;
     &version() -> &str;
     &started() -> u8;
+    &drift() -> Option<[u8; 4]>;
+    set_drift(kept: [u8; 4]);
     &built(f: Feature) -> bool;
     &flag(f: Flag) -> bool;
     &level(l: Level) -> i32;

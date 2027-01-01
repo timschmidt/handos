@@ -393,7 +393,7 @@ fn settings_arrive_or_an_error_does() {
     assert!(set.iter().all(|(key, value)| key >> 28 == 2 || key >> 28 == 1 && *value < 2));
 
     // The orbits come in a frame of their own, and nowhere but into its RAM.
-    block_on(gps.send(config::orbits_ahead(&mut [0; 17]))).unwrap();
+    block_on(gps.send(hand_board::gps::config::orbits_ahead(&mut [0; 17]))).unwrap();
     assert_eq!(uart.0.borrow().settings, [(0x1023_0001, 1)]);
     block_on(gps.receive(|m| assert!(matches!(m, Message::Answer { accepted: true, .. })))).unwrap();
 

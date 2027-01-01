@@ -108,6 +108,8 @@ const TAPE: u16 = 0x901;
 const TESTED: u16 = 0x902;
 /// What too many wrong tries have erased, until the owner has seen it.
 const ERASED: u16 = 0x903;
+/// How the clock goes.
+const DRIFT: u16 = 0x904;
 /// The longest value.
 const LONG: usize = 512;
 
@@ -202,6 +204,9 @@ impl<F: NorFlash> Settings<F> {
         }
         if let Some(b) = d.get(TESTED, &mut buf) {
             read_tested(b, sys);
+        }
+        if let Some(Ok(b)) = d.get(DRIFT, &mut buf).map(TryInto::try_into) {
+            sys.set_drift(b);
         }
     }
 
@@ -310,7 +315,7 @@ impl Loss {
 }
 
 /// Every value has a number here, for steps.
-const VALUES: usize = Pref::COUNT + LEVELS.len() + FLAGS.len() + Radio::ALL.len() + 1 + Wakes::MOST + 4;
+const VALUES: usize = Pref::COUNT + LEVELS.len() + FLAGS.len() + Radio::ALL.len() + 1 + Wakes::MOST + 5;
 
 /// Value `i` with its key, if it is one to be kept. Without a value there is
 /// none any more.
@@ -354,6 +359,13 @@ fn value<'b>(sys: &impl Rest, mut i: usize, out: &'b mut [u8; LONG]) -> Option<(
         1 => return Some((CALC, Some(write_calc(sys, out)))),
         2 => return Some((TAPE, write_tape(sys, out))),
         3 => return Some((TESTED, write_tested(&sys.tested(), out))),
+        4 => {
+            let kept = sys.drift().map(|d| {
+                out[..d.len()].copy_from_slice(&d);
+                &out[..d.len()]
+            });
+            return Some((DRIFT, kept));
+        }
         _ => {}
     }
     let mut end = 0;

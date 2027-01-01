@@ -7,6 +7,7 @@
 //! [`Bare`] is for the device, and has nowhere to keep any.
 
 use crate::doze::{Reasons, Why};
+use crate::drift::Drift;
 use crate::motion::Motion;
 use crate::saver::Saver;
 use hand_apps::Id;
@@ -81,6 +82,7 @@ pub struct Bare {
     /// It is switched on, and its chip does not work.
     pub mesh_fails: bool,
     /// What keeps the processor awake; `None`: nobody can tell.
+    pub drift: Drift,
     pub awake: Option<Reasons>,
     /// The name of the model, as far as it is known.
     pub model: &'static str,
@@ -150,6 +152,7 @@ impl Bare {
             radios: [None; Radio::ALL.len()],
             mesh_sends: false,
             mesh_fails: false,
+            drift: Drift::default(),
             awake: None,
             model: "T-Deck Pro",
             parts: [None; PARTS],
@@ -243,6 +246,12 @@ impl Device for Bare {
     }
     fn started(&self) -> u8 {
         self.started
+    }
+    fn drift(&self) -> Option<[u8; 4]> {
+        self.drift.write()
+    }
+    fn set_drift(&mut self, kept: [u8; 4]) {
+        self.drift.read(kept);
     }
     /// The card is [`Folder`](crate::folder::Folder)'s.
     fn has(&self, p: Part) -> bool {
@@ -404,15 +413,24 @@ impl Radios for Bare {
         };
         // Switched off, it still helps the clock.
         let for_time = r == Radio::Gps && on == Some(false) && self.clock.looking;
-        let saved = self.saver.hushed[r as usize] && self.radios[r as usize] == Some(true);
-        let detail = match (for_time, saved) {
-            (true, _) => self.words.gps_for_time,
-            (_, true) => self.words.off_to_save,
+        // Who keeps it off although the owner wants it.
+        let wanted = self.radios[r as usize] == Some(true);
+        let plane = wanted && r != Radio::Gps && self.flag(Flag::Aeroplane);
+        let saved = wanted && self.saver.hushed[r as usize];
+        let detail = match () {
+            () if for_time => self.words.gps_for_time,
+            () if plane => self.words.off_in_plane,
+            () if saved => self.words.off_to_save,
             _ if r == Radio::Mesh && on == Some(true) && self.mesh_fails => self.words.chip_silent,
             _ if r == Radio::Mesh && on == Some(true) && !self.mesh_sends => self.words.only_listens,
             _ => word,
         };
-        RadioState { on, short: word.into(), detail: detail.into() }
+        let short = match () {
+            () if plane => self.words.plane_short,
+            () if saved => self.words.saver_short,
+            () => word,
+        };
+        RadioState { on, short: short.into(), detail: detail.into() }
     }
     fn set_radio(&mut self, r: Radio, on: bool) {
         if let Some(r) = &mut self.radios[r as usize] {

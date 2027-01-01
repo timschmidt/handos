@@ -35,6 +35,17 @@ pub(super) fn set_radio(cx: &mut Cx<'_>, r: Radio, on: bool) {
     cx.sys.set_radio(r, on);
 }
 
+/// Why a radio is off, below the word that it is: `own` if its owner has
+/// switched it off.
+pub(super) fn why_off(cx: &Cx<'_>, r: Radio, own: &'static str) -> &'static str {
+    let s = cx.s;
+    match &*cx.sys.radio(r).detail {
+        _ if cx.sys.flag(Flag::Aeroplane) => s.wifi_off_plane,
+        d if d == s.off_to_save => s.off_saver_why,
+        _ => own,
+    }
+}
+
 #[derive(Default)]
 pub struct Radios;
 
@@ -158,8 +169,7 @@ impl Screen for Wifi {
         if count == 0 && st.on.is_some() {
             let s = cx.s;
             let (head, why) = match on {
-                false if cx.sys.flag(Flag::Aeroplane) => (s.wifi_off, s.wifi_off_plane),
-                false => (s.wifi_off, s.wifi_off_why),
+                false => (s.wifi_off, why_off(cx, Radio::Wifi, s.wifi_off_why)),
                 true if cx.sys.networks_known() => (s.no_networks, s.no_networks_why),
                 true => (s.looking_for_networks, ""),
             };
