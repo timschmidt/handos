@@ -44,6 +44,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - **History** and **In use** on the page of the battery, and the parts **Vibration** and **USB** of the **Hardware test**: tried in the simulator only
 - whether the GPS finds its place sooner by what it has reckoned itself, and whether the clock goes better once it has measured how wrong it goes
 - recording a track, and your position on a map
+- [files, recordings and messages for Rune apps](rune.md#files-recordings-and-messages): tried in the simulator only
 - **Test network** on the page **Wi-Fi**: it has not met a hotel's network yet
 - in maps: what is near by its kind, the grids UTM and MGRS, the map for walks, and a GPX file from Files
 - the map from the Internet: it was seen in the simulator, with a server on the same computer
