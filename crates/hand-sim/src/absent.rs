@@ -5,6 +5,7 @@ use crate::card::Card;
 use crate::flash::Flash;
 use crate::machine::{Outside, Real};
 use hand_fs::Volume;
+use hand_system::map::{Easel, Painter};
 use hand_system::sync::Session;
 use std::io;
 
@@ -33,6 +34,9 @@ impl Fetcher {
         match *self {}
     }
     pub fn new_card(&mut self) {
+        match *self {}
+    }
+    pub fn develop(&self, _: &Painter, _: &mut Easel) -> bool {
         match *self {}
     }
     pub fn carry(&mut self, _: &mut Real<impl Outside>, _: Option<&mut Volume<'static, Card>>) -> bool {

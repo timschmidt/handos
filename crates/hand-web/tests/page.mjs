@@ -515,7 +515,7 @@ try {
     let n = 0;
     for (const app of ['contacts', 'settings', 'calendar', 'launcher']) {
       await os(`script('open ${app}')`);
-      for (let i = 0; i < 6; i++) { await sleep(30); n = Math.max(n, await colours()); }
+      for (let i = 0; i < 50; i++) { await sleep(25); n = Math.max(n, await colours()); }
     }
     return n;
   };

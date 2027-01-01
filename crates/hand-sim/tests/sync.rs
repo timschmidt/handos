@@ -5,8 +5,8 @@ mod usb;
 
 use hand_apps::Id;
 use hand_apps::services::{
-    Agenda, Computers as _, Drawer, Field, LockStyle, Moment, Notes as _, Pairing, Pictures as _, Record, Records as _,
-    Trash as _, Vault as _, Wants,
+    Agenda, Computers as _, Drawer, Field, LockStyle, Maps as _, Moment, Notes as _, Pairing, Pictures as _, Record,
+    Records as _, Trash as _, Vault as _, Wants,
 };
 use hand_sim::card::Card;
 use hand_sim::machine::{Disk, Real, Sim, start_with_sync};
@@ -634,6 +634,17 @@ fn files_come_onto_the_card() {
     d.answer(YES);
     assert_eq!(d.until_over(r).0, 0);
     d.until("the new picture", |s| s.stage.sys.pictures() == before + 1);
+
+    // So does Maps, without anybody taking the card out for it.
+    d.s.stage.open(Id::Maps, 0);
+    d.s.wait(500);
+    assert!(d.s.stage.sys.area(0).is_none());
+    let file = d.dir.join("ferrow.hmap");
+    std::fs::write(&file, hand_sim::village::build()).unwrap();
+    let r = d.run(&["put", file.to_str().unwrap(), "--to", "/Maps"], "");
+    d.answer(YES);
+    assert_eq!(d.until_over(r).0, 0);
+    d.until("the new map", |s| s.stage.sys.area(0).is_some());
 }
 
 #[test]

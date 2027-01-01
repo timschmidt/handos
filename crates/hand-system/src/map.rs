@@ -203,7 +203,7 @@ impl label::Font for MapFont {
 }
 
 /// What a map file says about itself.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Info {
     header: Header,
     file: FileName,
@@ -213,7 +213,7 @@ struct Info {
 }
 
 /// All map files; both halves have one.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Catalog([Option<Info>; MAPS]);
 
 impl Catalog {
@@ -769,6 +769,8 @@ pub struct Wishes {
 pub struct Map<'m> {
     cache: RefCell<Cache<'m>>,
     maps: Catalog,
+    /// The pictures are of another card than the one that is in now.
+    is_stale: bool,
     search: RefCell<Search>,
     place: Option<(World, u8)>,
     fix: Option<Fix>,
@@ -794,6 +796,7 @@ impl<'m> Map<'m> {
         Self {
             cache: RefCell::new(cache),
             maps: Catalog::default(),
+            is_stale: false,
             search: RefCell::new(Search { what: Str::new(), done: true, found: [None; FOUND] }),
             place: None,
             fix: None,
@@ -860,7 +863,13 @@ impl<'m> Map<'m> {
 
     /// Takes the maps that [`Painter::open`] has found.
     pub fn set_catalog(&mut self, maps: Catalog) {
+        if !core::mem::take(&mut self.is_stale) && maps == self.maps {
+            return;
+        }
         self.maps = maps;
+        // What was not found before may be there now.
+        let s = self.search.get_mut();
+        s.done &= s.what.is_empty();
         let c = self.cache.get_mut();
         c.slots = [None; PICTURES];
         if self.place.is_none() {
@@ -990,6 +999,13 @@ impl<'m> Map<'m> {
         self.downloads.set_card(there);
         self.online.set_card(there);
         self.walks.set_card(there);
+        self.is_stale = true;
+        self.wishes.look = true;
+    }
+
+    /// Somebody else has changed files on the card, perhaps maps.
+    pub(crate) fn look_again(&mut self) {
+        self.walks.read_again();
         self.wishes.look = true;
     }
 

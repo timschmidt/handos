@@ -516,7 +516,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
         self.reader.look_again();
         self.gallery.look_again();
         self.dictaphone.look_again();
-        self.map.walks.read_again();
+        self.map.look_again();
     }
 
     /// The screen that the owner sees, whenever it may be another one. Its work

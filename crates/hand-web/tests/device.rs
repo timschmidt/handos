@@ -112,6 +112,9 @@ fn what_a_browser_cannot_do_is_not_offered() {
             assert!(!v.said.contains(w), "{page} offers {w}: {}", v.said);
         }
     }
+    for p in [Pref::OnlineMap, Pref::LookForUpdates] {
+        assert!(!v.d.sim().stage.sys.built(Feature::Pref(p)), "{p:?}");
+    }
     // Nor by a file on the card: a `.conf` is only a text here.
     for id in [Id::Vpn, Id::VpnEdit, Id::VpnFiles, Id::VpnOpened] {
         assert!(!v.d.sim().stage.sys.built(Feature::App(id)), "{id:?}");
@@ -199,25 +202,19 @@ fn ghosts_are_for_those_who_want_them() {
         assert!(v.d.run(v.ms + 1) || on, "the page has to paint anew");
         for page in ["tasks", "contacts", "maps", "settings", "calendar"] {
             script::run(v.d.sim(), &format!("open {page}"), 1).unwrap();
-            for _ in 0..12 {
-                v.go(16);
+            // A script is ahead of the page, which shows its picture only then.
+            for _ in 0..40 {
+                v.go(48);
                 let n = colours(&v).len();
                 if on { most = most.max(n) } else { clean &= n == 2 }
             }
         }
     }
     assert!(most > 2 && clean, "{most} {clean}");
-    v.go(2000);
+    v.go(4000);
     let (mut seen, drawn) = (vec![0; 240 * 320 * 4], v.d.drawn());
     v.d.paint(&mut seen);
-    let wrong: Vec<_> = seen
-        .chunks(4)
-        .zip(hand_sim::pixels(&drawn))
-        .enumerate()
-        .filter(|(_, (p, w))| (p[0] > 132) != *w)
-        .map(|(i, _)| (i % 240, i / 240))
-        .collect();
-    assert!(wrong.is_empty(), "{} {:?}", wrong.len(), &wrong[..wrong.len().min(8)]);
+    assert!(seen.chunks(4).zip(hand_sim::pixels(&drawn)).all(|(p, w)| (p[0] > 132) == w));
 }
 
 #[test]
