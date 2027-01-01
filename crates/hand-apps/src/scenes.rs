@@ -50,7 +50,7 @@ If the wind turns to the west, do not wait for the evening: the ladder ices over
 Bring back the rope, the small stove and my blue cup, please. And write when you are down again, however late it is.";
 
 /// Every scene, by the name of its picture in `design/screens`.
-pub static SCENES: [(&str, Scene); 252] = [
+pub static SCENES: [(&str, Scene); 253] = [
     ("01-boot", |_| {}),
     ("02-launcher", |s| {
         s.home();
@@ -513,6 +513,12 @@ pub static SCENES: [(&str, Scene); 252] = [
         s.open(Id::MapPlaces, 1);
     }),
     ("44d-map-track", |s| s.open(Id::TrackShow, 0)),
+    ("44e-map-file", |s| {
+        s.open(Id::Files, 0);
+        // "ridge walk.gpx"
+        s.keys(&[Key::Down; 4]);
+        s.keys(&[Key::Enter]);
+    }),
     ("50-terminal", Stage::terminal),
     ("51-terminal-wide", |s| {
         s.terminal();

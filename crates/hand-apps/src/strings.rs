@@ -785,6 +785,23 @@ strings! {
     // Above `update_where`, where it can ask the network too.
     online: &'static str = "Online…",
     // To switch it on, and off.
+    // What the map becomes: for walks, and back.
+    map_looks: [&'static str; 2] = ["Map for walks", "Map for streets"],
+    coordinates: &'static str = "Coordinates…",
+    // In the order of the setting.
+    coordinate_kinds: [&'static str; 3] = ["Degrees", "UTM", "MGRS"],
+    // What maps have near here without a name. The first are the words that
+    // somebody may type for it, with a space between, the second what it is.
+    near_kinds: [[&'static str; 2]; 8] = [
+        ["drinking water fountain tap", "Drinking water"],
+        ["toilets restroom", "Toilet"],
+        ["hospital pharmacy doctor clinic health", "Health"],
+        ["hotel hostel camping lodging hut", "Lodging"],
+        ["food restaurant cafe pub bar", "Food"],
+        ["shop store", "Shop"],
+        ["station train", "Station"],
+        ["peak summit", "Peak"],
+    ],
     online_map: [&'static str; 2] = ["Map from Internet…", "No map from Internet"],
     online_map_head: &'static str = "Map from the Internet?",
     online_map_ask: &'static str = "Where no map is on the card, openstreetmap.org sends one while you look. It sees your internet address and which places you look at.",
@@ -1145,6 +1162,8 @@ strings! {
     track_waits: &'static str = "A track waits for a card",
     track_failed: &'static str = "Not written yet. It is tried again.",
     track_deleted: &'static str = "Track deleted",
+    // Before the number, and behind it: "16 of 120 places".
+    track_places: [&'static str; 2] = [" places", " of "],
     track_unreadable: &'static str = "This track cannot be read",
     average: &'static str = "Average",
     finish_head: &'static str = "Finish the track?",

@@ -6,7 +6,7 @@
 //! the map while the map is dragged or tiles come and go. Names whose place
 //! lies near an edge move inwards instead.
 
-use crate::draw::{Bitmap, Part, SIZE};
+use crate::draw::{Bitmap, Look, Part, SIZE};
 use crate::format::{Feature, Kind, Shape, features};
 
 /// The three texts of a map: streets and lakes; villages and woods; towns.
@@ -135,9 +135,21 @@ const ORDER: [Kind; 25] = {
     ]
 };
 
-fn style(kind: Kind, zoom: u8) -> Option<Style> {
+fn style(look: Look, kind: Kind, zoom: u8) -> Option<Style> {
     use Kind::*;
     let s = |face, symbol, text, most| Some(Style { face, symbol, text, most });
+    if look == Look::Trail {
+        // Summits, water and beds early, shops never.
+        match kind {
+            Peak if zoom >= 11 => return s(Face::Small, true, true, 6),
+            Fountain | Toilet if zoom >= 15 => return s(Face::Small, true, zoom >= 17, 6),
+            Lodging if zoom >= 15 => return s(Face::Small, true, zoom >= 16, 6),
+            Track | Path if zoom >= 15 => return s(Face::Small, false, true, 4),
+            Street if zoom == 15 => return None,
+            Shop => return None,
+            _ => {}
+        }
+    }
     match kind {
         City => s(Face::Large, zoom < 11, true, 4),
         Town if zoom < 11 => s(Face::Small, true, true, 6),
@@ -177,6 +189,11 @@ pub struct Labels<'a> {
 /// Choose the labels for the picture that [`crate::draw::draw`] makes from
 /// the same arguments.
 pub fn labels<'a>(tile: &'a [u8], zoom: u8, part: Part, font: &impl Font) -> Labels<'a> {
+    labels_as(Look::Street, tile, zoom, part, font)
+}
+
+/// The same for [`crate::draw::draw_as`].
+pub fn labels_as<'a>(look: Look, tile: &'a [u8], zoom: u8, part: Part, font: &impl Font) -> Labels<'a> {
     let mut out = Labels { list: [None; MAX_LABELS], len: 0, taken: Taken([0; 64]) };
     // Features are sorted by kind: find where each kind begins, once.
     let mut starts = [None; Kind::ALL.len()];
@@ -187,7 +204,7 @@ pub fn labels<'a>(tile: &'a [u8], zoom: u8, part: Part, font: &impl Font) -> Lab
         starts[f.kind as usize].get_or_insert(here);
     }
     for kind in ORDER {
-        let (Some(style), Some(all)) = (style(kind, zoom), starts[kind as usize]) else { continue };
+        let (Some(style), Some(all)) = (style(look, kind, zoom), starts[kind as usize]) else { continue };
         let mut left = style.most;
         for f in all.take_while(|f| f.kind == kind).filter(|f| style.symbol || !f.name.is_empty()) {
             if left == 0 || out.len == MAX_LABELS {

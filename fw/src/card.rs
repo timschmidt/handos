@@ -1144,7 +1144,9 @@ async fn desk() {
                 let (mut files, mut easel) = loop {
                     let files = Held::new().await;
                     match (job, memory::easel()) {
-                        (map::Job::Names { .. } | map::Job::Forget, _) => break (files, None),
+                        (map::Job::Forget, _) => break (files, None),
+                        // Names alone can be found without it.
+                        (map::Job::Names { .. }, easel) => break (files, easel),
                         (_, Some(e)) => break (files, Some(e)),
                         (_, None) => drop(files),
                     }
@@ -1178,11 +1180,11 @@ async fn desk() {
                             false => map::Done::Developed(a.place, None),
                         })
                     }
-                    (true, map::Job::Picture(p), Some(easel)) => {
-                        Some(painter.paint(easel, &mut maps.on(&mut files), p).await)
+                    (true, map::Job::Picture(p, look), Some(easel)) => {
+                        Some(painter.paint(easel, &mut maps.on(&mut files), p, look).await)
                     }
-                    (true, map::Job::Names { what, near }, _) => {
-                        Some(painter.look_up(&mut maps.on(&mut files), what, near).await)
+                    (true, map::Job::Names { what, near }, easel) => {
+                        Some(painter.look_up(easel.as_deref_mut(), &mut maps.on(&mut files), what, near).await)
                     }
                     _ => None,
                 };

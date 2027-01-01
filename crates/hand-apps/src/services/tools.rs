@@ -57,6 +57,10 @@ pub enum Pref {
     KeyLayout,
     /// Where no map is on the card, pictures of one come from openstreetmap.org.
     OnlineMap,
+    /// How a position is written: in degrees, by UTM or by MGRS.
+    Coordinates,
+    /// The maps on the card show paths first, and roads after them.
+    TrailMap,
 }
 
 /// The one with a converter for sound. The other has a modem at the same pins,
@@ -71,7 +75,7 @@ impl Pref {
     pub const COUNT: usize = Self::ALL.len();
     /// In their order. A new one goes to the end: the numbers are kept in
     /// flash.
-    pub const ALL: [Self; 34] = {
+    pub const ALL: [Self; 36] = {
         use Pref::*;
         [
             LightTime,
@@ -108,6 +112,8 @@ impl Pref {
             RaiseToWake,
             KeyLayout,
             OnlineMap,
+            Coordinates,
+            TrailMap,
         ]
     };
 

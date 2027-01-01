@@ -31,6 +31,10 @@ pub const TRACKS: usize = 100;
 pub const PLACES: usize = 100;
 /// Points that a finished track is drawn with.
 const VIEW: usize = 1024;
+/// Places of a finished track that are shown with their names.
+const MARKS: usize = 16;
+/// The folder of a file that somebody opens.
+type Folder = Str<192>;
 /// Bytes that one step reads or writes.
 const PIECE: usize = 4096;
 /// The most that one line of a file needs, with the closing tags: a name of
@@ -55,11 +59,12 @@ const NO_ROW: Row = Row {
 };
 const NO_PIN: Pin = Pin { at: World { x: 0, y: 0 }, name: Str::new() };
 
-/// For PSRAM, 33 KB.
+/// For PSRAM, 34 KB.
 pub struct Sheets {
     tracks: [Row; TRACKS],
     places: [Pin; PLACES],
     view: [World; VIEW],
+    marks: [Pin; MARKS],
     buf: [u8; PIECE],
     entry: DirEntry,
 }
@@ -71,6 +76,7 @@ impl Sheets {
             tracks: [NO_ROW; TRACKS],
             places: [NO_PIN; PLACES],
             view: [World { x: 0, y: 0 }; VIEW],
+            marks: [NO_PIN; MARKS],
             buf: [0; PIECE],
             entry: DirEntry::new(),
         }
@@ -154,7 +160,7 @@ pub struct Walks<'m> {
     walk: Option<(DirCursor, usize)>,
 
     // The one that is shown.
-    open: Option<(u32, Str<64>)>,
+    open: Option<(Folder, u32, Str<64>)>,
     reading: Option<Reading>,
     shown: Option<TrackShown>,
     points: usize,
@@ -268,7 +274,23 @@ impl<'m> Walks<'m> {
     pub(crate) fn show(&mut self, i: usize) {
         let Some(Row { shown, file, index }) = self.row(i).copied() else { return };
         self.shown = Some(TrackShown { name: shown.name, ..TrackShown::default() });
-        (self.open, self.reading, self.points) = (Some((index, file)), None, 0);
+        (self.open, self.reading, self.points) = (Some((FOLDER.into(), index, file)), None, 0);
+    }
+
+    /// The same with any file on the card. False if its path is too long.
+    pub(crate) fn show_file(&mut self, folder: &str, index: u32, file: &Str<64>) -> bool {
+        if folder.len() > 192 {
+            return false;
+        }
+        let name = stem_of(file).into();
+        self.shown = Some(TrackShown { name, ..TrackShown::default() });
+        (self.open, self.reading, self.points) = (Some((folder.into(), index, *file)), None, 0);
+        true
+    }
+
+    pub(crate) fn mark(&self, i: usize) -> Option<Pin> {
+        let n = usize::from(self.shown?.places).min(MARKS);
+        self.sheets.marks.get(..n)?.get(i).copied()
     }
 
     pub(crate) fn shown(&self) -> Option<TrackShown> {
@@ -389,8 +411,8 @@ impl<'m> Walks<'m> {
                 }
             };
         }
-        if let Some((index, name)) = self.open.take() {
-            self.begin(card, index, &name).await;
+        if let Some((folder, index, name)) = self.open.take() {
+            self.begin(card, &folder, index, &name).await;
             return Ok(Work::More);
         }
         if self.reading.is_some() {
@@ -515,9 +537,9 @@ impl<'m> Walks<'m> {
         Ok(())
     }
 
-    async fn begin<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, index: u32, name: &str) {
+    async fn begin<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>, folder: &str, index: u32, name: &str) {
         let e = &mut self.sheets.entry;
-        let file = match find(card, FOLDER, index, name, e).await {
+        let file = match find(card, folder, index, name, e).await {
             Ok(()) => card.open_entry(e).ok(),
             Err(_) => None,
         };
@@ -530,13 +552,21 @@ impl<'m> Walks<'m> {
 
     async fn read_on<D: BlockDevice>(&mut self, card: &mut Volume<'_, D>) -> Work {
         let (Some(r), Some(shown)) = (&mut self.reading, &mut self.shown) else { return Work::Idle };
-        let Sheets { view, buf, .. } = &mut *self.sheets;
+        let Sheets { view, marks, buf, .. } = &mut *self.sheets;
         let n = card.read_exact_or_eof(&mut r.file, buf).await;
         let (ok, n) = (n.is_ok(), n.unwrap_or(0));
         let Reading { gpx, last, low, way, each, nth, .. } = r;
         gpx.push(&buf[..n], |e| match e {
             // A pause is no way and no time.
             Event::SegmentStart | Event::TrackStart | Event::RouteStart => *last = None,
+            Event::Waypoint(p) => {
+                let at = World::new(p.at);
+                if let Some(to) = marks.get_mut(usize::from(shown.places)) {
+                    *to = Pin { at, name: p.name.into() };
+                }
+                cover(shown, at, self.points == 0 && shown.places == 0);
+                shown.places = shown.places.saturating_add(1);
+            }
             Event::TrackPoint(p) | Event::RoutePoint(p) => {
                 let t = &mut shown.trip;
                 if let Some((from, since)) = last.replace((p.at, p.time)) {
@@ -553,11 +583,7 @@ impl<'m> Walks<'m> {
                     t.climb = t.climb.saturating_add(if up >= WANDER { up as u32 } else { 0 });
                 }
                 let at = World::new(p.at);
-                if self.points == 0 {
-                    (shown.from, shown.to) = (at, at);
-                }
-                shown.from = World { x: shown.from.x.min(at.x), y: shown.from.y.min(at.y) };
-                shown.to = World { x: shown.to.x.max(at.x), y: shown.to.y.max(at.y) };
+                cover(shown, at, self.points == 0 && shown.places == 0);
                 if *nth % *each == 0 {
                     if self.points == VIEW {
                         // Every second one goes.
@@ -574,7 +600,7 @@ impl<'m> Walks<'m> {
         if ok && n == buf.len() {
             return Work::More;
         }
-        shown.ready = Some(ok && self.points > 0);
+        shown.ready = Some(ok && (self.points > 0 || shown.places > 0));
         self.reading = None;
         Work::Changed
     }
@@ -632,6 +658,15 @@ impl<'m> Walks<'m> {
         (self.walk, self.len, self.listed) = (None, list.len(), true);
         Work::Changed
     }
+}
+
+/// Makes the corners reach to `at`, from it alone if it is the `first`.
+fn cover(t: &mut TrackShown, at: World, first: bool) {
+    if first {
+        (t.from, t.to) = (at, at);
+    }
+    t.from = World { x: t.from.x.min(at.x), y: t.from.y.min(at.y) };
+    t.to = World { x: t.to.x.max(at.x), y: t.to.y.max(at.y) };
 }
 
 fn is_full<E>(e: &Error<E>) -> bool {

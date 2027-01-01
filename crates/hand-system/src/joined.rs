@@ -36,6 +36,7 @@ use hand_apps::services::*;
 use hand_apps::strings::{Strings, size};
 use hand_apps::zones;
 use hand_fs::{BlockDevice, Volume};
+use hand_map::draw::Look;
 use hand_pim::zone::{Zone, ZoneRule};
 use hand_recorder::name::Stamp;
 use hand_ui::{Canvas, Key, Str, TextBuf, text};
@@ -460,6 +461,7 @@ impl<'m, F: NorFlash, R: Rest> Joined<'m, F, R> {
             _ => None,
         };
         self.next_list.front = self.turns.front;
+        self.map.set_look(if self.rest.pref(Pref::TrailMap) != 0 { Look::Trail } else { Look::Street });
         self.map.online.watch(matches!(screen, Id::Maps | Id::Track | Id::MapSave | Id::TrackShow));
         // An app from a file is there as long as somebody decides on it. What
         // comes over the page by itself does not end that.
@@ -1882,12 +1884,18 @@ forward!(map: Maps {
     open_track(i: usize);
     &track_shown() -> Option<TrackShown>;
     &shown_point(i: usize) -> Option<World>;
+    &shown_place(i: usize) -> Option<Pin>;
     = fn trip_key(&mut self, k: TripKey) {
         if k == TripKey::Start && self.map.trip().is_none() {
             // Its file is named after the time.
             self.map.walks.begun = self.rest.knows_time().then(|| self.rest.now().moment());
         }
         self.map.trip_key(k);
+    }
+    fn open_track_file(&mut self, i: usize) -> bool {
+        let Some(row) = self.folder.file(i).filter(|r| !r.folder) else { return false };
+        let Some((folder, index)) = self.folder.place(i) else { return false };
+        self.map.walks.show_file(folder, index, &row.name)
     }
     fn trash_track(&mut self, i: usize) -> Option<u32> {
         let (folder, index, name) = self.map.walks.place(i)?;

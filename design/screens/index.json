@@ -742,6 +742,13 @@
   "grey": false
  },
  {
+  "id": "44e-map-file",
+  "group": "Maps",
+  "note": "A GPX file that was opened in Files, with the places that are marked in it. Up to 16 get their names. It is deleted in Files, so nothing here does that.",
+  "black": 0.083,
+  "grey": false
+ },
+ {
   "id": "50-terminal",
   "group": "Tools",
   "note": "Terminal. 40 columns by 21 rows at 6 x 12; the strip holds the keys a shell needs and the keyboard lacks.",

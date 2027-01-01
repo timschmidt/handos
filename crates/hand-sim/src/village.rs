@@ -73,6 +73,9 @@ const ITEMS: &[Item] = &[
     // The second point is how much room the name has.
     Item(Kind::Lake, "Lake Orrin", &[&[(0., 290.), (100., 190.)]]),
     Item(Kind::Green, "Hallow Wood", &[&[(250., 66.), (400., 130.)]]),
+    Item(Kind::Food, "The Oar", &[&[(30., 196.)]]),
+    Item(Kind::Fountain, "", &[&[(150., 110.)]]),
+    Item(Kind::Fountain, "", &[&[(20., 120.)]]),
     Item(Kind::Place, "Harbour", &[&[(20., 206.)]]),
 ];
 

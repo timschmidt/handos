@@ -39,6 +39,7 @@ These are in the firmware and work in the simulator. On the device they have not
 - **Battery saver**: whether it comes in time shows only when a battery runs low
 - recording a track, and your position on a map
 - **Test network** on the page **Wi-Fi**: it has not met a hotel's network yet
+- in maps: what is near by its kind, the grids UTM and MGRS, the map for walks, and a GPX file from Files
 - the map from the Internet: it was seen in the simulator, with a server on the same computer
 
 ## Not on this device

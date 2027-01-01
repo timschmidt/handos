@@ -15,6 +15,12 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
   - Each picture is kept in black and white, 8.5 KB, in one file on the card of 18 MB at most; then the oldest give way. Switching it off deletes the file. Tested with the power cut at every write, and with the file damaged in every sector: a picture is there or missing, never another one.
   - Eight ways to make black and white of four real pictures were compared by eye. Thin lines and letters become black where they are darker than what is around them; water and woods get dots. Small names stay hard to read.
   - Measured on a PC: the PNG decoder needs 38.7 KB for such a picture. It works in the room that map files are drawn in, and reads from that of the network, so this takes no PSRAM of its own. Not known: how long a picture takes on the device. It says so on the console, `hand_tile`.
+- **Maps: grids, what is near, GPX files from Files, and a look for walks.** Guide: [Maps](guide/maps.md). In the simulator, on a made-up village. **Not seen on a device.**
+  - A position can be written in degrees, as UTM or as MGRS, and an MGRS reference can be typed into Find.
+  - Find knows eight kinds of places by their words, such as water or toilet. Most have no name and so are in no list; they are read from the pieces of the map around, up to 49 of them, until there are five. Not known: how long that takes on the card. **Fuel is not in the map format,** and would need a new kind there.
+  - A `.gpx` file opens from Files as a track with its marked places, no longer just the app. Half a file and noise are refused.
+  - The look for walks is one more way to draw the same file. A style for night was not made: **Night** turns the map like everything else.
+  - Memory: 0.9 KB of PSRAM for the names of the marked places.
 - **The page Wi-Fi can tell a network that wants a sign-in on a web page.** Only when its owner asks: a tap on the network that is joined, or **Test network**. Guide: [Wi-Fi](guide/wifi.md#a-network-that-leads-to-a-web-page). **Not tried on a device or in such a network.**
   - It asks for the project's page without encryption. If the answer leads to the same page with encryption, this is the Internet; anything else is somebody in between. That the real page answers so was seen once from a PC.
   - There is no browser, so it says what helps: a phone's hotspot, or the device's address for whoever runs the network. A network that anybody can join says **Connected, test?** until then.

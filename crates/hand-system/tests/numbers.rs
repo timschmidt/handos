@@ -46,7 +46,7 @@ fn memory_is_as_stated() {
     let all = [
         ("organiser", size_of::<Full>(), 1400),
         ("map pictures", size_of::<Pictures>(), 200),
-        ("tracks and places", size_of::<Shelf>(), 66),
+        ("tracks and places", size_of::<Shelf>(), 67),
         ("map easel", size_of::<Easel>(), 64),
         ("terminal", size_of::<Paper>(), 150),
         ("messages", size_of::<Letters>(), if hand_system::talk::NUMBERS > 0 { 204 } else { 169 }),

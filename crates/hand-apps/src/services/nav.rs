@@ -137,6 +137,9 @@ pub struct TrackShown {
     /// `None` while it is read; false if that is not possible.
     pub ready: Option<bool>,
     pub trip: Trip,
+    /// Its marked places, also those that [`Maps::shown_place`] has no room
+    /// for.
+    pub places: u16,
     /// The corners of what it covers.
     pub from: World,
     pub to: World,
@@ -242,6 +245,11 @@ pub trait Maps {
     fn trash_track(&mut self, i: usize) -> Option<u32>;
     fn track_saving(&self) -> Saving;
     fn open_track(&mut self, i: usize);
+    /// The same with a file of the list in Files. False if it is not on the
+    /// card.
+    fn open_track_file(&mut self, i: usize) -> bool;
     fn track_shown(&self) -> Option<TrackShown>;
     fn shown_point(&self, i: usize) -> Option<World>;
+    /// A place that is marked in it.
+    fn shown_place(&self, i: usize) -> Option<Pin>;
 }

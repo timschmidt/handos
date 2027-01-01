@@ -2,9 +2,10 @@
 //! kept, all of it on the card.
 
 use super::Id;
-use super::maps::{Window, draw_numbers, position};
+use super::maps::{Window, draw_numbers, draw_pin, position};
 use super::mesh::{compass, distance};
 use super::parts::{Chosen, over};
+use super::pictures::ASKED;
 use super::rename::{self, What};
 use crate::screen::{Cx, Gone, Message, Nav, Resume, Screen};
 use crate::services::{DateTime, Fix, Listing, Moment, Pin, Saving, World};
@@ -117,7 +118,7 @@ impl Screen for MapPlaces {
             event = ui.autofocus().list(area, ROW, count, &mut self.lists[tab], |c, r, i, on| {
                 if tab == 0 {
                     let Some(p) = cx.sys.my_place(i) else { return };
-                    let sub = fix.map_or_else(|| position(p.at.lat_lon()), |f| way_to(cx, &f, &p));
+                    let sub = fix.map_or_else(|| position(cx, p.at.lat_lon()), |f| way_to(cx, &f, &p));
                     hand_ui::draw_row(c, r, &Row::new(&p.name).second(&sub).icon(&icons::PIN), on);
                 } else if let Some(t) = cx.sys.track_file(i) {
                     let year = DateTime::at(t.at).year;
@@ -186,12 +187,14 @@ impl Screen for MapPlaces {
     }
 }
 
-/// A finished track. Argument: its place in the list.
+/// A finished track. Argument: its place in the list, or [`ASKED`] for a file
+/// that was opened in Files.
 #[derive(Default)]
 pub struct TrackShow {
     at: usize,
     chosen: Chosen<(Str<48>, Moment)>,
     w: Window,
+    from_file: bool,
     /// The window has the whole track in it.
     fitted: bool,
 }
@@ -211,6 +214,10 @@ impl TrackShow {
 
 impl Screen for TrackShow {
     fn open(&mut self, cx: &mut Cx<'_>, arg: u32) {
+        self.from_file = arg == ASKED;
+        if self.from_file {
+            return;
+        }
         self.at = arg as usize;
         self.chosen.note(name(cx, self.at));
         cx.sys.open_track(self.at);
@@ -228,23 +235,42 @@ impl Screen for TrackShow {
                 _ = self.w.input(ui, MAP);
                 self.w.draw(ui, cx, MAP);
                 self.w.draw_way(ui, MAP, |i| cx.sys.shown_point(i));
+                let mut named = 0;
+                while let Some(p) = cx.sys.shown_place(named) {
+                    let (x, y) = self.w.point(MAP, p.at);
+                    ui.clipped(MAP, |ui| draw_pin(&mut ui.c, x, y, &p.name));
+                    named += 1;
+                }
                 // The day and the time, or what the owner has called it.
                 ui.c.fill(Rect::new(0, MAP.y, SMALL_BOLD.width(&t.name) + 14, 17), Ink::White);
                 ui.c.text(8, MAP.y + 5, &t.name, &SMALL_BOLD, Ink::Black);
                 // On the whole, with the pauses left out.
-                let speed = u64::from(t.trip.metres) * 36 / u64::from(t.trip.seconds.max(1));
+                let speed = (u64::from(t.trip.metres) * 36).checked_div(t.trip.seconds.into()).unwrap_or(0);
                 draw_numbers(ui, cx, &t.trip, u16::try_from(speed).unwrap_or(u16::MAX), s.average);
+                if t.places > 0 {
+                    let [places, of] = s.track_places;
+                    let all = usize::from(t.places);
+                    let some: Str<16> = if named < all { text!("{named}{of}") } else { Str::new() };
+                    let line: Str<32> = text!("{some}{all}{places}");
+                    let w = SMALL_BOLD.width(&line) + 8;
+                    ui.c.fill(Rect::new(CONTENT.w - w, MAP.y, w, 17), Ink::White);
+                    ui.c.text_right(CONTENT.w - 4, MAP.y + 5, &line, &SMALL_BOLD, Ink::Black);
+                }
             }
             state => {
                 let why = if state.is_none() { s.reading } else { s.track_unreadable };
                 ui.c.text_centre(120, 140, why, &UI, Ink::Black);
             }
         }
-        if ui.bar().left(Button::only(&icons::TRASH, cx.s.delete)) { self.delete(cx) } else { Nav::Stay }
+        // One from Files is deleted there.
+        let deletes = !self.from_file && ui.bar().left(Button::only(&icons::TRASH, s.delete));
+        if deletes { self.delete(cx) } else { Nav::Stay }
     }
 
     fn menu(&self, cx: &Cx<'_>, m: &mut Menu) {
-        m.item(cx.s.delete, 'T', DELETE);
+        if !self.from_file {
+            m.item(cx.s.delete, 'T', DELETE);
+        }
     }
 
     fn message(&mut self, cx: &mut Cx<'_>, m: Message) -> Nav {

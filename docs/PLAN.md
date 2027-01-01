@@ -232,8 +232,8 @@ The design packet is the specification: 187 screens by now, 27 of them for Rune,
 - **On the PC.** `cargo xtask maps` builds the same `.hmap` from an extract for large regions, or serves an extract on the local network.
 - **Raster sources.** `tile.openstreetmap.org`, for viewing only and off at first: what is on the screen once it lies still, kept for a week at least in one file of 18 MB at most, with a user agent that names the project, and nothing fetched ahead. This is fixed in code. Built; other addresses can come later.
 - **Attribution.** "© OpenStreetMap contributors" is always on the map, and in every exported picture.
-- **Drawing.** Vector tiles are drawn once to 1-bit pictures of 8 KB each and kept in PSRAM. Dragging only copies ready pictures. Styles: street, trail, night, large labels.
-- **Functions.** Position and accuracy, follow, heading from movement, distance, scale, search by name and category, coordinates (degrees, UTM, MGRS), waypoints, GPX in and out, track recording with statistics, mesh contacts that share a position.
+- **Drawing.** Vector tiles are drawn once to 1-bit pictures of 8 KB each and kept in PSRAM. Dragging only copies ready pictures. Styles: street, trail, and both in white on black with Night; large labels are to do.
+- **Functions.** Position and accuracy, follow, heading from movement, distance, scale, search by name and by eight categories near here (fuel is not in the format), coordinates (degrees, UTM, MGRS), waypoints, GPX in and out, track recording with statistics, mesh contacts that share a position.
 - **GPS.** Hot start through the backup cell; assistance data from the network when available; power-save modes for tracking; satellite page.
 - **Done when:** a 30 km area downloads, survives a break in Wi-Fi and works in aeroplane mode; dragging holds 30 fps over loaded tiles; missing tiles draw in at most 150 ms each; an 8 h track records on one charge; search over a country file answers within 1 s.
 

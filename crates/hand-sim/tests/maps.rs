@@ -97,6 +97,117 @@ fn a_place_is_found_and_shown() {
     assert_eq!(zoom, 15);
 }
 
+/// Most springs and taps have no name, so no list of names has them.
+#[test]
+fn what_is_near_is_found_by_its_kind() {
+    let mut s = boot(vec![village::build()]);
+    s.stage.sys.rest.gps = true;
+    let hits = |s: &mut Sim<Real>, what: &str| {
+        play(s, &format!("open find; type {what}; wait 300"));
+        let mut all = Vec::new();
+        s.stage.sys.find(what, &mut |h| all.push((h.title.to_string(), h.detail.to_string())));
+        all
+    };
+    let taps = hits(&mut s, "drinking");
+    assert_eq!(taps.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["Drinking water"; 2]);
+    play(&mut s, "key enter; wait 300");
+    assert_eq!(s.stage.shell.screen(), Id::Maps);
+    // The nearer one, 22 pixels to the east and 48 up, of 3.85 m.
+    let far = hand_map::geo::distance_mm(village::HERE, s.stage.sys.map_place().0.lat_lon()) as f64 / 1000.;
+    assert!((far - 22f64.hypot(48.) * 3.85).abs() < 6., "{far}");
+    // What has a name keeps it.
+    assert_eq!(hits(&mut s, "pub")[0].0, "The Oar");
+    assert_eq!(hits(&mut s, "toilet"), []);
+    // Two letters are not enough to know what is meant.
+    assert_eq!(hits(&mut s, "dr"), []);
+}
+
+/// The same place in the three ways that people write it.
+#[test]
+fn a_position_is_written_as_its_owner_wants() {
+    let mut s = boot(vec![village::build()]);
+    s.stage.sys.rest.gps = true;
+    play(&mut s, "open gps; wait 300");
+    // The pretended receiver walks on.
+    let written = |s: &Sim<Real>| {
+        let at = s.stage.sys.fix().unwrap().at;
+        let (utm, grid) = (hand_map::geo::Utm::new(at).unwrap(), hand_map::geo::Mgrs::new(at, 5).unwrap().to_string());
+        (at, [format!("{} {:06} {:07}", &grid[..3], utm.easting / 100, utm.northing / 100), grid])
+    };
+    for i in 0..2 {
+        assert!(written(&s).1.iter().all(|w| !s.stage.says(w)));
+        play(&mut s, "key menu; type d; wait 200");
+        play(&mut s, &"key down; ".repeat(i + 1));
+        play(&mut s, "key enter; wait 200");
+        let now = written(&s).1;
+        assert!(s.stage.says(&now[i]), "{now:?}");
+        // The other way to write it is not there, and back to degrees.
+        assert!(!s.stage.says(&now[1 - i]));
+        play(&mut s, "key menu; type d; wait 200");
+        play(&mut s, &"key up; ".repeat(i + 1));
+        play(&mut s, "key enter; wait 200");
+    }
+    let (at, [_, grid]) = written(&s);
+    // And back: what somebody reads out to us is a place on the map.
+    let typed = grid.to_lowercase();
+    play(&mut s, &format!("open find; type {typed}; wait 300; key enter; wait 300"));
+    assert_eq!(s.stage.shell.screen(), Id::Maps);
+    let off = hand_map::geo::distance_mm(at, s.stage.sys.map_place().0.lat_lon());
+    assert!(off < 1500, "{off} mm");
+}
+
+const WAYPOINT: &str = r#"<wpt lat="51.0052" lon="-0.9890"><name>Ridge hut</name></wpt>"#;
+
+/// A file from somebody else, in a folder of its own, is shown where it is.
+#[test]
+fn a_gpx_file_opens_from_files() {
+    let track = |points: &str| format!("<trk><name>Round</name><trkseg>{points}</trkseg></trk>");
+    let way = r#"<trkpt lat="51.0041" lon="-0.9912"/><trkpt lat="51.0068" lon="-0.9912"/>"#;
+    let many = WAYPOINT.repeat(20);
+    for (body, named, metres, says) in [
+        (format!("{WAYPOINT}{}", track(way)), 1, 300, "1 places"),
+        (many, 16, 0, "16 of 20 places"),
+        // Half a file, and none at all.
+        ("<trk><trkseg><trkpt lat=".to_string(), 0, 0, "This track cannot be read"),
+        ("\0\u{1}<<<>>".to_string(), 0, 0, "This track cannot be read"),
+    ] {
+        let mut s = boot(vec![village::build()]);
+        assert!(s.helpers.lay("/From Sam/round.gpx", format!("<gpx>{body}</gpx>").as_bytes()));
+        play(&mut s, "open files; wait 500");
+        for name in ["From Sam", "round.gpx"] {
+            let i = (0..s.stage.sys.files()).find(|i| s.stage.sys.file(*i).unwrap().name == name).unwrap();
+            s.stage.keys(&vec![Key::Down; i]);
+            s.stage.keys(&[Key::Enter]);
+            s.wait(500);
+        }
+        assert_eq!(s.stage.shell.screen(), Id::TrackShow);
+        let shown = s.stage.sys.track_shown().unwrap();
+        assert_eq!(&*shown.name, "round");
+        assert!(shown.trip.metres.abs_diff(metres) < 5, "{}", shown.trip.metres);
+        assert_eq!((0..).map_while(|i| s.stage.sys.shown_place(i)).count(), named);
+        assert!(s.stage.says(says), "{says}");
+        // It is not in the list of tracks, so this page has no way to delete one of those.
+        play(&mut s, "key menu; type t; wait 300");
+        assert!(s.helpers.contents("/From Sam/round.gpx").is_some());
+    }
+}
+
+/// For walks the same map has other lines, and the choice stays.
+#[test]
+fn a_map_for_walks_shows_paths_first() {
+    let mut s = boot(vec![village::build()]);
+    play(&mut s, "open maps; wait 500");
+    let streets = picture(&mut s);
+    play(&mut s, "tap 91 303; wait 300; key menu; type w; wait 500");
+    let walks = picture(&mut s);
+    // Away from a friend's pin, which comes and goes.
+    let lower = |p: &[bool]| p[118 * 240..].to_vec();
+    play(&mut s, "open launcher; open maps; wait 500");
+    assert!(lower(&picture(&mut s)) == lower(&walks) && lower(&walks) != lower(&streets));
+    play(&mut s, "tap 91 303; wait 300; key menu; type w; wait 500");
+    assert!(lower(&picture(&mut s)) == lower(&streets));
+}
+
 /// The map writes the name of a village itself; a peak keeps its frame, as the
 /// map may have no room for its name.
 #[test]

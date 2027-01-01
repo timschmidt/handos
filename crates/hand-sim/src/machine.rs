@@ -896,8 +896,12 @@ impl<R: Outside> Machine for Real<R> {
         }
         if let Some(job) = self.map.next_job() {
             let done = match job {
-                Job::Picture(p) => block_on(h.painter.paint(&mut h.easel, &mut h.maps.with(h.card.as_mut()), p)),
-                Job::Names { what, near } => block_on(h.painter.look_up(&mut h.maps.with(h.card.as_mut()), what, near)),
+                Job::Picture(p, look) => {
+                    block_on(h.painter.paint(&mut h.easel, &mut h.maps.with(h.card.as_mut()), p, look))
+                }
+                Job::Names { what, near } => {
+                    block_on(h.painter.look_up(Some(&mut h.easel), &mut h.maps.with(h.card.as_mut()), what, near))
+                }
                 // Without a card there is nothing to find, and nothing to forget.
                 Job::Kept(p) => match h.card.as_mut() {
                     Some(c) => block_on(h.painter.kept(&mut h.easel, c, p)),
