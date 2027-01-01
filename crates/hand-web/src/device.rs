@@ -13,7 +13,7 @@ use hand_sim::machine::{Disk, Machine as _, Sim, Unit, start_unit_with};
 use hand_sim::rune::{self, Engine, Frame};
 use hand_sim::village;
 use hand_system::Bare;
-use hand_ui::{Key, Panel, Point, Switch, WORDS};
+use hand_ui::{CONTENT, Key, Panel, Point, Switch, WORDS};
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{Receiver, Sender};
@@ -265,6 +265,25 @@ struct Line {
     from: Sender<Frame>,
 }
 
+/// The wheel of a mouse, or two fingers on a pad beside the keyboard: a finger
+/// that nobody sees moves what lies under the pointer. The device has no wheel.
+#[derive(Default)]
+struct Wheel {
+    /// Where that finger came down, and the way it has gone since.
+    from: Option<Point>,
+    way: f64,
+    /// For what moves by pages.
+    turns: f64,
+    sideways: f64,
+    last: u64,
+}
+
+/// Pixels of a wheel for one page.
+const TURN: f64 = 60.;
+/// A wheel that has stood still for so long is done, in ms. By then a finger
+/// that lifts is no swipe any more.
+const STILL: u64 = 160;
+
 pub struct Device {
     ui: Ui,
     glass: Glass,
@@ -274,6 +293,9 @@ pub struct Device {
     /// The memory that HandOS shares with Rune, once there is one.
     ring: Option<&'static [AtomicU32]>,
     wish: Option<Wish>,
+    wheel: Wheel,
+    /// A real finger, or the button of a mouse.
+    is_touched: bool,
     /// Nothing was kept from an earlier visit.
     is_new: bool,
 }
@@ -308,7 +330,7 @@ impl Device {
         if any {
             partitions(&disk).iter().for_each(|p| p.watch());
         }
-        let mut sim = Sim::new((sys, helpers));
+        let mut sim = Sim::at((sys, helpers), unix);
         sim.helpers.jukebox.sound = Some(Sound::default());
         sim.helpers.is_alone = true;
         sim.helpers.allow_local(&mut sim.stage.sys, "This page", "A few commands", Box::new(shell::start));
@@ -347,7 +369,18 @@ impl Device {
         };
         let first = ui.draw();
         let glass = Glass::new(&first, now * 1000);
-        let mut d = Self { ui, glass, disk, card, rune: None, ring: None, wish: None, is_new: !any };
+        let mut d = Self {
+            ui,
+            glass,
+            disk,
+            card,
+            rune: None,
+            ring: None,
+            wish: None,
+            wheel: Wheel::default(),
+            is_touched: false,
+            is_new: !any,
+        };
         if !any {
             d.hurry();
         }
@@ -356,6 +389,11 @@ impl Device {
 
     /// Goes on until `ms`. True if the picture is another one.
     pub fn run(&mut self, ms: u64) -> bool {
+        if !self.ui.todo.is_empty() {
+            self.wheel.last = ms;
+        } else if ms.saturating_sub(self.wheel.last) > STILL {
+            self.lift_wheel(ms);
+        }
         let had = self.ui.sim.engine.is_some();
         self.glass.run(&mut self.ui, ms * 1000);
         if had && self.ui.sim.engine.is_none() {
@@ -401,7 +439,79 @@ impl Device {
     }
 
     pub fn fingers(&mut self, ms: u64, all: Vec<Point>) {
+        self.lift_wheel(ms);
+        self.is_touched = !all.is_empty();
         self.ui.todo.push_back((ms * 1000, What::Fingers(all)));
+    }
+
+    /// The wheel was turned with the pointer at this place: so many pixels to
+    /// the right and down in what is shown.
+    pub fn wheel(&mut self, ms: u64, at: Point, right: f64, down: f64) {
+        let shell = &self.ui.sim.stage.shell;
+        let (screen, sheet) = (shell.screen(), shell.sheet().is_some());
+        // There a finger moves cards and shots.
+        if self.is_touched || screen == Id::Game && !sheet {
+            return;
+        }
+        if ms.saturating_sub(self.wheel.last) > STILL {
+            (self.wheel.turns, self.wheel.sideways) = (0., 0.);
+        }
+        self.wheel.last = ms;
+        if right.abs() > down.abs() {
+            self.wheel.sideways += right;
+            if self.wheel.sideways.abs() >= TURN {
+                let by = if self.wheel.sideways > 0. { -1 } else { 1 };
+                self.wheel.sideways = 0.;
+                self.flick(ms, at, by, 0);
+            }
+            return;
+        }
+        // What only turns whole pages does not follow a finger.
+        if matches!(screen, Id::Page | Id::Licence | Id::Calendar) && !sheet {
+            self.wheel.turns += down;
+            if self.wheel.turns.abs() >= TURN {
+                let on = self.wheel.turns > 0.;
+                self.wheel.turns = 0.;
+                match screen {
+                    Id::Calendar => self.flick(ms, at, 0, if on { -1 } else { 1 }),
+                    _ => self.press(ms, if on { Key::PageDown } else { Key::PageUp }),
+                }
+            }
+            return;
+        }
+        let Some(from) = self.wheel.from else {
+            // At the edge there is nothing that would take a finger for itself,
+            // such as a slider. A sheet is narrower.
+            let x = if sheet { at.x } else { 237 };
+            let from = Point::new(x, at.y.clamp(CONTENT.y + 2, CONTENT.bottom() - 2));
+            (self.wheel.from, self.wheel.way) = (Some(from), down);
+            self.ui.todo.push_back((ms * 1000, What::Fingers(vec![from])));
+            return self.move_wheel(ms, from);
+        };
+        self.wheel.way += down;
+        self.move_wheel(ms, from);
+    }
+
+    fn move_wheel(&mut self, ms: u64, from: Point) {
+        let to = Point::new(from.x, from.y - self.wheel.way as i32);
+        self.ui.todo.push_back((ms * 1000, What::Fingers(vec![to])));
+    }
+
+    fn lift_wheel(&mut self, ms: u64) {
+        if self.wheel.from.take().is_some() {
+            self.ui.todo.push_back((ms * 1000, What::Fingers(Vec::new())));
+        }
+    }
+
+    /// A quick finger over the middle, to the right and down.
+    fn flick(&mut self, ms: u64, at: Point, x: i32, y: i32) {
+        self.lift_wheel(ms);
+        let from = Point::new(at.x.clamp(10, 229), at.y.clamp(CONTENT.y + 2, CONTENT.bottom() - 2));
+        for i in 0..4 {
+            let p = Point::new(from.x + 20 * i * x, from.y + 20 * i * y);
+            self.ui.todo.push_back((ms * 1000, What::Fingers(vec![p])));
+        }
+        self.ui.todo.push_back((ms * 1000, What::Fingers(Vec::new())));
     }
 
     /// What the screen reader says, once it says something new.

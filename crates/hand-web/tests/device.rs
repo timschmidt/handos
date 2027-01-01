@@ -19,11 +19,15 @@ struct Visit {
 
 impl Visit {
     fn new(old: &[(usize, u32, Vec<u8>)]) -> Self {
+        Self::at(old, UNIX)
+    }
+
+    fn at(old: &[(usize, u32, Vec<u8>)], unix: i64) -> Self {
         let mut saved = Saved::default();
         for (part, piece, bytes) in old {
             assert!(saved.put(*part, *piece, bytes), "{part} {piece}");
         }
-        let d = Device::start(saved, 0, UNIX, "Europe/Oslo").unwrap();
+        let d = Device::start(saved, 0, unix, "Europe/Oslo").unwrap();
         let mut v = Self { d, ms: 0, said: String::new(), pieces: old.to_vec() };
         v.go(1500);
         v
@@ -99,7 +103,8 @@ fn a_visit_that_ends_at_once_is_kept_too() {
 #[test]
 fn what_a_browser_cannot_do_is_not_offered() {
     let mut v = Visit::new(&[]);
-    for (page, words) in [("home", &["Messages", "Nodes", "Channel", "Recorder", "Phone"][..]), ("settings", &["LoRa"])]
+    for (page, words) in
+        [("home", &["Messages", "Nodes", "Channel", "Recorder", "Phone"][..]), ("settings", &["LoRa", "VPN"])]
     {
         v.script(if page == "home" { "key home" } else { "open settings" });
         assert!(v.said.contains(if page == "home" { "Calendar" } else { "Display" }), "{}", v.said);
@@ -108,7 +113,7 @@ fn what_a_browser_cannot_do_is_not_offered() {
         }
     }
     // Nor by a file on the card: a `.conf` is only a text here.
-    for id in [Id::Vpn, Id::VpnEdit, Id::VpnOpened] {
+    for id in [Id::Vpn, Id::VpnEdit, Id::VpnFiles, Id::VpnOpened] {
         assert!(!v.d.sim().stage.sys.built(Feature::App(id)), "{id:?}");
     }
 }
@@ -194,5 +199,96 @@ fn restart_and_off_are_for_the_page_to_do() {
         v.d.sim().stage.sys.act(a);
         v.d.run(v.ms + 16);
         assert_eq!(v.d.take_wish(), Some(wish));
+    }
+}
+
+/// Thursday, 31 December 2026, 10:40 in Oslo, half an hour before a reminder.
+const LAST_DAY: i64 = 1_798_710_000;
+
+/// The reminders of the made-up owner fell due while the page was closed. Days
+/// before and after those of the simulator's story behaved differently once.
+#[test]
+fn whoever_comes_hours_later_is_in_home_at_once() {
+    for first in [UNIX, LAST_DAY - 8 * 86_400, LAST_DAY, LAST_DAY + 8 * 3600, LAST_DAY + 200 * 86_400] {
+        let mut v = Visit::at(&[], first);
+        v.go(4000);
+        assert_eq!(v.d.screen(), "Launcher", "{first}: a first visit");
+        v.d.hurry();
+        v.go(100);
+        for minutes in (0..26 * 60).step_by(97).chain([3 * 1440, 40 * 1440]) {
+            let w = Visit::at(&v.pieces, first + minutes * 60);
+            assert_eq!(w.d.screen(), "Launcher", "{first}, {minutes} minutes later");
+        }
+    }
+}
+
+/// While the page is open they do come, in any year.
+#[test]
+fn a_reminder_rings_and_leads_back() {
+    // In summer an hour earlier by the sun.
+    for first in [UNIX, LAST_DAY, LAST_DAY + 200 * 86_400 - 3600] {
+        let mut v = Visit::at(&[], first);
+        let mut minutes = 0;
+        while v.d.screen() != "Alarm" {
+            v.d.slept(60);
+            v.go(200);
+            minutes += 1;
+            assert!(minutes < 24 * 60, "{first}: nothing rings on a whole day");
+        }
+        v.go(1200);
+        v.cap(Switch::Letter(b's'));
+        v.go(500);
+        assert!(["Launcher", "Lock"].contains(&&*v.d.screen()), "{first}: {}", v.d.screen());
+    }
+}
+
+/// Without Rune's apps Home has no more rows than fit, so this is a list; Home
+/// itself is tried in page.mjs.
+#[test]
+fn the_wheel_moves_a_list_both_ways() {
+    let mut v = Visit::new(&[]);
+    v.script("open settings");
+    let at = Point::new(120, 200);
+    let shown = |v: &mut Visit| {
+        v.go(1500);
+        v.d.drawn()
+    };
+    let notch = |v: &mut Visit, down: f64| {
+        v.d.wheel(v.ms, at, 0., down);
+        v.go(32);
+    };
+    // The frame of the keys goes with the first one.
+    notch(&mut v, 66.);
+    notch(&mut v, -66.);
+    let first = shown(&mut v);
+    notch(&mut v, 66.);
+    let second = shown(&mut v);
+    assert!(first != second, "one notch moves it");
+    (0..12).for_each(|_| notch(&mut v, 66.));
+    let end = shown(&mut v);
+    assert!(end != second);
+    notch(&mut v, 66.);
+    assert!(end == shown(&mut v), "there it ends");
+    // A pad gives many small steps.
+    (0..400).for_each(|_| notch(&mut v, -4.));
+    assert!(first == shown(&mut v));
+    assert_eq!(v.d.screen(), "Settings");
+}
+
+/// Nothing is opened, moved or closed by it that was not meant.
+#[test]
+fn the_wheel_does_no_harm_anywhere() {
+    let mut v = Visit::new(&[]);
+    for page in ["settings", "contacts", "notes", "files", "maps", "calendar", "books", "games", "clock", "code"] {
+        v.script(&format!("open {page}"));
+        let at = v.d.screen();
+        for (i, y) in [40, 160, 300, 5].into_iter().enumerate() {
+            for _ in 0..5 {
+                v.d.wheel(v.ms, Point::new(120, y), 0., if i % 2 == 0 { 66. } else { -40. });
+                v.go(16);
+            }
+            v.go(600);
+        }
+        assert_eq!(v.d.screen(), at, "{page}");
     }
 }

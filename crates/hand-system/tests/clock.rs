@@ -216,6 +216,30 @@ fn a_time_that_is_over_today_does_not_ring_at_once() {
     assert_eq!(u.stage.sys.next_alarm(), Some(NOW + 23 * 3600));
 }
 
+/// The clock was wrong by half a year and is put right: what comes until the
+/// wrong day rings all the same.
+#[test]
+fn a_reminder_rings_after_the_clock_was_put_back() {
+    let mut u = Unit::start(&Parts::new(), Some(NOW + 180 * 86_400));
+    u.wait(1000);
+    let ms = u.stage.now;
+    u.learn_time(NOW + (ms / 1000) as i64);
+    let id = u.stage.sys.add(Record::Event, Moment { day: TODAY, minute: 12 * 60 + 2 });
+    let t = u.stage.sys.times(id).unwrap();
+    u.stage.sys.set_times(
+        id,
+        Times { day: TODAY, from: 12 * 60 + 2, to: 12 * 60 + 30, alarms: [0].into_iter().collect(), ..t },
+    );
+    u.wait(1000);
+    assert!(!rings(&u));
+    for _ in 0..200 {
+        u.wait(1000);
+    }
+    assert!(rings(&u));
+    answer(&mut u, 's');
+    assert!(!rings(&u));
+}
+
 #[test]
 fn one_that_rings_while_its_page_is_open() {
     let mut u = Unit::start(&Parts::new(), Some(NOW + 50));

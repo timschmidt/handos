@@ -5,6 +5,7 @@
 .try-words { flex: 1 1 20rem; max-width: 40rem; }
 .try-words h2 { margin-top: 1.8rem; }
 .try-state { min-height: 1.6em; color: var(--muted, #55534d); }
+.try-page [hidden] { display: none; }
 .try-page[data-state="stopped"] .try-state, .try-page[data-state="off"] .try-state { color: var(--ink, #151515); font-weight: bold; }
 
 /* The case stays dark by day too, and so do its keys. */

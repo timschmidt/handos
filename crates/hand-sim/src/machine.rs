@@ -1205,9 +1205,15 @@ impl Sim<Real> {
 impl<S: Machine> Sim<S> {
     /// It is the time of the design packet, in the zone of its settings.
     #[must_use]
-    pub fn new((mut sys, mut helpers): (S, S::Helpers)) -> Self {
+    pub fn new((mut sys, helpers): (S, S::Helpers)) -> Self {
         let m = sys.outside().first_time().moment();
-        let start = i64::from(m.day) * 86_400 + i64::from(m.minute) * 60;
+        Self::at((sys, helpers), i64::from(m.day) * 86_400 + i64::from(m.minute) * 60)
+    }
+
+    /// The same at this time, in seconds since 1970. To set the clock only
+    /// afterwards is as on a device whose clock was wrong: all that lies
+    /// between the two rings at once.
+    pub fn at((mut sys, mut helpers): (S, S::Helpers), start: i64) -> Self {
         let _ = sys.set_time(&mut helpers, start, Zone::Floating, 0);
         Self {
             stage: Stage::with(sys),
@@ -1367,10 +1373,8 @@ impl<S: Machine> Sim<S> {
         self.beat();
     }
 
-    /// The end of start-up.
+    /// The end of start-up. As on the device, something may ring by then.
     pub fn started(&mut self) {
-        if self.stage.shell.screen() == Id::Boot {
-            self.stage.home();
-        }
+        self.stage.home();
     }
 }

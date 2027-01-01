@@ -91,6 +91,19 @@ fn a_device_locks_behind_an_alarm() {
     assert_eq!(s.shell.screen(), Id::Notes);
 }
 
+/// As when it was switched off with a PIN and something rings at the start.
+#[test]
+fn an_alarm_during_the_start_ends_at_the_lock() {
+    let mut s = Stage::new();
+    assert_eq!(s.shell.screen(), Id::Boot);
+    s.sys.close(Lock::Device);
+    s.shell.notify(&mut s.sys, Notice::Alarm, s.now);
+    s.shell.notify(&mut s.sys, Notice::Started, s.now);
+    s.now += 1500;
+    s.keys(&[Key::Char('s')]);
+    assert_eq!(s.shell.screen(), Id::Lock);
+}
+
 /// The side key ends the noise and locks.
 #[test]
 fn the_side_key_snoozes_and_locks() {

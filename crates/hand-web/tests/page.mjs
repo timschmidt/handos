@@ -46,6 +46,13 @@ const frame = () => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 
 const server = createServer((req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (stalled && path.endsWith(stalled.name)) return void stalled.waits.push(() => answer(req, res));
+  return answer(req, res);
+});
+/// What the server does not answer for now, and what has asked for it.
+let stalled = null;
+function answer(req, res) {
+  const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   const head = { 'content-security-policy': RULES, 'cache-control': 'no-store' };
   if (path === '/try/') return res.writeHead(200, { ...head, 'content-type': TYPES['.html'] }).end(frame());
   const [start, folder] = PLACES.find(([p]) => path.startsWith(p));
@@ -53,7 +60,7 @@ const server = createServer((req, res) => {
   if (!file.startsWith(folder) || !existsSync(file) || !extname(file)) return res.writeHead(404, head).end();
   return res.writeHead(200, { ...head, 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' })
     .end(readFileSync(file));
-});
+}
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const URL_OF_PAGE = `http://127.0.0.1:${server.address().port}/try/`;
 
@@ -61,9 +68,26 @@ const URL_OF_PAGE = `http://127.0.0.1:${server.address().port}/try/`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const profile = mkdtempSync(join(tmpdir(), 'hand-web-'));
-// The same day and the same minute each time. The clock still goes.
-const CLOCK = "{ const base = Date.UTC(2026, 5, 15, 9, 41, 0); Date.now = () => base + Math.floor(performance.now()); }";
+// The same day and the same minute each time, or so many hours later. The clock still goes. And what a browser may do
+// at a bad moment: its store never answers, or a page that one cannot see has HandOS open.
+const CLOCK = `{
+  let test = {};
+  try { test = JSON.parse(localStorage.getItem('test') ?? '{}'); } catch { /* Not on this page. */ }
+  const base = Date.UTC(2026, 5, 15, 9, 41, 0) + (test.hours ?? 0) * 3600e3;
+  Date.now = () => base + Math.floor(performance.now());
+  if (test.store === 'silent') IDBFactory.prototype.open = () => ({});
+  if (test.lock) navigator.locks.request('handos-try', () => new Promise((ok) => { window.testLetGo = ok; }));
+}`;
 const complaints = [];
+/// What a page beside this one says once it has made up its mind.
+const STATE = "document.getElementById('try-state')?.textContent ?? ''";
+async function settled(ask) {
+  for (let i = 0; ; i++) {
+    const result = await ask();
+    if (i > 100 || (result.value && !result.value.startsWith('Loading'))) return result;
+    await sleep(100);
+  }
+}
 
 function find(names) {
   const folders = (process.env.PATH ?? '').split(':');
@@ -146,14 +170,16 @@ async function chromium() {
       await c.call('Input.dispatchKeyEvent', { type: 'keyDown', ...what, ...(letter ? { text: k } : {}) });
       await c.call('Input.dispatchKeyEvent', { type: 'keyUp', ...what });
     },
-    async drag(from, to) {
+    async drag(from, to, pause = 0) {
       await mouse('mousePressed', ...from, 1);
       for (let i = 1; to && i <= 4; i++) {
         await mouse('mouseMoved', from[0] + ((to[0] - from[0]) * i) / 4, from[1] + ((to[1] - from[1]) * i) / 4, 1);
+        await sleep(pause);
       }
       if (!to) await sleep(40);
       await mouse('mouseReleased', ...(to ?? from), 0);
     },
+    wheel: ([x, y], deltaY) => c.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY }),
     async files(selector, files) {
       const { root } = await c.call('DOM.getDocument');
       const { nodeId } = await c.call('DOM.querySelector', { nodeId: root.nodeId, selector });
@@ -163,9 +189,7 @@ async function chromium() {
     async beside(url) {
       const { targetId } = await c.call('Target.createTarget', { url });
       const other = await line(`ws://${new URL(address).host}/devtools/page/${targetId}`);
-      await sleep(3000);
-      const expression = "document.getElementById('try-state').textContent";
-      const { result } = await other.call('Runtime.evaluate', { expression });
+      const result = await settled(async () => (await other.call('Runtime.evaluate', { expression: STATE })).result);
       other.close();
       await c.call('Target.closeTarget', { targetId });
       return result.value;
@@ -204,11 +228,14 @@ async function firefox() {
       return JSON.parse(r.result.value);
     },
     key: (k) => act('keys', 'key', [{ type: 'keyDown', value: CODES[k] ?? k }, { type: 'keyUp', value: CODES[k] ?? k }]),
-    drag: (from, to) => {
+    drag: (from, to, pause = 0) => {
       const move = ([x, y], duration) => ({ type: 'pointerMove', x: Math.round(x), y: Math.round(y), duration });
       return act('mouse', 'pointer', [move(from, 0), { type: 'pointerDown', button: 0 },
-        to ? move(to, 100) : { type: 'pause', duration: 40 }, { type: 'pointerUp', button: 0 }]);
+        to ? move(to, 100 + 4 * pause) : { type: 'pause', duration: 40 }, { type: 'pause', duration: pause },
+        { type: 'pointerUp', button: 0 }]);
     },
+    wheel: ([x, y], deltaY) => act('wheel', 'wheel',
+      [{ type: 'scroll', x: Math.round(x), y: Math.round(y), deltaX: 0, deltaY, duration: 0 }]),
     async files(selector, files) {
       const expression = `document.querySelector(${JSON.stringify(selector)})`;
       const { result } = await c.call('script.evaluate', { expression, target: { context }, awaitPromise: false });
@@ -218,9 +245,8 @@ async function firefox() {
     async beside(url) {
       const other = (await c.call('browsingContext.create', { type: 'tab', background: true })).context;
       await c.call('browsingContext.navigate', { context: other, url, wait: 'complete' });
-      await sleep(2000);
-      const expression = "document.getElementById('try-state').textContent";
-      const { result } = await c.call('script.evaluate', { expression, target: { context: other }, awaitPromise: false });
+      const result = await settled(async () =>
+        (await c.call('script.evaluate', { expression: STATE, target: { context: other }, awaitPromise: false })).result);
       await c.call('browsingContext.close', { context: other });
       return result.value;
     },
@@ -304,6 +330,22 @@ async function focus() {
   await sleep(300);
   await b.key('Escape');
   await sleep(200);
+}
+/// What the next pages find: see CLOCK.
+const next = (test) => b.eval(`localStorage.setItem('test', ${JSON.stringify(JSON.stringify(test))})`);
+const words = () => b.eval("document.getElementById('try-state')?.textContent ?? ''");
+const areWaysShown = () => b.eval("document.getElementById('try-ways')?.getClientRects().length > 0");
+async function canvas() {
+  await sleep(300);
+  await calm();
+  await os('clean()');
+  await sleep(100);
+  return b.eval("document.getElementById('try-screen').toDataURL()");
+}
+/// A finger that takes its time: no swipe.
+async function pull(from, to) {
+  await b.drag(from, to, 200);
+  await sleep(300);
 }
 const said = () => b.eval("document.getElementById('try-said').textContent");
 /// Opens an app as an owner does: Home, its first letters, Enter.
@@ -432,9 +474,70 @@ try {
   await open('habits');
   await until('another app runs after it', async () => (await said()).includes('No habits yet'), 10);
 
+  // Home has more rows than fit here.
+  await os("script('key home')");
+  await b.wheel(await place(120, 200), 100);
+  await sleep(400);
+  await b.wheel(await place(120, 200), -1000);
+  const top = await canvas();
+  await b.wheel(await place(120, 200), 100);
+  const lower = await canvas();
+  check('the wheel moves Home', lower !== top);
+  await compare('home-lower');
+  check('and not the page', (await b.eval('scrollY')) === 0);
+  await b.wheel(await place(120, 200), -100);
+  check('and back', (await canvas()) === top);
+  await pull(await place(120, 250), await place(120, 190));
+  check('a finger moves Home', (await canvas()) === lower);
+  await pull(await place(120, 100), await place(120, 160));
+  check('and back again', (await canvas()) === top);
+  check('nothing was opened by it', (await os('screen()')) === 'Launcher', await os('screen()'));
+
+  // Impatient: loaded anew at any moment of its start.
+  for (let i = 0; i < 12; i++) {
+    await b.go(URL_OF_PAGE);
+    await sleep(60 * i);
+  }
+  await running();
+  await focus();
+  await open('notes');
+  await until('and nothing is lost by that', async () => (await said()).includes('kept by the browser'), 5);
+
+  await next({ store: 'silent' });
+  await b.go(URL_OF_PAGE);
+  await until('a store that never answers is told', areWaysShown, 12);
+  check('in words', (await words()).startsWith('Still reading what this browser has kept'), await words());
+  await click('#try-without');
+  await running();
+  check('it starts without it', (await words()).includes('without your changes'), await words());
+  await next({});
+  await b.go(URL_OF_PAGE);
+  await running();
+  await focus();
+  await open('notes');
+  await until('and then all of it is there again', async () => (await said()).includes('kept by the browser'), 5);
+
+  stalled = { name: '/hand_web_bg.wasm', waits: [] };
+  await b.go(URL_OF_PAGE);
+  await until('a program that does not arrive is told', areWaysShown, 12);
+  const { waits } = stalled;
+  stalled = null;
+  waits.forEach((go) => go());
+  await running();
+  check('and it goes on by itself when it comes', !(await areWaysShown()));
+
+  await next({ lock: true });
+  await b.go(URL_OF_PAGE);
+  await until('another page that has HandOS open is told', async () => (await words()).includes('is open on another page'), 5);
+  await next({});
+  await b.eval('testLetGo()');
+  await sleep(500);
+  await running();
+
   const second = await b.beside(URL_OF_PAGE);
   check('a second page keeps away from the first', second.includes('is open on another page'), second);
 
+  await next({ hours: 199 * 24 });
   await click('#try-erase');
   await sleep(300);
   await click('#try-dialog button[value="erase"]');
@@ -443,6 +546,22 @@ try {
   await open('notes');
   await until('Notes are open', async () => (await said()).includes('Antenna lengths'), 5);
   check('nothing of the visitor is left', !(await said()).includes('kept by the browser'));
+
+  // Somebody whose first visit is on 31 December, and who comes again when reminders of the made-up owner have fallen
+  // due. All of them rang at once then, and whoever stopped one was on the page of the start, which leads nowhere:
+  // only to erase everything helped. In June, where the clock of these tests stands, nothing of it was to be seen.
+  for (const hours of [0, 0.3, 1, 5, 9, 26, 24 * 9]) {
+    await next({ hours: 199 * 24 + hours });
+    await b.go(URL_OF_PAGE);
+    await until('(it runs)', async () => (await data('state')) === 'running');
+    await sleep(1500);
+    check(`${hours} hours later it is in Home`, (await os('screen()')) === 'Launcher', await os('screen()'));
+    await focus();
+    await b.key('Enter');
+    await sleep(500);
+    check('and can be used', !['Boot', 'Alarm', 'Launcher'].includes(await os('screen()')), await os('screen()'));
+  }
+  await next({});
 
   await b.size(390, 800, 3, true);
   await b.go(URL_OF_PAGE);

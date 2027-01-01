@@ -21,7 +21,7 @@ const DAY: i64 = 86_400;
 const TURN_MS: u64 = 60_000;
 /// An alarm for one day that was missed by more than this, because the device
 /// was off, does not ring any more.
-const LATE: i64 = 3600;
+pub(crate) const LATE: i64 = 3600;
 const LAPS: usize = 32;
 /// As many can wait after a snooze.
 const SNOOZED: usize = 4;

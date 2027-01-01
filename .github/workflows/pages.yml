@@ -42,6 +42,16 @@ jobs:
           rustup toolchain install 1.100.0 --profile minimal --target wasm32-unknown-unknown
       - name: HandOS for the browser
         run: cargo xtask web
+      # As a visitor: what fails here is not published. Once more if it does,
+      # as such a machine is slow at times. It needs Node 22 or later.
+      - name: HandOS in two browsers
+        run: |
+          node=$(ls -d "$RUNNER_TOOL_CACHE"/node/2[2-9].*/x64/bin 2>/dev/null | sort -V | tail -1)
+          PATH="${node:+$node:}$PATH"
+          node --version
+          for browser in chromium firefox; do
+            cargo xtask web test $browser || cargo xtask web test $browser
+          done
       - name: The installer
         run: cargo xtask install-page
       # Last, as it looks at the whole site.

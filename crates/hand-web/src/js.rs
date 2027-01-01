@@ -145,6 +145,13 @@ pub fn fingers(ms: f64, places: &[i32]) {
     with(|d| d.fingers(ms as u64, all));
 }
 
+/// The wheel was turned with the pointer at this place: so many pixels of the
+/// device to the right and down.
+#[wasm_bindgen]
+pub fn wheel(ms: f64, x: i32, y: i32, right: f64, down: f64) {
+    with(|d| d.wheel(ms as u64, Point::new(x.clamp(0, 239), y.clamp(0, 319)), right, down));
+}
+
 /// The page was away for so many seconds more than its clock has counted.
 #[wasm_bindgen]
 pub fn slept(seconds: f64) {

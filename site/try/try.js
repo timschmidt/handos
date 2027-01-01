@@ -17,7 +17,55 @@ let wasm, store, image, rune, sound;
 let now = 0, wound = 0, lost = 0, saved = 0, saving = null;
 
 function say(text) { $('try-state').textContent = text; }
-function state(name, text) { page.dataset.state = name; say(text); }
+function state(name, text) {
+  page.dataset.state = name;
+  say(text);
+  $('try-ways').hidden = true;
+}
+
+// -- ways out of a start that does not come to its end --
+
+const SLOW = 8000, WITHOUT = 'handos-without';
+/// A page that never gets its answer would wait for ever without a word.
+const atMost = (ms, promise) => Promise.race([promise, new Promise((ok) => { setTimeout(ok, ms); })]);
+
+/// Says so if it takes long, and what one can do. It goes on by itself if the answer comes after all.
+async function patiently(what, promise) {
+  const late = setTimeout(() => {
+    state('slow', `Still ${what} …`);
+    $('try-ways').hidden = false;
+  }, SLOW);
+  try {
+    return await promise;
+  } finally {
+    clearTimeout(late);
+    if (page.dataset.state === 'slow') state('loading', 'Loading HandOS …');
+  }
+}
+
+/// Nothing is erased: the next time that the page is loaded, all of it is there again.
+function listenToWays() {
+  $('try-again').addEventListener('click', () => location.reload());
+  $('try-without').addEventListener('click', () => {
+    try { sessionStorage.setItem(WITHOUT, 'yes'); } catch { /* Then it keeps nothing anyway. */ }
+    location.reload();
+  });
+}
+
+function isWithout() {
+  try {
+    const is = sessionStorage.getItem(WITHOUT) !== null;
+    sessionStorage.removeItem(WITHOUT);
+    return is;
+  } catch {
+    return false;
+  }
+}
+
+function stop(text) {
+  state('stopped', text);
+  $('try-ways').hidden = false;
+}
 const isRunning = () => page.dataset.state === 'running';
 
 // -- the case --
@@ -112,6 +160,15 @@ function listenToPointers() {
   for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     screen.addEventListener(end, (e) => { if (fingers.delete(e.pointerId)) sendFingers(); });
   }
+  screen.addEventListener('wheel', (e) => {
+    // With Ctrl it makes the page larger.
+    if (!isRunning() || e.ctrlKey) return;
+    e.preventDefault();
+    isUsed = true;
+    // One notch is some 100 pixels, or three lines: on the device that is one row of Home.
+    const one = [1, 33, 300][e.deltaMode] * Math.max(0.66, WIDTH / screen.getBoundingClientRect().width);
+    os.wheel(time(), ...point(e), e.deltaX * one, e.deltaY * one);
+  }, { passive: false });
   for (const b of page.querySelectorAll('[data-key]')) {
     b.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
@@ -311,7 +368,7 @@ function saveAll() {
 
 async function restart() {
   state('restarting', 'HandOS starts again …');
-  await saveAll();
+  await atMost(SLOW, saveAll());
   location.reload();
 }
 
@@ -324,7 +381,7 @@ async function turnOff() {
 function fail(e) {
   console.error(e);
   rune?.worker.terminate();
-  state('stopped', 'HandOS has stopped by an error. Load the page again. If that does not help, choose “Erase everything”.');
+  stop('HandOS has stopped by an error. Try again. If that does not help, start without your changes: they are not erased.');
 }
 
 // -- Rune --
@@ -479,13 +536,19 @@ async function fillCard() {
 /// Only one page may write to the store.
 async function isAlone() {
   if (!navigator.locks) return true;
-  return new Promise((ok) => {
+  const ask = () => new Promise((ok) => {
     navigator.locks.request('handos-try', { ifAvailable: true }, (lock) => {
       ok(!!lock);
       // Kept for as long as the page is there.
       return lock ? new Promise(() => {}) : undefined;
-    });
+    }).catch(() => ok(true));
   });
+  // The page that was here before may still be on its way out.
+  for (let i = 0; i < 10; i++) {
+    if (await ask()) return true;
+    await new Promise((r) => { setTimeout(r, 100); });
+  }
+  return false;
 }
 
 function listenToErase() {
@@ -497,7 +560,7 @@ function listenToErase() {
     if (dialog.returnValue !== 'erase') return;
     state('restarting', 'Erasing …');
     rune?.worker.terminate();
-    await saving;
+    await atMost(SLOW, saving);
     store?.close();
     try {
       await Store.erase();
@@ -516,19 +579,25 @@ async function start() {
   listenToKeys();
   listenToFiles();
   listenToErase();
+  listenToWays();
   if (!('WebAssembly' in window)) return state('stopped', 'HandOS needs a browser with WebAssembly.');
-  if (!(await isAlone())) {
-    return state('stopped', 'HandOS is open on another page of this browser. Close that one, then load this one again.');
-  }
-  const [module, kept] = await Promise.all([
-    init(),
-    Store.open().then(async (s) => {
+  const isBare = isWithout();
+  const program = init();
+  // It is looked at only after the rest.
+  program.catch(() => {});
+  let kept = null;
+  if (!isBare) {
+    if (!(await patiently('asking whether HandOS is open on another page', isAlone()))) {
+      stop('HandOS is open on another page of this browser. Close that one, and it starts here by itself.');
+      return navigator.locks.request('handos-try', () => location.reload());
+    }
+    kept = await patiently('reading what this browser has kept', Store.open().then(async (s) => {
       const all = await s.read();
       store = s;
       return all;
-    }).catch(() => null),
-  ]);
-  wasm = module;
+    }).catch((e) => console.info('Nothing can be kept:', e)));
+  }
+  wasm = await patiently('loading the program of HandOS', program);
   for (const [part, piece, bytes] of kept?.pieces ?? []) os.restore(part, piece, bytes);
   const hasCard = !!kept?.marks.includes('card');
   image = new ImageData(WIDTH, HEIGHT);
@@ -537,9 +606,10 @@ async function start() {
   const bad = os.start(now, Math.floor(Date.now() / 1000), zone);
   if (bad) {
     console.error(bad);
-    return state('stopped', 'HandOS cannot read what this browser has kept for it. Choose “Erase everything” to begin anew.');
+    return stop('HandOS cannot read what this browser has kept for it. Start without it, or choose “Erase everything” to begin anew.');
   }
-  state('running', store ? 'Your changes stay in this browser.' : 'This browser keeps nothing: your changes last until you leave the page.');
+  state('running', store ? 'Your changes stay in this browser.' : isBare ?
+    'HandOS runs without your changes, and keeps nothing now. Load the page again to have them back.' : 'This browser keeps nothing: your changes last until you leave the page.');
   step();
   page.dataset.ms = Math.round(performance.now());
   requestAnimationFrame(loop);

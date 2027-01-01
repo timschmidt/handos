@@ -752,6 +752,10 @@ impl Shell {
                 self.close_all();
                 self.go(sys, Id::Alarm, 0, now);
             }
+            // Something that rings covers the page of the start, which does
+            // not hear this then. Nobody must come back to it: no key leads on
+            // from there.
+            Notice::Started if self.top.id != Id::Boot => self.stack.retain(|e| e.id != Id::Boot),
             Notice::Call if phone::is_there(sys) && self.top.id != Id::InCall => {
                 self.close_all();
                 self.go(sys, Id::InCall, 0, now);

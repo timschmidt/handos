@@ -452,9 +452,112 @@ fn a_list_follows_the_finger_and_settles_on_a_row() {
     assert!(settled != moving);
     // 45 px of movement are one row; the second page row is on top now.
     s.tap(100, 40);
-    assert_eq!(s.shell.screen(), Id::SettingsPage);
+    assert_eq!(s.shell.screen(), Id::Vpn);
     s.keys(&[Key::Backspace, Key::Up, Key::Enter]);
     assert_eq!(s.shell.screen(), Id::Radios);
+}
+
+/// A finger that goes up or down by so many pixels, slowly or quickly.
+fn pull(s: &mut Stage, from: i32, by: i32, step: i32, ms: u64) {
+    let mut y = from;
+    while y != from + by {
+        s.now += ms;
+        s.shell.touch(&mut s.sys, &[Point::new(100, y)], s.now);
+        s.frame();
+        y += step.min((from + by - y).abs()) * by.signum();
+    }
+    s.now += ms;
+    s.shell.touch(&mut s.sys, &[Point::new(100, y)], s.now);
+    s.frame();
+}
+
+fn lift(s: &mut Stage, ms: u64) {
+    s.now += ms;
+    s.shell.touch(&mut s.sys, &[], s.now);
+    s.settle();
+}
+
+/// Home as it looks when it was touched: without the frame of the keys.
+fn touched_home() -> Stage {
+    let mut s = Stage::new();
+    s.home();
+    pull(&mut s, 250, -12, 4, 40);
+    lift(&mut s, 400);
+    s
+}
+
+#[test]
+fn home_follows_a_slow_finger_row_by_row_and_back() {
+    let mut s = touched_home();
+    let first = *s.frame();
+    // Less than half a row is nothing.
+    pull(&mut s, 250, -25, 5, 40);
+    lift(&mut s, 400);
+    assert!(first == *s.frame());
+    pull(&mut s, 250, -70, 5, 40);
+    let second = *s.frame();
+    assert!(first != second, "it moves while the finger is down");
+    lift(&mut s, 400);
+    assert!(second == *s.frame(), "and stays there");
+    pull(&mut s, 150, 70, 5, 40);
+    lift(&mut s, 400);
+    assert!(first == *s.frame());
+    assert_eq!(s.shell.screen(), Id::Launcher);
+}
+
+#[test]
+fn home_turns_round_at_its_end_without_delay() {
+    let mut s = touched_home();
+    let first = *s.frame();
+    pull(&mut s, 270, -240, 5, 40);
+    let end = *s.frame();
+    assert!(first != end);
+    // The same finger goes back by one row, and no further.
+    for y in (30..=100).step_by(5) {
+        s.now += 40;
+        s.shell.touch(&mut s.sys, &[Point::new(100, y)], s.now);
+    }
+    assert!(end != *s.frame());
+    lift(&mut s, 400);
+    // A quick one leads on by more than it has moved.
+    pull(&mut s, 200, 60, 20, 16);
+    lift(&mut s, 16);
+    pull(&mut s, 200, 60, 20, 16);
+    lift(&mut s, 16);
+    assert!(first == *s.frame());
+}
+
+/// Where nothing follows the finger, the rows move when it lifts.
+#[test]
+fn home_without_movement_waits_for_the_finger() {
+    let mut s = touched_home();
+    s.sys.set_pref(Pref::LessMovement, 1);
+    let first = *s.frame();
+    pull(&mut s, 250, -70, 5, 40);
+    assert!(first == *s.frame());
+    lift(&mut s, 400);
+    assert!(first != *s.frame());
+}
+
+/// Something rang before the device had started: the page of the start must
+/// not come back, as no key leads on from there.
+#[test]
+fn an_alarm_during_the_start_ends_in_home() {
+    for (started, key) in [(true, Key::Enter), (true, Key::Char('s')), (false, Key::Enter)] {
+        let mut s = Stage::new();
+        assert_eq!(s.shell.screen(), Id::Boot);
+        s.shell.notify(&mut s.sys, Notice::Alarm, s.now);
+        if started {
+            s.shell.notify(&mut s.sys, Notice::Started, s.now);
+        }
+        assert_eq!(s.shell.screen(), Id::Alarm);
+        s.now += 1500;
+        s.keys(&[key]);
+        if !started {
+            s.shell.notify(&mut s.sys, Notice::Started, s.now);
+        }
+        assert_eq!(s.shell.screen(), Id::Launcher, "{started} {key:?}");
+    }
 }
 
 /// Random input of every kind must never panic, and Home must always work.

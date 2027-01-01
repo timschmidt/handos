@@ -618,8 +618,10 @@ impl<'m, F: NorFlash> Organiser<'m, F> {
         let s = self.0.get_mut();
         // A clock that stands in 1970 has only counted since the start.
         let now = if now < FIRST_YEAR { 0 } else { now };
-        if s.now == 0 {
-            // What should have rung while the device was off is over.
+        // What should have rung while the device was off is over. And when a
+        // clock that was wrong is put back, what comes until then has not rung;
+        // after a small step nothing rings twice.
+        if s.now == 0 || now != 0 && now < s.rung - crate::clocks::LATE {
             (s.rung, s.next) = (now, None);
         }
         (s.now, s.ms, s.writer.now) = (now, ms, u32::try_from(now).unwrap_or(0));

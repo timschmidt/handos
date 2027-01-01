@@ -9,7 +9,8 @@ use core::ops::Deref;
 use hand_ui::font::{SMALL, SMALL_BOLD};
 use hand_ui::tokens::layout::{LAUNCHER_CELL_H as CELL_H, LAUNCHER_CELL_W as CELL_W};
 use hand_ui::{
-    Button, CONTENT, Canvas, Dir, Image, Ink, Key, Maker, Menu, Mode, Rect, Str, Ui, draw_scrollbar, icons, text,
+    Button, CONTENT, Canvas, Dir, Gesture, Image, Ink, Key, Maker, Menu, Mode, Point, Rect, Str, Ui, draw_scrollbar,
+    icons, text,
 };
 
 /// An app: its picture, its category (an index into `Strings::categories`),
@@ -75,8 +76,8 @@ pub fn app_of(id: Id, arg: u32) -> Option<usize> {
         Terminal | HostEdit => Hosts,
         Secret | SecretEdit => Vault,
         Game | GameRules | GameScores | GameHelp => Games,
-        SettingsPage | Licences | Licence | HardwareTest | HardwareStep | Radios | Wifi | Vpn | VpnEdit | VpnOpened
-        | Power | PowerUse | LockSetup | Recovery => Settings,
+        SettingsPage | Licences | Licence | HardwareTest | HardwareStep | Radios | Wifi | Vpn | VpnEdit | VpnFiles
+        | VpnOpened | Power | PowerUse | LockSetup | Recovery => Settings,
         id => id,
     };
     APPS.iter().position(|a| a.screen == Some(first))
@@ -208,6 +209,8 @@ pub struct Launcher {
     /// The first row shown, and whether an app has the focus.
     top: usize,
     on_app: bool,
+    /// Where a finger began to move the rows, and the first one then.
+    pulled: Option<(i32, usize)>,
     look_up: LookUp,
 }
 
@@ -233,6 +236,50 @@ impl Launcher {
         // The list of programs changes its order with every change of one.
         out[..count].sort_unstable();
         out
+    }
+
+    /// The rows follow a finger, each once it is nearer to its next place, as
+    /// far down as `most`. A quick one leads on, and sideways to the next
+    /// category.
+    fn pull(&mut self, ui: &mut Ui<'_>, cx: &Cx<'_>, most: usize) {
+        let is_upright = |from: Point, at: Point| at.y.abs_diff(from.y) >= at.x.abs_diff(from.x);
+        let most = most as i32;
+        // The row on top and the one that it would be without an end.
+        let follow = |(y, top): (i32, usize), at: Point| {
+            let way = y - at.y;
+            let want = top as i32 + (way.abs() + CELL_H / 2) / CELL_H * way.signum();
+            (want.clamp(0, most) as usize, want)
+        };
+        match ui.gesture(CONTENT) {
+            Some(Gesture::Down(_)) => self.pulled = None,
+            Some(Gesture::Drag { from, at, .. })
+                if !ui.is_calm() && (self.pulled.is_some() || is_upright(from, at)) =>
+            {
+                ui.take();
+                let held = *self.pulled.get_or_insert((from.y, self.top));
+                let (top, want) = follow(held, at);
+                self.top = top;
+                if want != top as i32 {
+                    // Who turns round at an end need not go back all the way.
+                    self.pulled = Some((at.y, top));
+                }
+            }
+            Some(Gesture::Drop { from, at, swipe }) => {
+                ui.take();
+                let pulled = self.pulled.take();
+                let held = pulled.unwrap_or((from.y, self.top));
+                let (top, _) = follow(held, at);
+                match swipe {
+                    Some(Dir::Left) if pulled.is_none() => self.turn(cx, 1),
+                    Some(Dir::Right) if pulled.is_none() => self.turn(cx, cx.s.categories.len() - 1),
+                    Some(Dir::Up) => self.top = (held.1 + ROWS - 1).max(top),
+                    Some(Dir::Down) => self.top = held.1.saturating_sub(ROWS - 1).min(top),
+                    _ if pulled.is_some() || is_upright(from, at) => self.top = top,
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
     }
 
     fn turn(&mut self, cx: &Cx<'_>, by: usize) {
@@ -265,13 +312,7 @@ impl Screen for Launcher {
         } else if self.on_app && at >= 4 && ui.key(Key::Up) {
             jump = Some(at - 4);
         }
-        match ui.swipe(CONTENT) {
-            Some(Dir::Left) => self.turn(cx, 1),
-            Some(Dir::Right) => self.turn(cx, cx.s.categories.len() - 1),
-            Some(Dir::Up) => self.top += ROWS - 1,
-            Some(Dir::Down) => self.top = self.top.saturating_sub(ROWS - 1),
-            None => {}
-        }
+        self.pull(ui, cx, rows.saturating_sub(ROWS));
         if let Some(k) = jump {
             self.top = self.top.clamp((k / 4 + 1).saturating_sub(ROWS), k / 4);
         }
