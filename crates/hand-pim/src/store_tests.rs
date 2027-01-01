@@ -587,6 +587,33 @@ fn power_cuts(seed: u64) {
     assert!(cuts > 1500 && kinds[1] > 100, "{cuts} {kinds:?}");
 }
 
+/// Cuts that follow one another while sectors are collected used to take one free sector each, until there was none
+/// to go on with: a store with a third of its room in use took nothing any more.
+#[test]
+fn cuts_one_after_another_do_not_block_the_store() {
+    let (mut flash, mut arena, mut env, mut x) = (formatted(12), small(), TestEnv::new(), Random(7));
+    let class = Class::new(Kind::NOTE);
+    let text = |x: &mut Random| vec![1, x.next() as u8 | 0x80].repeat(20 + x.below(300));
+    let ids: Vec<u32> = {
+        let (mut s, _) = open(&mut flash, &mut arena, &mut env);
+        (0..30).map(|_| run(s.add(class, &text(&mut x), &mut env)).unwrap()).collect()
+    };
+    let mut blocked = 0;
+    for _ in 0..600 {
+        for _ in 0..x.below(6) {
+            flash.cut = Some((flash.steps + 1 + x.below(9) as u64, TEARS[x.below(4)]));
+            if let Ok((mut s, _)) = run(Store::mount(&mut flash, arena.memory(), 1)) {
+                while run(s.put(ids[x.below(30)], class, &text(&mut x), &mut env)).is_ok() {}
+            }
+            flash.power_on();
+        }
+        let (mut s, r) = open(&mut flash, &mut arena, &mut env);
+        assert_eq!((r.lost_parts, s.count_of(Kind::NOTE)), (0, 30));
+        blocked += u32::from(run(s.put(ids[x.below(30)], class, &text(&mut x), &mut env)).is_err());
+    }
+    assert_eq!(blocked, 0);
+}
+
 /// In five tests, so that they run side by side.
 #[test]
 fn power_cut_at_every_step_1() {

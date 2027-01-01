@@ -1312,6 +1312,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "hand-cuts"
+version = "0.1.0"
+dependencies = [
+ "embassy-sync",
+ "embedded-io-async",
+ "embedded-storage-async",
+ "hand-apps",
+ "hand-blue",
+ "hand-edit",
+ "hand-fs",
+ "hand-games",
+ "hand-map",
+ "hand-meshcore",
+ "hand-music",
+ "hand-net",
+ "hand-pim",
+ "hand-settings",
+ "hand-sync",
+ "hand-system",
+ "hand-trial",
+ "hand-ui",
+ "hand-update",
+ "hand-vault",
+]
+
+[[package]]
 name = "hand-dsp"
 version = "0.1.0"
 dependencies = [
