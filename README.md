@@ -18,19 +18,20 @@ The website lets you [try HandOS in the browser](https://timschmidt.github.io/ha
 
 ## Maps
 
-Make a map file from any OpenStreetMap extract, for example from [Geofabrik](https://download.geofabrik.de):
+Download a region from [Geofabrik](https://download.geofabrik.de) into the folder [`maps`](maps/README.md), which git ignores, make a map file of it, and copy that onto the card:
 
 ```sh
-cargo xtask maps build district-of-columbia-latest.osm.pbf dc.hmap
-cargo xtask maps find dc.hmap "lincoln m"
-cargo xtask maps draw dc.hmap map.png --at 38.889,-77.040 --zoom 15
+cargo xtask maps get district-of-columbia
+cargo xtask maps send district-of-columbia --card /run/media/you/CARD   # or without --card, by USB
+cargo xtask maps find maps/district-of-columbia.hmap "lincoln m"
+cargo xtask maps draw maps/district-of-columbia.hmap map.png --at 38.889,-77.040 --zoom 15
 ```
 
 Map data is © OpenStreetMap contributors, under the [Open Database Licence](https://www.openstreetmap.org/copyright). The files the tool makes fall under it too.
 
 ## Developing
 
-`cargo xtask gate` runs every check a change must pass. It names what this PC could not check. `cargo xtask soak 10` feeds random input for ten minutes to everything that reads outside data. The firmware is in `fw/`, a workspace of its own; `fw/rust-toolchain.toml` says how to install its compiler.
+`cargo xtask gate` runs every check a change must pass. It names what this PC could not check. `cargo xtask soak 10` feeds random input for ten minutes to everything that reads outside data. `cargo xtask cuts` cuts the power at each step of everything that is stored, and `cargo xtask coverage` names the code that no test has run. The firmware is in `fw/`, a workspace of its own; `fw/rust-toolchain.toml` says how to install its compiler.
 
 ## Licence
 

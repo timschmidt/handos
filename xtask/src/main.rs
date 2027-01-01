@@ -28,6 +28,14 @@ cargo xtask coverage [CRATE...] [--jobs N]
                                       what no test on the PC has run
 cargo xtask flash compare BEFORE.bin AFTER.bin
                                       whether two copies of a whole flash hold the same
+cargo xtask maps get REGION... [--new] [--in FOLDER]
+                                      download regions such as michigan from Geofabrik into
+                                      the folder maps, which git ignores, and make map
+                                      files of them
+cargo xtask maps regions [TEXT]       the names of all regions, or of some
+cargo xtask maps send REGION... [--card FOLDER] [--in FOLDER] [--port PORT] [--state DIR]
+                                      copy their map files onto a card that is mounted
+                                      here, or by USB onto the card in a paired device
 cargo xtask maps build IN OUT.hmap [--bbox W,S,E,N] [--title TEXT]
                                       make a map file from an OpenStreetMap extract
                                       (.osm.pbf), or from a .pmtiles file or address

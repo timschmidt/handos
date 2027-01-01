@@ -24,6 +24,7 @@ hand-settings = { path = "../crates/hand-settings" }
 hand-rune-abi = { path = "../crates/hand-rune-abi" }
 hand-ui = { path = "../crates/hand-ui" }
 hand-update = { path = "../crates/hand-update", features = ["sign"] }
+md-5 = "0.11"
 osmpbf = "0.3.8"
 rayon = "1.10"
 png = "0.18"

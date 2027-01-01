@@ -3,6 +3,7 @@
 mod build;
 mod cut;
 mod font;
+mod local;
 mod nodes;
 mod osm;
 mod pm;
@@ -50,6 +51,9 @@ pub fn run(args: &[&str]) -> anyhow::Result<()> {
             let bbox = option(rest, "--bbox")?.map(numbers::<4>).transpose()?;
             build::build(input, output.as_ref(), bbox, option(rest, "--title")?)
         }
+        ["regions", rest @ ..] => local::print_regions(rest),
+        ["get", rest @ ..] => local::get(rest),
+        ["send", rest @ ..] => local::send(rest),
         ["serve", folder, rest @ ..] => {
             serve::serve(folder.as_ref(), option(rest, "--port")?.map_or(Ok(8042), str::parse).context("--port")?)
         }

@@ -1,0 +1,4 @@
+# Map data stays on this computer: it is large, and anybody can fetch it anew.
+*
+!.gitignore
+!README.md
