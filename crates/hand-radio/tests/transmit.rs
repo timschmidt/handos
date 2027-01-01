@@ -1,4 +1,4 @@
-//! Sending, against a mock chip. Only with the feature `transmit`, which no firmware has.
+//! Sending, against a mock chip. Only with the feature `transmit`, which only the trial at the bench has.
 mod mock;
 
 use hand_radio::airtime::RECORD_LEN;

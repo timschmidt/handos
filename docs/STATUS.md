@@ -4,6 +4,10 @@ Newest first. Each entry says what was done, how it was checked, and what is sti
 
 ## 2026-12-31
 
+- **The LoRa radio has sent for the first time,** with the owner's word for it: three packets of 13 bytes, nothing but a pattern, on 919.3 MHz at -9 dBm, the weakest that the chip can, through the antenna in the case.
+  - Each was on the air for 54.5 ms, and the chip reported its end 16 to 19 ms after that, listening first included. No device error, no reset. Afterwards, with the usual firmware again, the least and middle noise on eight frequencies between 916 and 922 MHz was the same as before, -104 to -102 dBm, and the highest differed by up to 3 dB.
+  - Not known: whether anybody could hear it, and how far it reaches. That needs a second LoRa device. How well the built-in antenna is matched cannot be seen from the chip.
+  - It was a build of its own, `lora-trial`. The usual firmware still has no code that sends, and the gate looks for it.
 - **A VPN is set up in Settings alone, with the words of OpenWrt.** Guide: [VPN](guide/vpn.md).
   - Settings, VPN. **From card…** lists the `.conf` files that lie in no folder or one deep, so nobody needs the Files app, also to put another tunnel in place of the one that is there.
   - **By hand…** has two tabs, Interface and Peer, with the fields of OpenWrt's page under the same names. New are the private key, for whoever got one from the server's owner, and the MTU. If a field is wrong, its tab opens.

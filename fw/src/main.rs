@@ -52,6 +52,8 @@ mod last;
 mod light;
 mod live;
 mod lora;
+#[cfg(feature = "lora-trial")]
+mod lora_trial;
 #[cfg(feature = "measure")]
 mod measure;
 mod memory;

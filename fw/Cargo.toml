@@ -29,6 +29,10 @@ release = []
 # is the 4G model, and the modem gets no power before they have switched on
 # Cellular.
 cellular = ["dep:hand-cell", "hand-system/cellular"]
+# The only build that can send by LoRa, for the bench: see src/lora_trial.rs.
+# It sends three test packets when the console says so, and does not listen for
+# the mesh. Nobody installs it without the owner's word.
+lora-trial = ["hand-radio/transmit"]
 # For the bench: on trial it starts with the least, and the port adds the rest.
 steps = []
 # Bluetooth keyboards. The controller takes 28 KB of internal memory from the main

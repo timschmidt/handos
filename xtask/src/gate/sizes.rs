@@ -99,7 +99,7 @@ fn each_own_crate_says_if_its_sums_are_checked() {
     }
 }
 
-/// Nobody asks for the code that sends by LoRa, and it does not come by itself. `tools/check_radio.py` looks at the
+/// Nobody asks for the code that sends by LoRa but the trial at the bench, and that does not come by itself. `tools/check_radio.py` looks at the
 /// finished firmware as well.
 #[test]
 fn no_crate_asks_for_the_code_that_sends() {
@@ -114,7 +114,11 @@ fn no_crate_asks_for_the_code_that_sends() {
             own += 1;
             assert!(lines().any(|l| l == "transmit = []") && !lines().any(|l| l.starts_with("default")));
         } else {
-            assert!(!lines().any(|l| l.contains("transmit")), "{}", folder.display());
+            const TRIAL: &str = r#"lora-trial = ["hand-radio/transmit"]"#;
+            let is_fw = folder.ends_with("fw");
+            assert!(!lines().any(|l| l.contains("transmit") && !(is_fw && l == TRIAL)), "{}", folder.display());
+            // Nor does another feature bring the trial.
+            assert!(!lines().any(|l| l.contains("lora-trial") && l != TRIAL), "{}", folder.display());
         }
     }
     assert!(own == 1 && read > 20);

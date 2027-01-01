@@ -226,7 +226,10 @@ async fn start(spawner: Spawner, p: Parts) {
         spawner.spawn(memory::far(memory::far_away(crate::nap::watch_charger(i2c))).unwrap());
     }
     spawner.spawn(card::run(reader).unwrap());
+    #[cfg(not(feature = "lora-trial"))]
     spawner.spawn(lora::run(bus, p.lora).unwrap());
+    #[cfg(feature = "lora-trial")]
+    spawner.spawn(crate::lora_trial::run(bus, p.lora).unwrap());
     mic::PARTS.signal(p.microphone);
     spawner.spawn(sound::run(p.sound).unwrap());
 

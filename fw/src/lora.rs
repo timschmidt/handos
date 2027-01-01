@@ -12,6 +12,7 @@
 //! settings were read, whatever this start came from. One that does not answer
 //! or stays busy is left alone after a few tries, and the bus is never held
 //! while we wait for it.
+#![cfg_attr(feature = "lora-trial", allow(dead_code, reason = "the trial has the radio"))]
 use crate::{input, live, memory, nap, spi, system::System};
 use core::{
     cell::Cell,
@@ -34,8 +35,11 @@ use hand_radio::{
     listener::State,
 };
 
-// A build with the code that sends must not exist.
-const _: () = assert!(!hand_radio::CAN_TRANSMIT);
+// A build with the code that sends must not exist, but for the trial at the
+// bench, which has another task for the radio.
+const _: () = assert!(hand_radio::CAN_TRANSMIT == cfg!(feature = "lora-trial"));
+#[cfg(all(feature = "lora-trial", feature = "release"))]
+compile_error!("the trial of sending is for the bench only");
 
 /// Where MeshCore is in the United States. Nobody can choose another place
 /// yet: the region is hidden as long as nothing is sent.
@@ -67,11 +71,11 @@ pub struct Parts {
     pub dio1: Input<'static>,
 }
 
-/// The radio's share of the bus. Private, so that nobody can go around the
-/// lock.
-struct Wire {
-    bus: &'static spi::Bus,
-    cs: Output<'static>,
+/// The radio's share of the bus. Nobody goes around the lock with it, but for
+/// the trial.
+pub(crate) struct Wire {
+    pub(crate) bus: &'static spi::Bus,
+    pub(crate) cs: Output<'static>,
 }
 
 /// The chip is selected, and is not any more when this goes, also if somebody

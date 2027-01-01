@@ -1,7 +1,9 @@
 //! Commands from the USB serial port, for the bench: see [`run`]. They come
 //! through [`crate::port`].
+#[cfg(not(feature = "lora-trial"))]
+use crate::lora;
 use crate::{
-    card, hardware, input, last, light, lora, memory, motion, net, panel, parts, port, post, put,
+    card, hardware, input, last, light, memory, motion, net, panel, parts, port, post, put,
     restart::{self, How},
     sound, ssh, trial, tunnel, ui,
 };
@@ -187,6 +189,16 @@ pub async fn run() {
                 println!("hand_ok");
             }
             "sensor" => motion::show().await,
+            #[cfg(feature = "lora-trial")]
+            "lora" => {
+                if words.next() == Some("send-the-test-packets") {
+                    println!("hand_ok");
+                    crate::lora_trial::NOW.signal(());
+                } else {
+                    println!("hand_error lora send-the-test-packets");
+                }
+            }
+            #[cfg(not(feature = "lora-trial"))]
             "lora" => {
                 let ask = match words.next() {
                     None => lora::Ask::Tell,
