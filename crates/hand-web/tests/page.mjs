@@ -416,8 +416,22 @@ try {
   await b.key('Enter');
   await sleep(500);
   await b.key('Enter');
-  await until('sound comes out', async () => Number(await data('played')) > 4, 15);
-  check('no piece of it was left out', (await data('dropped')) === '', await data('dropped'));
+  // Firefox does not play on a machine without any output, such as those of GitHub. Its own clock tells, not our page.
+  const canPlay = await b.eval(`(async () => {
+    const c = new AudioContext(), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    await Promise.race([c.resume(), wait(3000)]);
+    const then = c.currentTime;
+    await wait(500);
+    const is = c.currentTime > then;
+    c.close();
+    return is;
+  })()`);
+  if (canPlay) {
+    await until('sound comes out', async () => Number(await data('played')) > 4, 15);
+    check('no piece of it was left out', (await data('dropped')) === '', await data('dropped'));
+  } else {
+    console.log('--   the music was not tried: this browser has no sound here');
+  }
   await keep('music');
   await b.key(' ');
 
