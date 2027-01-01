@@ -134,7 +134,9 @@ impl NorFlash for Flash {
     async fn write(&mut self, at: u32, b: &[u8]) -> Result<(), Off> {
         assert!(at.is_multiple_of(4) && b.len().is_multiple_of(4));
         let there = &self.data[at as usize..][..b.len()];
-        assert!(self.off || there.iter().all(|v| *v == 0xFF), "written twice without an erase: {at:#x}");
+        // Zeros may go over anything.
+        let good = there.iter().all(|v| *v == 0xFF) || b.iter().all(|v| *v == 0);
+        assert!(self.off || good, "written twice without an erase: {at:#x}");
         self.change(at, b, false)
     }
 }
