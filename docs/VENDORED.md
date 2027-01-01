@@ -36,11 +36,13 @@ Fixes and tests of Orpheus after that revision, from its branch `post-0.1`. None
 | `hand-audio` | `8d2649e0`, `ec2ebbc5`, `73f8f1fe`, `d9279c29` | MP3: tags that count no frames, tags of files with checksums, APE tags inside, joined files, and the bits of joint stereo in other modes. The unused part of mbop3's frame search is gone. |
 | | `6d2aa55c`, a part of `7c7cbdbb` | Ogg Vorbis: a missing page is a gap, not noise. |
 | | `48ff4d1e`, the tests of `2ee1198b` | FLAC: seek tables that are wrong, jumps into damaged frames. Large frames are read whole here, as the ring has room; Orpheus reads them in pieces. |
+| | `deb40b73` | FLAC decodes in 33 to 57 % of the time: an unrolled predictor, Rice codes in runs (`hand-stream`). |
 | | `a558d94f` | WAV: a jump behind the end of a file that does not say its length. |
 | `hand-tags` | `3f83b250`, `b3025828`, `73f8f1fe`, a part of `0e99b8bb` | UTF-8 in WAV and AIFF, the order of `TDOR` and `TDRC`, the lower of two tags, lengths of MP3 files, long lines of lyrics. |
 | `hand-music` | the crate `orpheus-playlist`, its `edit` and `tree` | Putting a song into an M3U file: the way to a song's folder, and the lines. Written anew for a card that is read without waiting. Not taken: taking songs out. |
 | | `lyrics` of `orpheus-library` and `orpheus-apps` | The words of a song: where they are, lines of any encoding, pages without a list of the lines. Here a page begins with the line that is sung, 28 KB of a text are read, and the words of one line in `SYLT` are put together. |
 | `hand-dsp` | `stretch` of `orpheus-dsp`, post-0.1 (`5efb1473` to `9ad528b3`) | Playback speed with the pitch kept, and its tests. Without what goes with Orpheus's sound loop (`Tempo`, costs, `room`); `hand-music` has its own (`tempo.rs`). |
+| | `f695d56e`, `982ef726` | The decimator with half the products and only their upper words. Not taken: the faster Vorbis (`f3e89300`), as the firmware has none. |
 | `hand-recorder` | `d62059fc` | One pause of the card is one gap. |
 
 ## Work of others inside these crates

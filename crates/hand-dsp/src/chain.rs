@@ -5,7 +5,7 @@ use hand_audio::{PcmBlock, SampleKind, Unsupported};
 
 use crate::biquad::{BiquadCascade, SoftCascade};
 use crate::crossfeed::{Crossfeed, CrossfeedParams};
-use crate::decimate::Decimator;
+use crate::decimate::{Decimator, Source};
 use crate::dither::{DitherMode, Ditherer, round16};
 use crate::eq::{Band, Equalizer, MAX_BANDS, Preset, Tone};
 use crate::fade::Fade;
@@ -77,6 +77,7 @@ trait Pcm: Copy {
     const WIDE: bool;
     /// To Q4.27.
     fn load(self) -> i32;
+    fn source(s: &[Self]) -> Source<'_>;
     /// From a 16-bit integer.
     fn from16(q: i32) -> Self;
     /// From Q4.27, rounded to 24 bits (wide types only).
@@ -90,6 +91,10 @@ impl Pcm for i16 {
     #[inline(always)]
     fn load(self) -> i32 {
         i32::from(self) << 12
+    }
+    #[inline(always)]
+    fn source(s: &[Self]) -> Source<'_> {
+        Source::I16(s)
     }
     #[inline(always)]
     fn from16(q: i32) -> Self {
@@ -110,6 +115,10 @@ impl Pcm for i32 {
     #[inline(always)]
     fn load(self) -> i32 {
         self >> 4
+    }
+    #[inline(always)]
+    fn source(s: &[Self]) -> Source<'_> {
+        Source::I32(s)
     }
     #[inline(always)]
     fn from16(q: i32) -> Self {
@@ -602,11 +611,14 @@ impl<E: BiquadCascade> Chain<E> {
         while rd < frames {
             let n_in = (frames - rd).min(CHUNK);
             let src = &s[rd * ch..(rd + n_in) * ch];
-            let work = &mut self.work[..n_in * ch];
-            for (w, &x) in work.iter_mut().zip(src) {
-                *w = x.load();
-            }
-            let n = if on(StageId::Decimator) { self.decim.process(work, ch) } else { n_in };
+            let n = if on(StageId::Decimator) {
+                self.decim.process(S::source(src), &mut self.work, ch)
+            } else {
+                for (w, &x) in self.work.iter_mut().zip(src) {
+                    *w = x.load();
+                }
+                n_in
+            };
             let work = &mut self.work[..n * ch];
             if on(StageId::Gain) {
                 self.gain.process(work, ch);

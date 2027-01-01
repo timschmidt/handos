@@ -313,6 +313,15 @@ impl FlacDecoder<'_> {
         let c0 = self.cursor;
         if wide {
             let shift = 32 - u32::from(self.head.params.bps);
+            if ch == 2 {
+                let (l, r) = self.planar.split_at(self.stride);
+                let out = self.out[..2 * n].as_chunks_mut::<2>().0;
+                for ((o, &a), &b) in out.iter_mut().zip(&l[c0..c0 + n]).zip(&r[c0..c0 + n]) {
+                    *o = [a << shift, b << shift];
+                }
+                self.cursor += n;
+                return n * ch;
+            }
             for (f, o) in self.out[..n * ch].chunks_exact_mut(ch).enumerate() {
                 for (c, s) in o.iter_mut().enumerate() {
                     *s = self.planar[c * self.stride + c0 + f] << shift;

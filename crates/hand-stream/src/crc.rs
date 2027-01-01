@@ -49,8 +49,14 @@ pub fn crc8(mut crc: u8, data: &[u8]) -> u8 {
 /// Continue a CRC-16 over `data`.
 #[must_use]
 pub fn crc16(mut crc: u16, data: &[u8]) -> u16 {
-    for &b in data {
-        crc = (crc << 8) ^ T16[usize::from((crc >> 8) as u8 ^ b)];
+    // Four a turn: every byte of a lossless file passes here.
+    let step = |crc: u16, b: u8| (crc << 8) ^ T16[usize::from((crc >> 8) as u8 ^ b)];
+    let (fours, rest) = data.as_chunks::<4>();
+    for b in fours {
+        crc = step(step(step(step(crc, b[0]), b[1]), b[2]), b[3]);
+    }
+    for &b in rest {
+        crc = step(crc, b);
     }
     crc
 }
